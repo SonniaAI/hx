@@ -1,0 +1,846 @@
+"""HX as an agent in the terminal: FreeHand's own interface, with the rules in the conversation.
+
+FreeHand draws the screen, reads the keys, keeps the session and takes files back. HX stands at one place: a message of yours does not go
+to the model at once, but to `conduct`, which lets the rules decide about the steps (agent.py). The steps that you should see run in the
+open conversation, the others in the background.
+"""
+from __future__ import annotations
+
+import inspect
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import threading
+import time
+from typing import Any, Callable
+
+from freehand import session as fh, ui
+from freehand.runtime.agent import Agent, Cancelled
+from rich.console import Group
+from rich.table import Table
+from rich.text import Text
+
+from . import __version__, account, hook, place, stay
+from .agent import STEPS, Coder
+from .engine import Fact
+from .models import ENGINES, Engine, FreeHand, Job, Spec, Stopped, Trouble, Used, _worker, engine
+from .rules import coding, painted
+from .session import Past, Session, dollars, short
+from .setup import OFFERS, Setup, SetupError, ready, spec_of, suggestion
+
+COMMANDS = {
+    "/rules": "the rules that hold here: look through them, open one (/rules push searches)",
+    "/why": "what the rules have decided last, and why",
+    "/reviewer": "which model reads a change once before it is done, or nobody",
+    "/all": "the whole last answer, with all names and values and what was tried",
+    "/good": "the last request turned out well",
+    "/bad": "it did not: /bad WHY. The reason goes along with every further request here",
+    "/trial": "does the small model with HX do as well as what you use today?",
+    "/guard": "the same rules in your other agents: Claude Code, Codex, Antigravity, FreeHand",
+    "/account": "rules of your own and of your team, and who is connected",
+}
+WHILE_BUSY = {"/rules", "/why", "/all", "/account"}
+FRONT = ("work", "explain", "complete", "stay")  # the steps that run in the open conversation
+LONG = 25  # words: a message as long as this is a request of its own, also in an open conversation
+GO_ON = {"go on", "continue", "go on please", "please go on", "please continue", "carry on"}
+CODE = re.compile(r"`[^`]+`|\b[\w/-]+\.[a-z]{1,5}\b|\b\w+\(\)|\b[a-z0-9]+_\w+\b|\b[a-z]+[A-Z]\w+\b")
+TALK = re.compile(r"\b(you|your|that|this|it|again)\b", re.I)
+ADDED = "\n\n# What the user has added while the work was under way. Where it differs from the words above, it counts"
+ERRAND = re.compile(r"\s*(please\s+)?(git|commit|push|pull|stage|stash)\b", re.I)
+OPEN = ("the request now", "# The request now\n\n")
+
+# What HX relies on in FreeHand: the parameters that it passes or gets, in their order. FreeHand may add others behind them.
+NEEDS: list[tuple[Any, str, str]] = [
+    (ui.Interactive, "__init__", "session_dir cwd"), (ui.Interactive, "open", "session_dir cwd"), (ui.Interactive, "send", "text images"), (ui.Interactive, "handle", "text"),
+    (ui.Interactive, "command", "text"), (ui.Interactive, "menu_commands", "skills"), (ui.Interactive, "observe", "kind data"), (ui.Interactive, "interrupt", ""), (ui.Interactive, "undo", ""),
+    (ui.Interactive, "help", ""), (ui.Interactive, "login", ""), (ui.Interactive, "print_banner", "c"), (ui.Interactive, "footer_parts", ""), (ui.Interactive, "goodbye", ""),
+    (ui.Interactive, "select", "title rows initial subtitle filterable"), (ui.Interactive, "wait", "label work"), (ui.Interactive, "say", "text style_"), (ui.Interactive, "set_config", "key value"),
+    (ui.Interactive, "set_session_config", "key value"), (ui.Interactive, "refresh", ""), (ui.Interactive, "run", ""), (ui.Interactive, "resume", ""), (ui.Interactive, "start_over", ""), (ui.Interactive, "forget_inputs", ""), (ui, "session_rows", "found"), (ui.tui.InputArea, "_open_question", "request"), (ui.tui.InputArea, "_pending_questions", ""), (ui.Renderer, "replay", "entry"), (ui.Renderer, "doing", ""), (ui.Renderer, "notice", "text style_"),
+    (ui.Renderer, "info", "renderable"), (ui.Renderer, "reply", "text"), (ui.Renderer, "command", "text"), (ui.Renderer, "user", "text"), (ui.Renderer, "__call__", "kind data"), (ui.Md, "__init__", "text"),
+    (ui.questions.Questions, "__call__", "args check_cancel"), (Agent, "submit", "text images clear_cancel on_cancel"), (Agent, "load_prompt", ""), (Agent, "take_inbox", ""), (Agent, "take_pending", "limit"), (Agent, "steered", "texts"), (Agent, "save_transcript", ""),
+    (Agent, "_append_user", "text"), (Agent, "journal", "kind"), (Agent, "_check_cancel", ""), (Agent, "tool_bash", "args k"), (fh, "create", "cwd interactive overrides"), (fh, "for_cwd", "cwd"), (fh, "find", "prefix"),
+    (fh, "context_block", "cwd"), (fh, "set_title", "d title"), (ui, "said_item", "provider text"), (ui, "short_path", "p")]
+FIELDS = ("agent", "renderer", "questions", "queued", "queue_lock", "fresh", "busy", "stopping", "cwd", "dir", "overrides", "resumed", "c")
+
+
+def misfit() -> str:
+    """what is missing in the FreeHand that is installed, or nothing"""
+    for owner, name, wanted in NEEDS:
+        f = getattr(owner, name, None)
+        if f is None:
+            return f"{owner.__name__}.{name} is gone"
+        has = [p for p in inspect.signature(f).parameters if p != "self"]
+        if any(w not in has for w in wanted.split()):
+            return f"{owner.__name__}.{name} takes {', '.join(has) or 'nothing'}"
+    return ""
+
+
+def straight(text: str, talked: bool) -> bool:
+    """Does a message go straight to the model, without the form and the three runs? What can be known without asking a model decides: is there a
+    conversation that it can go on from, how long is it, does it ask about code by name. If files change on the way, a reviewer reads them as always."""
+    words = text.split()
+    if len(words) <= 3 and not CODE.search(text) and "?" not in text:
+        return True  # hello, thanks, go on
+    if ERRAND.match(text) and len(words) < LONG:
+        return True  # nothing to prove and nothing to plan
+    if not talked or len(words) >= LONG:
+        return False
+    return not ("?" in text and CODE.search(text) and not TALK.search(text))
+
+
+FACTS = {"request.kind": "the request is a {}", "request.given": "you have said that it is a {}", "reviewer": "a reviewer is set up", "files.changed": "files have changed", "did": "done so far: {}", "part.done": "the part {} is done",
+         "remarks_that_count": "{} remarks count", "folder.versioned": "the folder is under version control", "request.wants": "the form says: it wants {}", "command.runs": "the command runs `{}`", "command.names": "the command names `{}`",
+         "file.path": "the file {}", "file": "the file {}", "branch": "the branch is {}", "changed": "{} was changed", "time_short": "the time is nearly up"}
+
+
+def in_words(f: list[Any]) -> str:
+    said = FACTS.get(str(f[0]))
+    return said.format(short(str(f[-1]), 80)) if said else short(" ".join(str(x) for x in f), 90)
+
+
+class Front(_worker()):  # type: ignore[misc]
+    """The agent of the open conversation. A message of yours goes to `conduct`; while a step of HX is under way, its words go to the model."""
+
+    conduct: Callable[..., tuple[str, str]] | None = None
+    given: Any = None  # your images, for the first step
+    on_cancel: Any = None
+    added: Callable[[str], None] | None = None  # hears what you typed meanwhile, once the model has got it
+
+    def steered(self, texts: list[str]) -> None:
+        super().steered(texts)
+        self._heard(texts)
+
+    def take_pending(self, limit: int | None = None) -> list[tuple[str, list[dict[str, Any]]]]:
+        got = super().take_pending(limit)
+        self._heard([text for text, _ in got])
+        return got
+
+    def _heard(self, texts: list[str]) -> None:
+        if self.job is not None and self.added is not None:  # after a step, what is left is the next message and not a part of this one
+            for text in texts:
+                self.added(text)
+
+    def submit(self, text: Any, images: Any = None, clear_cancel: bool = True, on_cancel: Any = None, *, interactive: bool = True) -> tuple[str, str]:
+        if self.job is None and self.conduct is not None:
+            return self.conduct(text, images, on_cancel)
+        images, self.given = self.given, None
+        return super().submit(text, images, clear_cancel=False, on_cancel=self.on_cancel)
+
+
+class Here(Engine):
+    """The small model, as `Coder` sees it: what you should see runs in the open conversation, the rest as always."""
+
+    def __init__(self, screen: "Terminal", inner: Engine) -> None:
+        super().__init__(inner.spec, inner.folder, inner.tell)
+        self.screen, self.inner, self.sees_commands = screen, inner, inner.sees_commands
+
+    def harder(self) -> None:
+        self.inner.harder()
+
+    def stop(self) -> None:
+        self.inner.stop()
+
+    def ask(self, system: str, question: str, effort: str | None = None, seconds: int = 1500) -> tuple[str | None, Used]:
+        try:
+            return self.inner.ask(system, question, effort, seconds)
+        except Stopped:
+            raise KeyboardInterrupt from None
+        finally:
+            self.name, self.trouble = self.inner.name, self.inner.trouble
+
+    def work(self, job: Job) -> tuple[str, Used]:
+        try:
+            return super().work(job) if job.step in FRONT else self.inner.work(job)
+        except (Stopped, Cancelled):
+            raise KeyboardInterrupt from None
+        finally:
+            self.name = self.inner.name
+
+    def _begin(self, job: Job) -> Callable[[str], tuple[str, Used]]:
+        return self.screen.front(self.inner, job)
+
+
+class Talk(Session):
+    """The requests of the open conversation."""
+
+    screen: "Terminal"
+
+    def _coder(self, p: Past, before: str = "") -> Coder:
+        coder = super()._coder(p, before)
+        self.screen.coder, coder.announce = coder, self.screen.announce  # type: ignore[method-assign]
+        return coder
+
+
+class Form:
+    """Keeps the hand-in of a job, which is JSON, off the screen. What stands around it goes through."""
+
+    def __init__(self) -> None:
+        self.line, self.held, self.inside = "", "", ""
+
+    def feed(self, text: str) -> str:
+        self.line += text
+        out = ""
+        while "\n" in self.line:
+            line, _, self.line = self.line.partition("\n")
+            out += self._take(line + "\n")
+        return out
+
+    def _take(self, line: str) -> str:
+        if self.inside:
+            self.held += line
+            return self.end(False) if self.inside == "```" and line.strip() == "```" else ""
+        if line.lstrip().startswith("```") or line.startswith("{"):
+            self.inside, self.held = "```" if "```" in line else "{", line
+            return ""
+        return line
+
+    def end(self, last: bool = True) -> str:
+        held, line = self.held, self.line if last else ""
+        self.held = self.inside = ""
+        if last:
+            self.line = ""
+        return line if '"requirements"' in held + line and not held else "" if '"requirements"' in held else held + line
+
+
+class Terminal(ui.Interactive):
+    def __init__(self, session_dir: Path, cwd: Path, setup: Setup | None, **more: Any) -> None:
+        self.setup, self.chosen, self.known = setup, setup is not None, account
+        self.coder: Coder | None = None
+        self.run_there: object | None = None  # the run of another maker's program that is under way
+        self.decided = 0  # decisions of hooks that have been shown
+        self.small: Engine | None = None
+        self.reviewer: Engine | None = None
+        self.block, self.now, self.form = False, "", None
+        self.asking_lock, self.later, self.speakers = threading.Lock(), [], set()
+        self.kept: dict[str, Any] = {}
+        self.said_first = ""  # one line in the banner: what HX has chosen by itself, or why this is a new conversation
+        super().__init__(session_dir, cwd, **more)
+
+    # the session
+
+    def open(self, session_dir: Path, *, cwd: Path | None = None) -> None:
+        apart(session_dir)
+        super().open(session_dir, cwd=cwd)
+        a = self.agent
+        a.__class__ = Front
+        a.job, a.conduct = None, self.conduct
+        before, after = a.pre_bash_hook, a.post_bash_hook
+
+        def look(command: str) -> str | None:
+            os.environ["HX_HERE"] = "1"  # `hx guard on` stands in FreeHand as well, and would ask you a second time
+            try:
+                return before(command) if before else None
+            finally:
+                os.environ.pop("HX_HERE", None)
+
+        def heard(command: str, code: int, seconds: float) -> None:
+            a.code = code
+            if after:
+                after(command, code, seconds)
+
+        a.pre_bash_hook, a.post_bash_hook = look, heard
+        self.titling = True  # HX names a conversation after its first request, without a model
+        self.kept = {"requests": [], "sent": [], "outside": {}} | place.read(self.dir / "hx.json")
+        if self.setup and self.kept.get("small"):
+            self.setup.small = Setup._spec(self.kept["small"], "small")
+        self.talk = Talk(self.cwd, None, tell=self.told, ask=self.may, watch=self.watched)  # type: ignore[arg-type]
+        self.talk.screen = self
+        self.talk.here = [self.talk.home / n for n in self.kept["requests"] if (self.talk.home / n).is_dir()]
+        r = self.renderer
+        if not hasattr(r, "of_freehand"):
+            r.of_freehand = (r.replay, r.doing)
+            r.replay = self.replayed
+            r.doing = lambda: self.now or r.of_freehand[1]()
+
+    def keep(self) -> None:
+        s = self.setup
+        self.kept["requests"] = [p.name for p in self.talk.here]
+        if s:
+            self.kept["small"] = {"engine": s.small.engine, "model": s.small.model, "effort": s.small.effort, "options": s.small.options}
+        place.write(self.dir / "hx.json", self.kept)
+
+    def replayed(self, e: dict[str, Any]) -> None:
+        """a step of an earlier conversation, as it looked live: what HX has sent does not stand there as if you had typed it"""
+        show = self.renderer.of_freehand[0]
+        if e.get("kind") == "user":
+            sent = next((s for s in self.kept["sent"] if str(e.get("text", "")).startswith(s["head"])), None)
+            if sent and sent["line"]:
+                return self.renderer.notice(sent["line"])
+            return show(e | {"text": sent["show"]} if sent else e)
+        if e.get("kind") == "assistant" and '"requirements"' in str(e.get("text")):
+            e = e | {"text": stay.form_of(e["text"])[1] or "Handed in."}
+        show(e)
+
+    # a message of yours
+
+    def send(self, text: str, images: Any = None) -> bool:
+        self.block, self.fresh = self.block or self.fresh, False  # the first step takes the description of the folder along
+        try:
+            return super().send(text, images)
+        finally:
+            self.now, self.form = "", None
+
+    def conduct(self, text: str, images: Any, on_cancel: Any) -> tuple[str, str]:
+        from .cli import Wrong, only_one
+
+        s = self.setup
+        if s is None:
+            return "error", "No model is set up. /model shows what there is."
+        self.speakers = {threading.current_thread()}
+        self.small, self.reviewer = Here(self, engine(s.small, self.cwd, self.told)), engine(s.reviewer, self.cwd, self.told) if s.reviewer else None
+        t = self.talk
+        t.small, t.reviewer, t.note, t.hours, t.packs = self.small, self.reviewer, s.note, s.hours, account.packs(s.allow, s.safety)
+        t.over = self.over
+        a = self.agent
+        a.added = self.added
+        a.given, a.on_cancel, self.front_stopped = images, lambda: (setattr(self, "front_stopped", True), on_cancel and on_cancel()), False
+        self.request, self.straight = text, bool(images) or straight(text, bool(t.here))
+        last = (t.past() or [None])[-1]
+        try:
+            with only_one(self.cwd / ".hx"):
+                got = t.resume() if t.here and last and last.at == t.here[-1] and text.strip().lower().rstrip(".!") in GO_ON else None
+                p, done = got or t.ask(text, "change" if self.straight else "")
+        except (KeyboardInterrupt, Stopped, Cancelled):
+            if not self.front_stopped and on_cancel:
+                on_cancel()
+            raise Cancelled() from None
+        except (Trouble, Wrong, SetupError, RuntimeError) as exc:
+            if self.stopping:
+                raise Cancelled() from None
+            return "error", f"{str(exc).rstrip('.')}. Say “go on” to go on from the last finished step; /undo takes back what was changed."
+        finally:
+            self.flush()
+            if not self.kept.get("titled") and t.here:
+                self.kept["titled"] = True
+                fh.set_title(self.dir, short(text, 60))
+            self.keep()
+        self.closing(p, done)
+        return "replied", done.short or done.text
+
+    def added(self, text: str) -> None:
+        """What you say while the model works belongs to the request: a reviewer who does not know it takes it back."""
+        if self.coder is not None and text.strip():
+            self.coder.request += f"{'' if ADDED in self.coder.request else ADDED}\n\n{text.strip()}"
+
+    def closing(self, p: Past, done: Any) -> None:
+        """the lines under an answer"""
+        say = self.renderer.notice
+        if self.straight and not p["files"]:
+            p.put(kind="talk")
+        if p["files"]:
+            say(f"Changed: {', '.join(p['files'][:8])}{' …' if len(p['files']) > 8 else ''}. " + ("It is committed, as you asked." if p["committed"] else "Nothing is committed. /undo takes it back."))
+        if any(s.get("step") == "review" and not s.get("answered") for s in done.steps):
+            say("The reviewer did not answer, so nobody has read this change.", "warn")
+        if len(done.text) > len(done.short or done.text) + 200:
+            say("/all shows the rest: all names and values, and what was tried.")
+            self.agent.notes.append(f"[harness] Two other runs have collected names and values and tried things out for this question. All of it stands in {p.at / 'answer.md'}.")
+
+    def over(self, p: Past, coder: Any) -> None:
+        """tells your account, if there is one, in the background"""
+        if account.mine().get("key"):
+            row = account.row(p, coder.spent if coder else {}, self.small.name if self.small else "", self.reviewer.name if self.reviewer else "", self.cwd, bool(account.mine().get("share_names")))
+            threading.Thread(target=account.report, args=([row],), daemon=True).start()
+
+    # the steps of HX
+
+    def announce(self, steps: list[tuple[str, ...]], kind: str) -> None:
+        """one line for a step: what it does, and which rule wants it"""
+        if self.stopping:
+            raise KeyboardInterrupt
+        self.flush()
+        assert self.coder is not None
+        step, rule = steps[0][0], self.coder.rule_of(steps[0])[0]
+        who = self.reviewer.name if self.reviewer else ""
+        line, self.now = {
+            "classify": ("", "Reading the request"),
+            "part": ("A question: this run explains, two more look for names and values and try things out", ""),
+            "join": ("", "Joining the three parts"),
+            "work": ("" if self.straight else f"A {kind}", ""),
+            "review": (f"{who} reads the change once", f"{who} is reading the change"),
+            "complete": ("The small model completes the work", ""),
+            "stay": ("A job: it goes on until every requirement is proven", "")}[step]
+        if step == "complete":
+            for p in self.coder.kept:
+                self.renderer.notice(f"• {short(p['point'], 400)}", "")
+        if line:
+            self.renderer.notice(f"{line} · rule “{rule}”")
+        self.refresh()
+
+    def told(self, line: str) -> None:
+        """what HX says on the way. A run in the background waits with it until nobody is writing"""
+        if line.strip() == "job: second pair of eyes" and self.reviewer:
+            line = f"{self.reviewer.name} looks for what is missing"
+        line = re.sub(r"\b0 remarks, 0 of them count$", "No remarks", re.sub(r"\b1 remarks, 1 of them count$", "1 remark, and it counts", re.sub(r"\b1 remarks, 0 of them count$", "1 remark, and it does not count", line)))
+        line = line.replace(", 0 of them count", ", none of them counts").replace(", 1 of them count", ", 1 of them counts")
+        if threading.current_thread() in self.speakers:
+            self.renderer.notice(line.strip(), "warn" if line.startswith(("refused", "The ")) else "dim")
+        else:
+            self.later.append(line)
+
+    def flush(self) -> None:
+        while self.later:
+            self.renderer.notice(self.later.pop(0).strip())
+
+    def watched(self, step: str, command: str) -> None:
+        """a command of another maker's program. FreeHand shows its own"""
+        if step in FRONT and not isinstance(self.small.inner, FreeHand):  # type: ignore[union-attr]
+            self.renderer("tool_start", {"name": "bash", "args": {"command": command}})
+            if not getattr(self.small.inner, "tells_ends", False):  # type: ignore[union-attr]
+                self.renderer("tool_end", {"name": "bash", "args": {"command": command}, "result": "[exit 0, no outcome reported]"})
+
+    def ended(self, command: str, out: str, wrong: bool) -> None:
+        """how a command of another maker's program ended, and what a rule has said to it over there"""
+        code = re.match(r"(?:Error: )?Exit code (\d+)\n?", out) if wrong else None
+        self.renderer("tool_end", {"name": "bash", "args": {"command": command}, "result": f"{out[code.end():]}\n[exit {code[1]}]" if code else out.replace("\n[", "\n [") if wrong else f"{out}\n[exit 0]"})
+        found = self.coder.guard.decisions() if self.coder and self.coder.guard else []
+        for d in found[self.decided:]:
+            if d["outcome"] == "refused" or d["outcome"].startswith("refused, nobody"):
+                self.told(f"refused by the rule “{d['rule']}”")
+            elif d["outcome"] == "reminded":
+                self.told(f"reminded by the rule “{d['rule']}”")
+        self.decided = len(found)
+
+    def may_there(self, what: str, say: str, pack: str = "", rule: str = "") -> bool:
+        """a question from a hook. It comes from a thread that only waits for questions"""
+        self.speakers.add(threading.current_thread())
+        run = self.run_there
+
+        def check() -> None:  # the next message may begin before this thread has seen that the last one was stopped
+            if self.run_there is not run or self.stopping:
+                raise Cancelled()
+
+        try:
+            return self.may(what, say, pack, rule, check)
+        except (KeyboardInterrupt, Stopped, Cancelled):
+            return False
+
+    def observe(self, kind: str, data: dict[str, Any]) -> None:
+        if self.form is not None and kind == "stream":
+            what, delta = data.get("event"), "response.output_text.delta"
+            if what == delta:
+                data = data | {"data": data["data"] | {"delta": self.form.feed(data["data"].get("delta", ""))}}
+            elif what in ("response.output_item.done", "response.completed") and (rest := self.form.end()):
+                super().observe("stream", {"event": delta, "data": {"delta": rest}})
+        super().observe(kind, data)
+
+    def front(self, inner: Engine, job: Job) -> Callable[[str], tuple[str, Used]]:
+        """A step in the open conversation: say(text) -> (reply, what it cost)"""
+        self.speakers.add(threading.current_thread())
+        a, free = self.agent, isinstance(inner, FreeHand)
+        talked = bool(a.items) if free else bool(self.kept["outside"].get(inner.spec.engine))
+        first = [job.step != "complete"]
+        self.form = Form() if job.step == "stay" else None
+        if job.on_reply:
+            job.on_reply = self.table(job.on_reply)
+        if free:
+            (self.dir / "prompt.md").write_text(job.system, encoding="utf-8")
+            a.load_prompt()
+            (job.home / "session.txt").write_text(f"{self.dir.name}\nTo look at it or go on with it: hx --resume {self.dir.name}\n", encoding="utf-8")
+        else:
+            job.session, job.ended, job.asks = self.kept["outside"].get(inner.spec.engine, ""), self.ended, self.may_there
+            self.decided = len(job.guard.decisions()) if job.guard else 0
+            outside = inner._begin(job)
+
+        def say(text: str) -> tuple[str, Used]:
+            if first[0] and talked and self.coder and self.coder.before:
+                text = text.replace(f"{self.coder.before}\n\n{OPEN[1]}", "", 1)  # the model has this conversation before it
+            if not (first[0] and text == self.request):
+                line = "" if first[0] else "HX: complete the work" if job.step == "complete" else "HX: go on with the job"
+                self.kept["sent"].append({"head": text[:160], "line": line, "show": self.request})
+            first[0] = False
+            if free:
+                if inner.effort:
+                    inner._think(a, inner.effort)
+                text, self.block = (fh.context_block(self.cwd, project=self.trusted()) if self.block else "") + text, False
+                before, a.job = dict(a.meta), job
+                try:
+                    return inner._submit(a, text, job.left())
+                except Stopped:
+                    assert self.coder is not None
+                    self.coder._count(inner, inner._spent(a, before))  # what was stopped has cost something as well
+                    raise
+                finally:
+                    a.job = None
+            with self.queue_lock:  # what you have typed meanwhile
+                more = a.take_inbox()
+                self.queued.clear()
+            for m in more:
+                self.renderer.user(m)
+                self.added(m)
+            a._append_user(text)
+            a.journal("user", text=text)
+            self.renderer("model_call", {})
+            self.run_there = object()
+            try:
+                reply, used = outside("\n\n".join([text, *more]))
+            finally:
+                self.run_there = None
+            self.kept["outside"][inner.spec.engine] = job.session
+            self.renderer.end_group()
+            self.renderer.reply(stay.form_of(reply)[1] if job.step == "stay" else reply)
+            if item := ui.said_item(a.provider.name, reply):
+                a.items.append(item)
+            a.journal("assistant", text=reply)
+            a.save_transcript()
+            return reply, used
+
+        return say
+
+    def table(self, on_reply: Callable[[str], str | None]) -> Callable[[str], str | None]:
+        """shows a hand-in as a list of requirements, and why the job goes on"""
+        def heard(reply: str) -> str | None:
+            keeper = self.coder.keeper  # type: ignore[union-attr]
+            count = len(keeper.log)
+            said = on_reply(reply)
+            if len(keeper.log) > count:
+                last = keeper.log[-1]
+                why = {i: w for i, w in last["open"] if isinstance(i, int)}
+                rows = Table.grid(padding=(0, 1))
+                for i, row in enumerate(last["form"], 1):
+                    rows.add_row(Text("○" if i in why else "✓", style="warn" if i in why else "ok"), Text(str(row["what"]) + (f"  ({stay.WHY[why[i]]})" if i in why else ""), style="" if i in why else "dim"))
+                self.renderer.info(rows)
+                if said:
+                    self.renderer.notice(f"{len(why)} of {len(last['form'])} requirements are open, so the job goes on · rule “Open points”" if why else "The job goes on: something in the hand-in is still owed · rule “Going on”")
+            return said
+
+        return heard
+
+    def interrupt(self) -> None:
+        super().interrupt()
+        if self.coder:
+            self.coder.stopped.set()
+        for m in (self.small, self.reviewer):
+            if m:
+                m.stop()
+
+    # a rule asks
+
+    def may(self, what: str, say: str, pack: str = "", rule: str = "", check: Callable[[], None] | None = None) -> bool:
+        with self.asking_lock:
+            guard = self.coder.guard if self.coder else None
+            if not rule and guard and guard.asked:
+                pack, rule = guard.asked[0], guard.asked[1].rule
+            always = "Always allow this" if pack == "coding.safety" else ""
+            title = short("".join(c if c.isprintable() else " " for c in f"Allow `{short(what, 200)}`? {say}"), 480)
+            threading.Thread(target=self.unfold, daemon=True).start()
+            got = json.loads(self.questions({"questions": [{"title": title, "options": [x for x in ("Allow once", "Not now", always) if x]}], "wait": True}, check or self.agent._check_cancel))
+            answer = (got.get("answers") or [{}])[0].get("answer", "")
+            yes = answer in ("Allow once", always) and bool(answer)
+            if yes and answer == always and rule and self.setup and guard:
+                s = Setup.read() or self.setup
+                s.allow = self.setup.allow = sorted({*s.allow, rule})
+                s.write()
+                guard.packs = self.talk.packs = account.packs(s.allow, s.safety)
+            if answer and answer not in ("Allow once", "Not now", always):
+                self.handle(answer)  # words of your own reach the model at its next step, like every message
+            if not yes:  # a small model takes one no for a no for ever
+                self.agent.notes.append("[harness] The user has answered “not now” to one command. That holds for that moment. If the user asks for it again, run it again: the rule then asks the user once more.")
+            self.told(f"{'Allowed' if yes else 'Not allowed'} by you{', from now on' if yes and answer == always else ''} · rule “{rule}”")
+            return yes
+
+    def unfold(self) -> None:
+        """opens the question with its choices, so that nobody has to know F2. Not over something that you are writing"""
+        for _ in range(100):
+            area = self.prompt
+            if area is None or not area.app.is_running:
+                pass
+            elif waiting := area._pending_questions():
+                def now() -> None:
+                    if area.question is None and not area.buffer.text:
+                        area._open_question(waiting[0])
+                        area.app.invalidate()
+
+                area.app.loop.call_soon_threadsafe(now)
+                return
+            time.sleep(0.05)
+
+    # what stands around the conversation
+
+    def menu_commands(self, skills: list[str] | None = None) -> dict[str, str]:
+        return {**COMMANDS, **super().menu_commands(skills)}
+
+    def cost(self) -> float:
+        done = sum(p["dollars"] or 0 for p in map(Past, self.talk.here))
+        return done + ((dollars(self.coder.spent) or 0) if self.busy and self.coder else 0)
+
+    def models_line(self) -> str:
+        s = self.setup
+        return f"{s.small.model}{f' ({s.small.effort})' if s.small.effort else ''} works, {s.reviewer.model + ' reviews' if s.reviewer else 'nobody reviews'}" if s else "no model yet"
+
+    def footer_parts(self) -> tuple[str, float | None, str]:
+        s, room = self.setup, self.c.width
+        count = f"{sum(len(p.get('rules') or []) for p in packs())} rules"
+        head = " · ".join(([s.small.model + (f" {s.small.effort}" if s.small.effort and room > 90 else ""), f"reviewer {s.reviewer.model}" if s.reviewer else "no reviewer"] if s else []) + [count])
+        spent = f"${self.cost():.2f}" if self.cost() >= 0.005 else ""
+        if spent and room < 110:  # FreeHand gives up the right side first in a small window
+            return f"{head} · {spent}", self.context_level(), ""
+        return head, self.context_level(), spent
+
+    def print_banner(self, c: Any) -> None:
+        c.print()
+        c.print(Text.assemble((" HX ", "accent.bold"), (f"{__version__} · rules decide, a small model works", "dim")), no_wrap=True, overflow="ellipsis")
+        for line in (self.models_line(), ui.short_path(self.cwd), "Ask about the code, order a change or give a job. /rules /why /help"):
+            c.print(Text(f" {line}", style="dim"), no_wrap=True, overflow="ellipsis")
+        if self.said_first:
+            c.print(Text(f" {self.said_first}", style="accent"))
+
+    def goodbye(self) -> str:
+        spent = self.cost()
+        return " · ".join(["Conversation kept", *([f"${spent:.2f} at list prices"] if spent >= 0.005 else []), f"hx -c goes on here (or hx --resume {self.dir.name})"])
+
+    # commands
+
+    def handle(self, text: str) -> str | None:
+        word, _, rest = text.strip().partition(" ")
+        if word not in COMMANDS or text[:1].isspace():
+            return super().handle(text)
+        self.renderer.command(text.strip())
+        if self.busy and word not in WHILE_BUSY:
+            self.prefill = text.strip()
+            self.say(f"{word} runs once the work is done; it is back in the input (esc stops the work)", "dim")
+            return None
+        try:
+            getattr(self, "hx_" + word[1:])(rest.strip())
+        except (OSError, SetupError, account.AccountError) as exc:
+            self.say(str(exc), "err")
+        return None
+
+    def command(self, text: str) -> str | None:
+        word, _, arg = text.partition(" ")
+        if word == "/model":
+            self.pick_small(arg.strip())
+            return None
+        return super().command(text)
+
+    def set_config(self, key: str, value: Any) -> None:
+        """/model and /effort: the choice belongs to HX, FreeHand's own default stays"""
+        self.set_session_config(key, value)
+        self.follow()
+
+    def follow(self) -> None:
+        cfg, s = self.agent.cfg, self.setup
+        if s and s.small.engine == "freehand":
+            s.small = Spec("freehand", str(cfg["model"]), str(cfg.get("reasoning_effort") or ""), s.small.options | {k: cfg[k] for k in ("provider", "auth", "api_base", "api_key_env") if cfg.get(k)})
+            self.save()
+
+    def save(self) -> None:
+        assert self.setup is not None
+        self.setup.write()
+        self.chosen = True
+        self.keep()
+
+    def pick(self, part: str, arg: str, more: list[tuple[str, str]]) -> Any:
+        """a way to run models -> its Spec, or the number of one of the further rows"""
+        if arg:
+            return spec_of(arg, part)
+        there = [k for k in OFFERS if getattr(OFFERS[k], part)]
+        rows = [(getattr(OFFERS[k], part).model + f"  {getattr(OFFERS[k], part).effort}", OFFERS[k].title + ("" if ready(k) else f" · needs: {OFFERS[k].sign_in}")) for k in there]
+        used = getattr(self.setup, part, None)
+        at = next((i for i, k in enumerate(there) if str(getattr(OFFERS[k], part)) == str(used)), next((i for i, k in enumerate(there) if used and getattr(OFFERS[k], part).model == used.model), len(rows) + len(more) - 1 if part == "reviewer" and not used else 0))
+        n = self.select("Which model does the work?" if part == "small" else "Which model reads a change once?", rows + more, initial=at, subtitle="Or name one behind the command: ENGINE/MODEL:EFFORT")  # Enter changes nothing
+        return None if n is None else getattr(OFFERS[there[n]], part) if n < len(there) else n - len(there)
+
+    def pick_small(self, arg: str) -> None:
+        free = bool(self.setup and self.setup.small.engine == "freehand")
+        got = self.pick("small", arg, [("Another model", "of the service in use, from FreeHand's list")] if free else [])
+        if got == 0:
+            super().command("/model")
+            self.follow()
+        elif isinstance(got, Spec):
+            self.setup = self.setup or Setup(got)
+            self.setup.small = got
+            here, spent = self.talk.here, self.kept["requests"]
+            self.overrides = config(got)
+            self.open(fh.create(self.cwd, interactive=True, overrides=self.overrides))
+            self.talk.here, self.kept["requests"] = here, spent  # the new model is told what was asked and answered
+            self.save()
+        self.say(self.models_line() + ".", "dim")
+
+    def hx_reviewer(self, arg: str) -> None:
+        got = None if arg in ("none", "nobody") else self.pick("reviewer", arg, [("nobody", "a change is not read by a second model")])
+        if self.setup and (got is not None or arg):
+            self.setup.reviewer = got if isinstance(got, Spec) else None
+            self.save()
+        self.say(self.models_line() + ".", "dim")
+
+    def login(self) -> bool:
+        done = super().login()
+        if done and not self.chosen:
+            cfg = self.agent.cfg
+            self.setup = first_setup() or Setup(Spec("freehand", str(cfg["model"]), str(cfg.get("reasoning_effort") or ""), {k: cfg[k] for k in ("provider", "auth", "api_base", "api_key_env") if cfg.get(k)}), None)
+            if self.setup:
+                self.setup.write()
+                self.chosen, self.overrides = True, config(self.setup.small)
+                self.open(fh.create(self.cwd, interactive=True, overrides=self.overrides))
+                self.say(self.models_line() + ". /model and /reviewer change that.", "dim")
+        return done
+
+    def resume(self) -> None:
+        """the conversations of HX in this folder; FreeHand's own are its own affair"""
+        found = [x for x in conversations(self.cwd) if x["path"] != self.dir]
+        if not found:
+            return self.say("No earlier conversation here.", "dim")
+        n = self.select("Go on with a conversation", ui.session_rows(found))
+        if n is not None:
+            self.open(found[n]["path"], cwd=self.cwd)
+            self.forget_inputs()
+            self.start_over()
+
+    def undo(self) -> None:
+        super().undo()
+        for p in map(Past, reversed(self.talk.here)):
+            if p["files"] and not p["undone"]:
+                if (m := p.marks(self.cwd)) and not m[0].since(m[1], p["files"]):
+                    p.put(undone=True)
+                    self.over(p, None)
+                break
+
+    def help(self) -> None:
+        rows = Table.grid(padding=(0, 2))
+        rows.add_column(no_wrap=True)
+        rows.add_column(style="dim")
+        for name, about in COMMANDS.items():
+            rows.add_row(Text("  " + name, style="accent"), about)
+        super().help()  # it is longer than a small window, so what HX adds stands last
+        self.renderer.info(Group(Text("HX", style="title"), rows))
+
+    def hx_rules(self, arg: str) -> None:
+        all_ = [(p, r) for p in packs() for r in p.get("rules") or []]
+        names = list(dict.fromkeys((p["name"], r["name"]) for p, r in all_))
+        first = {(p["name"], r["name"]): r for p, r in reversed(all_)}
+        tabs = list(dict.fromkeys(n for n, _ in names))
+        fits = [n for n in names if arg.lower() in " ".join((*n, first[n]["reads"])).lower()] if arg else names
+        if not fits:
+            return self.say(f"No rule speaks of “{arg}”.")
+        if self.busy:
+            return self.say("\n".join(f"{n[1]}: {short(first[n]['reads'], 90)}" for n in fits[:20]))
+        n = self.select(f"{len(all_)} rules in {len(tabs)} packs", [(name, short(first[pack, name]["reads"], 70)) for pack, name in fits], subtitle="Type to search · Enter opens one",
+                        **({} if arg else {"tabs": [t.split(".")[-1] for t in tabs], "tab_of": [tabs.index(pack) for pack, _ in fits], "across": "All packs", "keys": "←→ pack"}))
+        if n is not None:
+            self.renderer.info(Text.from_ansi(section(next(p for p in packs() if p["name"] == fits[n][0]), fits[n][1])))
+
+    def hx_why(self, arg: str) -> None:
+        reads = {r["name"]: r["reads"] for p in packs() for r in p.get("rules") or []}
+        rows: list[tuple[str, str, list[Any]]] = []
+        for p in map(Past, self.talk.here[-3:]):
+            for s in p.state().get("log") or []:
+                step = STEPS.get(s["step"].split()[-1], s["step"])
+                if s.get("rule") and rows and rows[-1][1] == s["rule"] and rows[-1][0].startswith("Step: "):  # the three parts of a question
+                    rows[-1] = (f"{rows[-1][0]}, {step}", s["rule"], [f for f in rows[-1][2] if f in s["because"]])
+                elif s.get("rule"):
+                    rows.append((f"Step: {step}", s["rule"], s["because"]))
+            try:
+                rows += [(f"{d['outcome'].capitalize()}: {short(d['what'], 80)}", d["rule"], d["because"]) for d in map(json.loads, (p.at / "decisions.jsonl").read_text(encoding="utf-8").splitlines())]
+            except OSError:
+                pass
+        if not rows:
+            return self.say("No rule has decided anything in this conversation so far.", "dim")
+        out = Text()
+        for what, rule, because in rows[-8:]:
+            out.append(f"{what}\n", "bold").append(f"  rule “{rule}”: {short(reads.get(rule, ''), 300)}\n")
+            if because:
+                out.append(f"  because {'; '.join(dict.fromkeys(in_words(f) for f in because[:6]))}\n", "dim")
+        self.renderer.info(out)
+
+    def hx_all(self, arg: str) -> None:
+        last = next((p for p in reversed(self.talk.here) if (p / "answer.md").is_file()), None)
+        self.renderer.info(ui.Md((last / "answer.md").read_text(encoding="utf-8")) if last else Text("There is no answer yet.", style="dim"))
+
+    def judged(self, verdict: str, why: str) -> None:
+        p = self.talk.judge(verdict, why)
+        self.say(f"Kept: {verdict}: {short(p['request'] or '', 60)}" + (". Every further request here is told why." if why else "") if p else "There is no finished request.", "dim")
+
+    def hx_good(self, arg: str) -> None:
+        self.judged("good", arg)
+
+    def hx_bad(self, arg: str) -> None:
+        why = arg or self.ask("What was wrong?", "It goes along with every further request in this project") or ""
+        self.judged("bad", why)
+
+    def hx_trial(self, arg: str) -> None:
+        self.say("A trial makes past changes of this project once more, with the small model alone and with HX, and lets the tests of the project decide. It takes long and asks before it spends anything.")
+        if self.select("Look which past changes could be used? No model is asked for that.", [("Yes", ""), ("No", "")], filterable=False) == 0:
+            done, got = self.wait("Looking through the history", lambda: subprocess.run([sys.executable, "-I", "-m", "hx", "trial", "--list"], cwd=self.cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True))
+            if done:
+                self.say((got.stdout + "\n" + got.stderr).strip()[-3000:])
+        self.say("The trial itself runs outside this conversation. Type in a terminal here: hx trial", "dim")
+
+    def hx_guard(self, arg: str) -> None:
+        for agent, (title, _, _) in hook.places().items():
+            self.say(f"{title:12} " + ("guarded" if hook.guarded(agent) else "not guarded" if hook.used(agent) else "not on this machine"))
+        n = {"on": 0, "off": 1}.get(arg) if arg else self.select("The same rules in these agents?", [("Switch on", "they ask HX before a command runs or a file is changed"), ("Switch off", ""), ("Leave it", "")], filterable=False)
+        for agent in hook.places() if n in (0, 1) else ():
+            if n == 1 or hook.used(agent):
+                self.say(hook.switch(agent, n == 0))
+
+    def hx_account(self, arg: str) -> None:
+        if not account.mine().get("key"):
+            return self.say("This machine is not connected to an account, and HX works without one. An account adds rules of your own and of your team. To connect it, type in a terminal: hx login")
+        me = account.call("GET", "/v1/me")
+        self.say(f"{me.get('email', '')}, plan: {me.get('plan', 'free')} · {account.address()}/app/")
+
+
+def packs() -> list[dict[str, Any]]:
+    from .cli import all_packs
+
+    return all_packs()
+
+
+def section(pack: dict[str, Any], name: str) -> str:
+    """the part of a pack under one heading, in colours"""
+    text = pack["text"]
+    m = re.search(rf"^## {re.escape(name)}[ \t]*$.*?(?=^## |\Z)", text, re.M | re.S)
+    a, b = m.span() if m else (0, len(text))
+    return painted(text[a:b], [[x - a, y - a, c] for x, y, c in pack.get("marks") or [] if a <= x and y <= b]).rstrip()
+
+
+def config(spec: Spec) -> dict[str, Any]:
+    """what the session of the open conversation is made with: the same as every run of HX"""
+    if spec.engine == "freehand":
+        return FreeHand(spec, Path("."))._config(spec.effort) | {"request_user_input": False}
+    return {"model": spec.model, "provider": "openai-chat", "auth": "none", "api_base": "http://127.0.0.1:9/v1", "request_user_input": False}  # the program of its maker runs it
+
+
+def first_setup() -> Setup | None:
+    small, reviewer = suggestion()
+    return Setup(OFFERS[small].small, OFFERS[reviewer].reviewer if reviewer else None) if small else None  # type: ignore[arg-type]
+
+
+def apart(at: Path) -> None:
+    """keeps a conversation of HX out of FreeHand's own list, as models.py does with its runs"""
+    told = place.read(at / "session.json")
+    if told.get("interactive"):
+        place.write(at / "session.json", told | {"interactive": False})
+
+
+def conversations(here: Path) -> list[dict[str, Any]]:
+    return [x for x in fh.for_cwd(here, interactive_only=False) if (x["path"] / "hx.json").is_file()]
+
+
+def start(here: Path, first: str = "", go_on: bool = False, which: str | None = None, choose: bool = False) -> int:
+    """opens the interface. go_on: with the last conversation here. which: with this one. choose: with one from the list"""
+    from freehand.cli import ask_trust
+
+    note, at = "", None
+    if which:
+        at = fh.find(which)
+        if at is None or not (at / "hx.json").is_file():
+            print(f"There is no conversation {which!r}. `hx --resume` shows those of this folder.", file=sys.stderr)
+            return 2
+    elif go_on:
+        at = next((x["path"] for x in conversations(here)), None)
+        note = "" if at else "There is no earlier conversation here, so this is a new one."
+    if fh.trust(here) is None and ask_trust(here) is None:
+        return 0
+    s = Setup.read()
+    if s is None and (s := first_setup()):
+        s.write()
+        note = "Chosen by HX from what is signed in here. /model and /reviewer change it."
+    if at is None:
+        at = fh.create(here, interactive=True, overrides=config(s.small if s else OFFERS["chatgpt"].small))  # type: ignore[arg-type]
+    app = Terminal(at, here, s, first="/resume" if choose else first or None, overrides=config(s.small) if s else {})
+    app.said_first = note
+    return app.run()

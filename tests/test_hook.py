@@ -171,6 +171,26 @@ class Hooks(Case):
         over.set()
         t.join()
 
+    def test_a_question_ends_with_the_hx_that_would_answer_it(self):
+        import threading
+        import time
+        home, over, got = self.root / "request", threading.Event(), []
+
+        def nobody(what, say):
+            over.wait(10)
+            raise OSError  # stopped while the question was open
+        t = threading.Thread(target=hook.answer_questions, args=(home, nobody, over.is_set))
+        t.start()
+        w = threading.Thread(target=lambda: got.append(hook.over_there(home)("git push", "?")))
+        w.start()
+        time.sleep(0.6)
+        self.assertEqual(got, [])
+        over.set()
+        w.join(5)
+        t.join(5)
+        self.assertEqual(got, [False])
+        self.assertFalse((home / "listening").exists())
+
 
 class Skill(Case):
     """hx guard on also teaches the agents how rules are written"""

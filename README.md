@@ -25,13 +25,31 @@ If you use the editor Helix, its command is called `hx` as well. Then call this 
 ## First steps
 
 ```bash
-hx login chatgpt        # or use what is signed in already: Claude Code, Antigravity, Muse Code, an API key
-hx setup                # which model does the work, and which one reviews it
+curl -LsSf https://hx.sonnia.ai/install.sh | sh
 cd your/project
-hx                      # a conversation
-hx "why does the import fail when the file is empty?"
-hx "--dry-run should also skip the upload step"
-hx --undo               # takes the last change back
+hx
+```
+
+HX opens in your terminal. It takes the models that are signed in on your machine and says which; if there are none, it starts with a sign-in. Then write what you want: a question about the code, a change, or a job with a result that can be checked.
+
+| In the conversation | |
+|---|---|
+| `/rules` | the rules that hold here, to read and to search |
+| `/why` | what rules have decided, and because of which facts |
+| `/model`, `/reviewer` | who does the work, and who reads it once (also nobody) |
+| `/undo`, `/diff` | takes a change back, or shows it |
+| `/all` | everything that was found out for an answer, not only the short one |
+| `/good`, `/bad` | how it turned out. What you criticise goes along with every further request |
+| Esc | stops everything. What was done stays, and "go on" takes it up again |
+| `/help` | the rest: images, `@file`, themes, earlier conversations |
+
+You can write while HX works: the model reads it before its next step. "Thanks" or "run it again with -v" is one short call and starts no review; a message that changes files gets one, however short it is.
+
+```bash
+hx "why does the import fail when the file is empty?"     # opens HX and begins with this
+hx -c                                                     # goes on with the last conversation here
+hx -p "--dry-run should also skip the upload step"        # one request without the screen, for scripts and pipes
+hx help all                                               # every command and option
 ```
 
 HX needs no account. Nothing is sent to us unless you connect one.
@@ -48,7 +66,7 @@ Which step comes next, which remark counts and when a job is done is never left 
 > **Pushing**<br>
 > Ask before running `git push`, because this sends commits to a server. Running `git push --dry-run` is fine.
 
-`hx rules` shows all of them. `hx rules from AGENTS.md` shows which sentences of a file that you already have could be rules.
+`/rules` shows all of them, and one line in the conversation says so whenever a rule decides something. `hx rules from AGENTS.md` shows which sentences of a file that you already have could be rules.
 
 ## How well it works
 
@@ -95,7 +113,7 @@ The agent, the coding rules and the safety rules are free and stay on your machi
 
 ## Built on FreeHand
 
-HX runs its models in [FreeHand](https://github.com/microsoft/FreeHand) by Microsoft, an agent harness that leaves every decision to the model. That is right for frontier models; its authors write that smaller models do better in other harnesses. HX is the other half: the decisions that a small model gets wrong are made by rules. You can open every session of HX in FreeHand and go on there. HX is not affiliated with Microsoft.
+HX runs its models in [FreeHand](https://github.com/microsoft/FreeHand) by Microsoft, an agent harness that leaves every decision to the model, and its screen is FreeHand's as well. That is right for frontier models; its authors write that smaller models do better in other harnesses. HX is the other half: the decisions that a small model gets wrong are made by rules. You can open every session of HX in FreeHand and go on there. HX is not affiliated with Microsoft.
 
 ## Development
 

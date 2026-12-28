@@ -101,7 +101,15 @@ class Coder:
 
     def decide(self) -> tuple[list[tuple[str, ...]], str]:
         a = decide("steps", sorted(self.facts, key=str) + [("time_short",)] * (self.left() < 900))
+        self.why = a.why
         return [("part", p) for p, in a.all("part.next")] + [(s,) for s, in a.all("next")], a.one("request.kind", "")
+
+    def rule_of(self, step: tuple[str, ...]) -> tuple[str, list[Fact]]:
+        """the rule that has decided for this step, and the facts behind it"""
+        return self.why.get(("part.next", step[1]) if len(step) > 1 else ("next", step[0]), ("", []))
+
+    def announce(self, steps: list[tuple[str, ...]], kind: str) -> None:
+        self.tell(f"{kind + ': ' if kind else ''}{', '.join(STEPS[s[-1]] for s in steps)}")
 
     def left(self) -> float:
         return self.hours * 3600 - (time.time() - self.began)
@@ -143,12 +151,13 @@ class Coder:
                     self.guard.kind = kind
                 if not steps:
                     return Outcome(kind, self.answer, round(time.time() - self.began, 1), self.log, self.spent, self.parts.get("explain", "") or self.answer)
-                self.tell(f"{kind + ': ' if kind else ''}{', '.join(STEPS[s[-1]] for s in steps)}")
+                self.announce(steps, kind)
                 got = together([lambda s=s: self._timed(s) for s in steps])
                 for step, told in zip(steps, got):
                     if not isinstance(told, BaseException):
                         self.facts.add(("part.done", step[1]) if len(step) > 1 else ("did", step[0]))
-                        self.log.append({"step": " ".join(step), **told})
+                        rule, because = self.rule_of(step)
+                        self.log.append({"step": " ".join(step), "rule": rule, "because": [list(f) for f in because], **told})
                 self._state()
                 for told in got:
                     if isinstance(told, BaseException):
@@ -280,7 +289,7 @@ class Coder:
 
     def _stay(self) -> dict[str, Any]:
         self.points: list[dict[str, Any]] = []
-        keeper = stay.Keeper(lambda command, seconds: shell(self.folder, command, seconds), self.left, self._review_job if self.reviewer else None, self.small.harder)
+        keeper = self.keeper = stay.Keeper(lambda command, seconds: shell(self.folder, command, seconds), self.left, self._review_job if self.reviewer else None, self.small.harder)
         self._work_on("stay", self._with_note(text("job")) + (f"\n\n{self.note}" if self.note else ""), self._asked(), keeper.reply)
         proof = keeper.proof()
         self.answer = keeper.said + (f"\n\nChecked by HX:\n{proof}" if proof else "")

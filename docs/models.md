@@ -1,6 +1,6 @@
 # Models and sign-ins
 
-HX uses two models. The **small model** does the work. The **reviewer** is a strong model that reads a change or a job once before it is done. `hx setup` shows what is ready on your machine; you can call it again at any time.
+HX uses two models. The **small model** does the work. The **reviewer** is a strong model that reads a change or a job once before it is done. The first start of `hx` picks both from what is signed in on your machine and says which. In the conversation `/model` changes the one that works and `/reviewer` the one that reviews, also to nobody. `hx setup` does the same for scripts and shows what is ready.
 
 HX has no sign-in for models of its own and stores no key. It starts the programs that you use anyway, each as its maker ships it:
 
@@ -38,5 +38,17 @@ The setup lies in `~/.hx/setup.json`. A project cannot change it, so a repositor
 - **ChatGPT.** You sign in with FreeHand, with OpenAI's own sign-in for programs on your machine. What HX uses counts against your plan: [manage usage](https://chatgpt.com/settings/usage). It works with every plan of HX, also the free one. [More about ChatGPT plans](https://help.openai.com).
 - **Claude.** HX starts your own Claude Code with your own sign-in. It never sees the sign-in and does not change the program. With an API key, Claude runs in FreeHand.
 - **Antigravity and Muse Code.** HX starts the program with a task, as you would in a script. Antigravity is started without its questions about permissions, Muse Code with its own sandbox. HX cannot look at their single commands unless you switch the guard on (`hx guard on`, for Antigravity); it checks the files afterwards.
+
+## What you see of them
+
+The conversation looks the same with every small model, but not every program tells HX as much:
+
+| Small model in | Words | Commands | A rule that asks |
+|---|---|---|---|
+| FreeHand | while they are written | with what came out | opens a choice |
+| Claude Code | once a reply is complete | with what came out | opens a choice |
+| Muse Code, Antigravity | once a reply is complete | as far as the program reports them, without how they ended | cannot ask before a command |
+
+With the last three, a message that you write meanwhile is read when the current reply is complete.
 
 What a request costs is shown at list prices, also if your plan covers it.

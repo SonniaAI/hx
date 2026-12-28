@@ -1,18 +1,22 @@
-"""The command line of HX.
+"""HX: a small model does the work, rules that you can read decide around it.
 
-    hx                      a conversation: ask about the code in this folder, order a change, give a job
-    hx "the request"        one request
-    hx --more "..."         goes on from the last one         hx --undo      takes the last change back
-    hx --list               what has been asked here          hx --resume    goes on with a request that broke off
-    hx --good | --bad WHY   how the last one turned out. What you criticise goes along with every further request
+    hx                    opens it here: ask about the code, order a change, give a job
+    hx "the request"      the same, and begins with this
+    hx -p "the request"   one request, prints the answer (scripts, pipes, CI)
+    hx -c                 goes on with the last conversation here
+    hx --resume [ID]      goes on with another one
 
-    hx setup                which model does the work, and which one reviews it
-    hx rules                the rules that hold here, in plain English
-    hx guard on             the same rules hold in FreeHand, Claude Code, Codex and Antigravity
-    hx trial                does a small model with HX do as well as what you use today? On past changes of this project
-    hx gateway              the same rules in front of the tools of your company (MCP servers)
-    hx check                do the changes of this branch keep to the rules? For your CI
-    hx login                connects this machine to your account (rules of your own, learning, overview). Not needed
+In the conversation: /rules shows what holds here, /why what a rule has decided,
+/undo takes a change back, /model and /reviewer choose the models, /help the rest.
+
+For scripts and other agents:
+    hx guard on           the same rules in Claude Code, Codex, Antigravity, FreeHand
+    hx check              do the changes of this branch keep to the rules? For your CI
+    hx trial              does it do as well as what you use today? On past changes
+    hx gateway            the same rules in front of your company's tools (MCP)
+    hx login              connects this machine to your account. Not needed
+
+hx help all shows every command and option.
 """
 from __future__ import annotations
 
@@ -34,6 +38,27 @@ from .rules import coding, painted, questions, safety_question
 from .setup import OFFERS, Setup, SetupError, bash, ready, spec_of, suggestion
 
 COMMANDS = ("setup", "rules", "guard", "check", "trial", "learn", "login", "logout", "account", "hook", "freehand", "help")
+
+
+ALL = """
+Without the screen (each of these prints and ends):
+    hx --more "..."       goes on from the last request
+    hx -p --resume        goes on with a request that broke off
+    hx --undo             takes the last change back
+    hx --list             what has been asked here
+    hx --good, --bad WHY  how the last one turned out. What you criticise goes along
+                          with every further request
+    hx request --help     more: --kind, --full, --show, --alone, --hours, --note, --file
+
+Other commands:
+    hx setup              which model does the work, and which one reviews it
+    hx rules              the rules in plain English: show, check, add, edit, from,
+                          push, sync
+    hx learn              rules from what became of earlier changes in this project
+    hx account, logout    who is connected, and disconnecting
+    hx freehand ...       FreeHand itself, with its own options
+"""
+FOR_SCRIPTS = ("more", "undo", "force", "list", "good", "kind", "full", "show", "alone", "hours", "note", "file")  # a request with one of these prints its answer
 
 
 class Wrong(ValueError):
@@ -167,14 +192,41 @@ def trusted(folder: Path) -> None:
             tell("This folder has not been trusted so far, so its AGENTS.md is not read. Start hx here once by hand to change that.")
 
 
+def conversation(a: argparse.Namespace) -> bool:
+    """Does this open the interface? With a terminal, unless something only makes sense without it."""
+    return someone_there() and sys.stdout.isatty() and not a.print and a.bad is None and not any(getattr(a, k) for k in FOR_SCRIPTS) and a.words != ["-"]
+
+
+def cmd_interface(a: argparse.Namespace) -> int:
+    """the terminal agent, or today's plain conversation if the FreeHand that is installed does not fit"""
+    here = folder_of(a)
+    if here == Path.home():
+        tell("This is your home folder, and the models work in it. The folder of the project is the better place.")
+    if not bash():
+        raise Wrong("HX needs bash and git on this machine.")
+    try:
+        from . import terminal
+        why = terminal.misfit()
+    except (ImportError, AttributeError) as exc:
+        why = str(exc)
+    if why:
+        tell(f"The FreeHand on this machine does not fit the interface of HX ({why}), so this is the plain conversation.")
+        return cmd_request(a)
+    account.fresh(tell)
+    return terminal.start(here, " ".join(a.words).strip(), a.go_on, a.resume or None, a.resume == "")
+
+
 def cmd_request(a: argparse.Namespace) -> int:
     look = a.list or a.undo or a.good or a.bad is not None
+    resume = a.resume is not None
+    if a.go_on:
+        a.more = True
     text = " ".join(a.words)
     if a.file or text == "-":
         text = sys.stdin.read() if (a.file or "-") == "-" else Path(a.file).read_text(encoding="utf-8", errors="replace")
     text = text.strip().encode("utf-8", "replace").decode()
-    if not (text or look or a.resume or someone_there()):
-        raise Wrong('Say what you want: hx "the question, the change or the job"')
+    if not (text or look or resume or someone_there()) or a.print and not (text or look or resume):
+        raise Wrong('Say what you want: hx -p "the question, the change or the job"')
     here = folder_of(a)
     if here == Path.home() and not look:
         tell("This is your home folder, and the models work in it. The folder of the project is the better place.")
@@ -210,9 +262,9 @@ def cmd_request(a: argparse.Namespace) -> int:
                 return look_back(talk, a)
             if s and any(m and m.options.get("auth") == "chatgpt" for m in (s.small, s.reviewer)):
                 tell("Using your ChatGPT plan. Manage usage: https://chatgpt.com/settings/usage")
-            if not text and not a.resume:
+            if not text and not resume:
                 return session.talk(talk, tell, lambda: rules_text("", colourful()), plan)
-            got = talk.resume() if a.resume else talk.ask(text, a.kind, a.more)
+            got = talk.resume() if resume else talk.ask(text, a.kind, a.more)
         except KeyboardInterrupt:
             tell("\nStopped. `hx --undo` takes back what was changed so far, `hx --resume` goes on.")
             return 130
@@ -607,9 +659,11 @@ def parser() -> argparse.ArgumentParser:
         q.set_defaults(func=func)
         return q
 
-    q = command("request", cmd_request, "one request, or a conversation if there is none", "REQUEST")
+    q = command("request", lambda a: (cmd_interface if conversation(a) else cmd_request)(a), "a conversation, or one request with -p", "REQUEST")
+    q.add_argument("-p", "--print", action="store_true", help="one request without the screen; prints the answer")
+    q.add_argument("-c", "--continue", dest="go_on", action="store_true", help="go on with the last conversation here; with -p from the last request")
+    q.add_argument("--resume", nargs="?", const="", metavar="ID", help="go on with another conversation; with -p with a request that broke off")
     q.add_argument("--more", action="store_true", help="go on from the last request")
-    q.add_argument("--resume", action="store_true", help="go on with a request that broke off")
     q.add_argument("--undo", action="store_true", help="take the last change back")
     q.add_argument("--force", action="store_true", help="with --undo: also files that were changed since")
     q.add_argument("--list", action="store_true", help="what has been asked here")
@@ -671,8 +725,9 @@ def main(argv: list[str] | None = None) -> int:
         return gateway_cli.main(argv[1:])
     if argv[:1] == ["freehand"]:
         return freehand(*argv[1:])
-    if argv[:1] == ["help"]:
-        argv = ["--help"]
+    if argv in (["help"], ["help", "all"], ["-h"], ["--help"]):
+        print(__doc__.strip() + (f"\n{ALL.rstrip()}" if argv[-1] == "all" else ""))
+        return 0
     if shutil.which("bash") is None:
         tell("HX needs bash. On Windows use it in WSL.")
         return 2
