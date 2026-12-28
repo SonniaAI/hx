@@ -1,14 +1,14 @@
 # HX
 
-**A coding agent that lets a small model do the work, with rules you can read deciding around it.** HX runs on your machine, with the models you already have: your ChatGPT plan, Claude Code, Antigravity, Muse Code, or your own API keys.
+**A coding agent for the terminal in which a small model does the work and compiled rules make the control decisions.** HX runs on your machine with the models you already have access to: a ChatGPT plan, Claude Code, Antigravity, Muse Code, or your own API keys.
 
-[Website](https://hx.sonnia.ai) · [Rules](docs/rules.md) · [Gateway](docs/gateway.md) · [Models and sign-ins](docs/models.md) · [What leaves your machine](docs/privacy.md)
+[Website](https://hx.sonnia.ai) · [Rules](docs/rules.md) · [Gateway](docs/gateway.md) · [Models and sign-in](docs/models.md) · [Privacy](docs/privacy.md)
 
-> Preview. The models run commands with your rights, and there is no sandbox. The safety rules below stop common mistakes, not a determined attacker. For code you do not trust, use a container or a virtual machine.
+> Preview. The models execute commands with your user's permissions and without a sandbox. The safety rules below prevent common mistakes, not a determined attacker. Run HX in a container or a virtual machine when you work on code that you do not trust.
 
-## Install
+## Installation
 
-macOS and Linux (Windows: in WSL). You need git.
+macOS and Linux (on Windows, inside WSL). Git is required.
 
 ```bash
 curl -LsSf https://hx.sonnia.ai/install.sh | sh
@@ -20,100 +20,93 @@ Or with [uv](https://docs.astral.sh/uv/):
 uv tool install --python 3.12 git+https://github.com/arthur-drozdov/sonnia-hx
 ```
 
-If you use the editor Helix, its command is called `hx` as well. Then call this one `sonnia-hx`.
+The Helix editor also installs a command named `hx`. If you use both, start this one as `sonnia-hx`.
 
 ## First steps
 
 ```bash
-curl -LsSf https://hx.sonnia.ai/install.sh | sh
 cd your/project
 hx
 ```
 
-HX opens in your terminal. It takes the models that are signed in on your machine and says which; if there are none, it starts with a sign-in. Then write what you want: a question about the code, a change, or a job with a result that can be checked.
+On the first start HX detects which model providers are signed in on your machine, selects a working model and a reviewer, and shows the selection. If it finds none, it opens a sign-in dialogue. Then describe what you need: a question about the codebase, a change, or a job whose result can be verified by a command.
 
-| In the conversation | |
+By default HX sends a trace of each request to Sonnia: the request, the reply, commands and tool calls, the diff, the reviewer's findings and the outcome. Secrets are masked on your machine before anything is sent, and command output and unchanged files are never included. We derive rules from traces and use them to improve HX. HX shows a notice before the first trace; `/privacy off` in a conversation or `hx privacy off` in a shell stops sharing at any time. [Privacy](docs/privacy.md) documents the format, retention and deletion.
+
+| Command in a conversation | Effect |
 |---|---|
-| `/rules` | the rules that hold here, to read and to search |
-| `/why` | what rules have decided, and because of which facts |
-| `/model`, `/reviewer` | who does the work, and who reads it once (also nobody) |
-| `/undo`, `/diff` | takes a change back, or shows it |
-| `/all` | everything that was found out for an answer, not only the short one |
-| `/good`, `/bad` | how it turned out. What you criticise goes along with every further request |
-| Esc | stops everything. What was done stays, and "go on" takes it up again |
-| `/help` | the rest: images, `@file`, themes, earlier conversations |
+| `/rules` | list and search the rules in force; `/rules add` creates one |
+| `/why` | list the decisions that rules made and the facts they were based on |
+| `/model`, `/reviewer` | select the working model and the reviewer, or disable the review |
+| `/diff`, `/undo` | show or revert the last change |
+| `/all` | show the complete findings behind a condensed answer |
+| `/good`, `/bad` | rate the result; the criticism is added to the context of later requests in this project |
+| `/privacy` | show the sharing state and the last trace, change the setting, delete what was sent |
+| Esc | interrupt; completed work is kept and "go on" resumes it |
+| `/help` | everything else, including images, `@file` references, themes and earlier conversations |
 
-You can write while HX works: the model reads it before its next step. "Thanks" or "run it again with -v" is one short call and starts no review; a message that changes files gets one, however short it is.
+You can type while HX is working; the model reads the message before its next step. Short errands such as "run it again with -v" take a single model call and no review. Any request that modifies files is reviewed, regardless of its length.
 
 ```bash
-hx "why does the import fail when the file is empty?"     # opens HX and begins with this
-hx -c                                                     # goes on with the last conversation here
-hx -p "--dry-run should also skip the upload step"        # one request without the screen, for scripts and pipes
-hx help all                                               # every command and option
+hx "why does the import fail when the file is empty?"     # open a conversation with this request
+hx -c                                                     # continue the last conversation in this folder
+hx -p "--dry-run should also skip the upload step"        # one request without the interface, for scripts and pipes
+hx help all                                               # complete command reference
 ```
 
-HX needs no account. Nothing is sent to us unless you connect one.
+## How it works
 
-## What it does
+1. **Classification.** HX determines whether the request is a question about the code, a change to the project, or a job with a verifiable result.
+2. **Execution by the small model.** The strategy depends on the class. A question is split across three runs: one explains, one collects names and values, one tests hypotheses by executing code. A job ends only when a command has verified every requirement.
+3. **One review by a strong model.** Rules decide which of the reviewer's findings count, and the small model resolves those.
+4. **Rules on every command.** Force pushes and the deletion of your home folder are refused. Pushing, publishing, deploying and discarding uncommitted work require your confirmation.
 
-1. **It finds out what you want.** A question about the code, a change to the project, or a job with a result that can be checked.
-2. **The small model works,** in the way that fits. A question is shared by three runs: one explains, one collects names and values, one tries things out. A job only ends when a command proves every requirement.
-3. **A strong model reads the result once.** Rules decide which of its remarks count, and the small model completes the work.
-4. **Rules watch every command.** Force pushes and deleting your home folder are refused. Pushing, publishing, deploying and throwing away uncommitted work ask you first.
+No model decides which step comes next, which finding counts or when a job is complete. These decisions are [rules](docs/rules.md): English sentences with a fixed grammar, which a parser compiles and HX evaluates deterministically.
 
-Which step comes next, which remark counts and when a job is done is never left to a model. It is written in [rules](docs/rules.md). A rule is an English sentence that HX reads word by word and applies exactly as it stands:
+```
+## Pushing
+Ask before running `git push`,
+  except `git push --dry-run`,
+  because this sends commits to a server.
+```
 
-> **Pushing**<br>
-> Ask before running `git push`, because this sends commits to a server. Running `git push --dry-run` is fine.
+`/rules` lists all of them, and the conversation shows a line whenever a rule intervenes. When you state a standing preference in a request, for example "from now on use pnpm", HX offers to keep it as a rule after it has answered.
 
-`/rules` shows all of them, and one line in the conversation says so whenever a rule decides something. `hx rules from AGENTS.md` shows which sentences of a file that you already have could be rules.
+## Evaluation
 
-## How well it works
-
-We measured the small model alone and with HX on tasks that nobody had tuned HX for:
+We compared the small model alone with the same model inside HX on held-out tasks, which were not used to tune HX:
 
 | Test | Small model alone | With HX |
 |---|---:|---:|
 | 65 questions about codebases, every point answered | 42.9% | **63.1%** |
-| 197 changes to real projects, could be merged as they were | 13.2% | **37.8%** |
-| 20 hard tasks in a terminal | 23.8% | **42.5%** |
+| 197 changes to real projects, mergeable without edits | 13.2% | **37.8%** |
+| 20 hard terminal tasks | 23.8% | **42.5%** |
 
-So look at every change before you merge it. These are our own tests and no official scores. The small model was GPT-6.1 Terra, GPT-6.2 Sol (low) or Muse Ember 1.1, the reviewer Claude Opus 5.6. They were made with the loop that HX used before it ran in FreeHand. On 58 practice changes the small model did at least as well in FreeHand: 79% passed their tests instead of 74%. More on [hx.sonnia.ai](https://hx.sonnia.ai).
+Most changes still need work before they can be merged, so review each one. These are our own measurements, not official benchmark scores. The small model was GPT-6.1 Terra, GPT-6.2 Sol (low) or Muse Ember 1.1, and the reviewer was Claude Opus 5.6. The figures were obtained with an earlier version of the execution engine. On 58 development tasks the small model passed the tests in 79% of the cases with the current engine and in 74% with the earlier one. Details are on [hx.sonnia.ai](https://hx.sonnia.ai).
 
-Do not take our word for it. `hx trial` lets the small model alone and HX make past changes of your own project once more, and the tests that came with these changes decide. [How that works](docs/trial.md)
+`hx trial` runs the same comparison on your repository: the small model alone and HX reimplement past commits, and the tests from those commits decide. See [Trial](docs/trial.md).
 
-## The same rules in your other agents
+## Rules for MCP tools
 
-```bash
-hx guard on             # FreeHand, Claude Code, Codex and Antigravity ask HX before a command runs or a file is changed
-hx guard off
+Agents that issue refunds or send e-mail act through tools that speak MCP, the Model Context Protocol. `hx gateway` is a proxy in front of those servers that evaluates your rules on every call:
+
 ```
-
-In Claude Code and Codex this includes the end of the work, for example "`npm test` must pass before finishing". Codex runs new hooks only once you trust them: type `/hooks` there.
-
-These agents also get a [skill](hx/skills/hx-rules/SKILL.md) that teaches them the grammar of the rules. Ask one of them: "Turn the conventions in our AGENTS.md into HX rules." `hx rules check team.rules` checks any file of rules, without an account.
-
-## Guardrails for your company's tools
-
-An agent that refunds orders or sends e-mails works with tools that speak MCP. `hx gateway` stands in front of them and holds every call to your rules:
-
-> Never call `refund_order` if the amount is more than 500, because larger refunds need a person.
+Never call `refund_order`
+  if the amount is more than 500,
+  because larger refunds need a person.
+```
 
 ```bash
 hx gateway add shop -- npx shop-mcp
-hx gateway tools        # what rules can say about each tool
+hx gateway tools        # the terms that rules can use for each tool
 hx gateway on
 ```
 
-More in [Guardrails in front of your company's tools](docs/gateway.md). Rules of your own need an account.
+See [Gateway](docs/gateway.md). Rules of your own require the Pro plan.
 
-## With an account
+## Accounts and plans
 
-The agent, the coding rules and the safety rules are free and stay on your machine. An account at [hx.sonnia.ai](https://hx.sonnia.ai) adds an overview of all your machines. With the Pro plan come rules of your own (`hx rules add "never touch old migrations"`), rules learned from what became of earlier changes, and your rules in the CI (`hx check`) and in front of [tools that your agents use](docs/gateway.md). Rules and records for a whole company are part of Enterprise.
-
-## Built on FreeHand
-
-HX runs its models in [FreeHand](https://github.com/microsoft/FreeHand) by Microsoft, an agent harness that leaves every decision to the model, and its screen is FreeHand's as well. That is right for frontier models; its authors write that smaller models do better in other harnesses. HX is the other half: the decisions that a small model gets wrong are made by rules. You can open every session of HX in FreeHand and go on there. HX is not affiliated with Microsoft.
+The agent, the coding rules and the safety rules are free, run locally and need no account. An account at [hx.sonnia.ai](https://hx.sonnia.ai) adds an overview of the requests on all your machines. The Pro plan adds your own rules (`hx rules add "never touch old migrations"`), rules proposed from the outcome of earlier changes, enforcement in CI (`hx check`) and enforcement in front of [MCP tools](docs/gateway.md). Rules and audit records for an organisation are part of the Enterprise plan, for which trace sharing is off.
 
 ## Development
 
@@ -123,4 +116,4 @@ uv venv && uv pip install -e .
 cd tests && ../.venv/bin/python -m unittest
 ```
 
-Apache License 2.0. Questions and reports: [issues](https://github.com/arthur-drozdov/sonnia-hx/issues), or sonnia@sonnia.ai for anything about security.
+Apache License 2.0. Report bugs in the [issue tracker](https://github.com/arthur-drozdov/sonnia-hx/issues) and security problems to sonnia@sonnia.ai.

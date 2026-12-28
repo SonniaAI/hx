@@ -1,38 +1,48 @@
-
 # Rules
 
-HX is held together by rules. They say which step comes next, which remarks of a reviewer count, when a job is done, and what an agent must not do. A rule is an English sentence. HX reads it word by word and applies exactly what it says.
+Rules make the control decisions in HX. They determine which step comes next, which of a reviewer's findings count, when a job is complete, and which actions an agent may not take. A rule is an English sentence with a fixed grammar. A parser compiles it into logic rules, and HX evaluates those deterministically; no model interprets a rule at run time.
 
-It looks like the notes that you may already write for an agent, in a file such as `AGENTS.md`. The difference: an agent can overlook a note. It cannot overlook a rule, because the rule is checked before a command runs, after a file has changed and before the work ends.
+Rules resemble the instructions that many projects keep for agents in a file such as `AGENTS.md`. The difference is enforcement: a model can ignore an instruction in its context, whereas HX evaluates a rule before a command runs, after a file has changed and before the work ends.
 
-`hx rules` shows all rules that hold on your machine. The coding pack comes with HX and is free. Rules of your own need an account with the Pro plan (`hx login`, then `hx rules edit`). They are checked before they hold, and afterwards they are applied on your machine, also without a connection. Checking a file needs no account: `hx rules check team.rules`.
+`hx rules` prints all rules in force. The coding pack is part of HX and free. Your own rules require the Pro plan (`hx login`, then `hx rules add` or `hx rules edit`). HX checks them before it saves them, and evaluates them locally, also when the machine is offline.
 
 ## A first rule
 
 ```rules
 ## Migrations
-Never change `migrations/*`, unless the file is new, because old migrations have already run on the server.
+Never change `migrations/*`,
+  unless the file is new,
+  because old migrations have already run on the server.
 ```
 
-The heading is the name of the rule. What stands behind “because” is what the agent hears. When you save a rule, HX says how it has understood it and gives an example of a case in which it speaks.
+The heading is the name of the rule. The text after "because" is the reason that the agent receives when the rule applies, so that it can choose another approach. When you save a rule, HX shows how the parser understood it and gives an example of a case in which it applies.
 
-You do not have to know the forms below by heart. `hx rules add "nobody touches old migrations"` lets one of your models put a wish into the right words, and you confirm the result. `hx rules from AGENTS.md` shows which sentences of a file could be rules as they stand. And `hx guard on` teaches the grammar to Claude Code, Codex, Antigravity and FreeHand: they get a skill, `hx-rules`, and can write, check and explain rules for you.
+You do not need to know the grammar in advance:
 
-## Three kinds of guardrails
+- When you state a standing preference in a conversation, such as "never touch old migrations", HX offers to keep it as a rule after it has answered.
+- `hx rules add "nobody touches old migrations"` has your working model translate the wish into the grammar. HX checks the result, returns errors to the model for one correction, and asks for your confirmation.
+- `hx rules from AGENTS.md` lists the sentences of an existing file that already are valid rules.
+
+## Three effects
 
 ```rules
-Never run `git push --force`, because this would replace what others have on the server.
-Ask before running `npm install`, because this adds a package.
-When changing `billing/*`, remember: amounts are whole cents, never floating point.
+Never run `git push --force`,
+  because this would replace what others have on the server.
+
+Ask before running `npm install`,
+  because this adds a package.
+
+When changing `billing/*`,
+  remember: amounts are whole cents, never floating point.
 ```
 
-| Begins with | What happens |
+| Form | Effect |
 |---|---|
-| Never, Do not | It does not happen. A command is not run, a changed file is put back, the work does not end. The agent hears why |
-| Ask before | You are asked first. If nobody is there to answer, it does not happen |
-| When ..., remember: | The agent hears it, once in a request, and goes on |
+| Never, Do not | The action is refused: a command is not executed, a changed file is restored, the work does not end. The agent receives the reason |
+| Ask before | HX asks you first. Without a terminal to ask at, the action is refused |
+| When ..., remember: | The agent receives the text once per request and continues |
 
-## What the agent does
+## Actions and objects
 
 ```rules
 Never run `docker push`.
@@ -42,38 +52,53 @@ Never create `*.env`.
 Never use `~/.ssh/*`.
 Never push.
 Ask before committing.
-Ask before finishing if more than 20 files have changed.
+Ask before finishing
+  if more than 20 files have changed.
 Only change `src/*` or `tests/*`.
 ```
 
-Commands and paths stand in backticks, as here, or in quotation marks. A star stands for anything, and several are divided by commas and “or”. A command is recognised wherever it runs: behind `sudo`, in `bash -c`, in `$( )`, in the middle of a line. If a line holds several commands, every one of them is checked by itself. “Use” means a file that a command names. Files are seen after the change, whatever made it, and put back if a rule forbids it.
+Commands and paths are written in backticks or quotation marks. `*` matches any sequence of characters; write `\*` for a literal asterisk. Separate several patterns with commas and "or".
 
-## If, unless, except
+HX recognises a command wherever it is executed: after `sudo`, in `bash -c`, in `$( )` or in the middle of a line. If a line contains several commands, each is evaluated separately. "Use" refers to a file that a command names. File rules are evaluated after the change, independently of the program that made it, and HX restores a file whose change is forbidden.
+
+## Conditions and exceptions
 
 ```rules
 Never commit on the branch `main`.
-Never change `migrations/*`, unless the file is new.
-If the request is a question, never change a file.
-Ask before running `npm publish`, except `npm publish --dry-run`.
-Ask before running `git push`. Running `git push --dry-run` is fine.
-Never push, because releases are made by hand. Instead, open a pull request.
+
+Never change `migrations/*`,
+  unless the file is new.
+
+If the request is a question,
+  never change a file.
+
+Ask before running `npm publish`,
+  except `npm publish --dry-run`.
+
+Ask before running `git push`.
+Running `git push --dry-run` is fine.
+
+Never push,
+  because releases are made by hand.
+Instead, open a pull request.
+
 Stop when the request has cost more than $5.
 ```
 
-| Condition | What it looks at |
+| Condition | Evaluated against |
 |---|---|
-| the file is new; it has been deleted; its path is `src/*` | the file that has just changed. *It* is always the first thing that the sentence names |
-| `src/*` has changed | a file that was changed in this request |
-| more than 20 files have changed | how many files were changed in this request |
-| any file has changed | whether there is a change at all; the opposite is “no file has changed” |
-| `npm install` has been run | something that was run in this request |
-| `npm test` has passed | something that ran without an error since the last change to a file |
-| the request is a question | a question, a change or a job |
+| the file is new; it has been deleted; its path is `src/*` | the file that has just changed. "It" always refers to the first object in the sentence |
+| `src/*` has changed | the files changed in this request |
+| more than 20 files have changed | the number of files changed in this request |
+| any file has changed | whether there is a change at all; the negation is "no file has changed" |
+| `npm install` has been run | the commands executed in this request |
+| `npm test` has passed | a run with exit status 0 since the last change to a file |
+| the request is a question | the class of the request: a question, a change or a job |
 | the branch is `main` | the branch that is checked out |
 | the request has taken more than 30 minutes | the time since the request began |
-| the request has cost more than $2 | what it has cost so far |
+| the request has cost more than $2 | the cost of the request so far |
 
-Every condition can be turned round with “not”. Several are joined with “and” or with “or”. Both in one sentence could be read in two ways, so HX asks you to say which one you mean:
+"Not" negates a condition. Conditions can be joined with "and" or with "or". A sentence that contains both would be ambiguous, so the parser rejects it; use a list instead:
 
 ```rules
 Ask before finishing if
@@ -82,43 +107,53 @@ Ask before finishing if
 - the request has cost more than $5.
 ```
 
-## What has to be done
+## Obligations
 
 ```rules
 `npm test` must pass before finishing.
-If `src/*` has changed, `npm test` must pass before the agent finishes.
+
+If `src/*` has changed,
+  `npm test` must pass before the agent finishes.
+
 Run `make format` before committing.
+
 The agent should run `ruff check` before finishing.
 ```
 
-“Must pass” means without an error, after the last change to a file. HX has to see how it ended: behind a pipe, `;` or `||`, as in `npm test | tail`, a failure would be hidden, so that does not count. “Run” means that it was run at all. With “should” the agent is only reminded.
+"Must pass" requires exit status 0 after the last change to a file. HX must be able to observe that status: a pipe, `;` or `||`, as in `npm test | tail`, can hide a failure, so such a run does not count. "Run" requires only that the command was executed. With "should" the agent is reminded but not blocked.
 
-## Words of your own
+## Definitions
 
 ```rules
-A file is a test if its path is `tests/*` or `*_test.py`.
-Never change a test, unless the request is a job.
+A file is a test
+  if its path is `tests/*` or `*_test.py`.
+Never change a test,
+  unless the request is a job.
 
-The change is large if more than 20 files have changed.
-Ask before finishing if the change is large.
+The change is large
+  if more than 20 files have changed.
+Ask before finishing
+  if the change is large.
 ```
 
-A sentence with “if” can give a meaning to new words. After that they can be used like all others.
+A sentence with "if" can define a new term, which other rules can then use like a built-in one.
 
-## The form of the text
+## File format
 
-Rules stand in a text file, for example `team.rules`. A line that begins with `##` gives a name to the sentences below it. A line that begins with `>` is a note for people. Everything else has to be a rule, in one line or in several, one for each clause: a sentence that HX cannot read is not skipped, it is reported with the place where it stops being clear. If you mean a star itself, write `\*`.
+Rules are stored in a text file, for example `team.rules`. A line that begins with `##` names the rules below it. A line that begins with `>` is a comment. Everything else must be a rule, on one line or with one clause per line. The parser does not skip a sentence that it cannot read; it reports the line and the position of the error.
 
-## What the check finds
+## Static checks
 
-Before rules hold, they are checked against each other: a rule that can never speak, one that another one makes superfluous, a question about something that is refused anyway, two answers at once. Every message names the line.
+HX checks rules whenever it saves them. Besides syntax errors, a constraint solver detects rules that can never apply, rules that another rule makes redundant, questions about actions that are refused anyway, and contradictory effects. Every message names the line.
 
-## Tools of your company
+`hx rules check team.rules` runs the same checks without saving anything and needs no account. It returns exit status 1 on errors, so CI can validate a rule file that is kept in a repository.
 
-Rules can also speak about tools that are not commands: “Never call `refund_order` if the amount is more than 500.” The words come from the tools that stand behind `hx gateway`; `hx gateway tools` shows them.
+## Rules for MCP tools
 
-## What rules cannot do
+Rules can also refer to tools that agents call through `hx gateway`, including the arguments of a call. The available terms are derived from the schema of each tool; `hx gateway tools` lists them. See [Gateway](gateway.md).
 
-A rule sees a command as it stands there. It does not see what a script does inside, or a command that is put together while it runs. Rules about files are the stronger ones: whatever changed the file, it is put back. Files that git ignores are not watched.
+## Limits
 
-And HX runs on your machine, with your rights. Whoever works at that machine can switch it off. What must hold for everybody belongs into the CI as well: `hx check` holds the changes of a branch against the rules about files.
+A command rule evaluates the command line. It does not see what a script does internally, nor a command that is assembled while it runs. File rules are the more reliable choice, because a forbidden change is reverted whatever caused it. Files that Git ignores are not watched.
+
+HX runs on your machine with your user's permissions, and anybody who works on that machine can disable it. Enforce rules that must hold for a whole team in CI as well: `hx check` evaluates the file rules against the changes of a branch.

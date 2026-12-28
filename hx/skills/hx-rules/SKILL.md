@@ -13,7 +13,7 @@ A rule is an English sentence with a fixed grammar. HX compiles it and enforces 
 2. Write the rules into a file such as `team.rules`, with the forms below. One wish may need two sentences, and one sentence is better than two.
 3. Check it: `hx rules check team.rules`. It needs no account. It names the place of every mistake, says back how each sentence was understood, and gives a case in which it speaks. Repair and check again until no line says `mistake`.
 4. Compare what HX says back with what the user wanted. A sentence can be correct and mean something else.
-5. Show the user the rules and what could not be said. Only when he agrees: `hx rules push team.rules` puts them into force for his account (Pro). It replaces his earlier rules, so begin with `hx rules mine > team.rules` if there are any.
+5. Show the user the rules and what could not be said. Only after the user agrees: `hx rules push team.rules` puts them into force for his account (Pro). It replaces his earlier rules, so begin with `hx rules mine > team.rules` if there are any.
 
 ## The parts of a sentence
 
@@ -33,14 +33,17 @@ Never change `migrations/*`,
 | condition | unless the file is new | when it holds, or when it does not |
 | reason | because ... | what the agent is told. Give one whenever you can |
 
-A line that begins with `>` is a note for people. A sentence ends with a full stop and may take several lines.
+A line that begins with `>` is a note for people. A sentence ends with a full stop. Put each clause on a line of its own and indent every line after the first by two spaces.
 
 ## Four effects
 
 ```rules
-Never run `git push --force` or `git push -f`, because this would replace what others have.
-Ask before running `npm install`, because this adds a package.
-When changing `billing/*`, remember: amounts are whole cents, never floating point.
+Never run `git push --force` or `git push -f`,
+  because this would replace what others have.
+Ask before running `npm install`,
+  because this adds a package.
+When changing `billing/*`,
+  remember: amounts are whole cents, never floating point.
 Only change `src/*` or `tests/*`.
 ```
 
@@ -86,7 +89,8 @@ Single exceptions: Ask before running `npm publish`, except `npm publish --dry-r
 ## What has to be done first
 
 ```rules
-If `src/*` has changed, `npm test` must pass before the agent finishes.
+If `src/*` has changed,
+  `npm test` must pass before the agent finishes.
 Run `make format` before committing.
 The agent should run `ruff check` before finishing.
 Stop when the request has cost more than $5.
@@ -97,8 +101,10 @@ Stop when the request has cost more than $5.
 ## Words of your own
 
 ```rules
-A file is a test if its path is `tests/*` or `*_test.py`.
-Never change a test, unless the request is a job.
+A file is a test
+  if its path is `tests/*` or `*_test.py`.
+Never change a test,
+  unless the request is a job.
 ```
 
 ## Usual mistakes
