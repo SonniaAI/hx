@@ -14,6 +14,7 @@ import re
 import subprocess
 import sys
 import threading
+import time
 from typing import Any, Callable
 
 from freehand import session as fh, ui
@@ -55,7 +56,7 @@ NEEDS: list[tuple[Any, str, str]] = [
     (ui.Interactive, "command", "text"), (ui.Interactive, "menu_commands", "skills"), (ui.Interactive, "observe", "kind data"), (ui.Interactive, "interrupt", ""), (ui.Interactive, "undo", ""),
     (ui.Interactive, "help", ""), (ui.Interactive, "login", ""), (ui.Interactive, "print_banner", "c"), (ui.Interactive, "footer_parts", ""), (ui.Interactive, "goodbye", ""),
     (ui.Interactive, "select", "title rows initial subtitle filterable"), (ui.Interactive, "wait", "label work"), (ui.Interactive, "say", "text style_"), (ui.Interactive, "set_config", "key value"),
-    (ui.Interactive, "set_session_config", "key value"), (ui.Interactive, "refresh", ""), (ui.Interactive, "run", ""), (ui.Interactive, "resume", ""), (ui.Interactive, "start_over", ""), (ui.Interactive, "forget_inputs", ""), (ui, "session_rows", "found"), (ui.Renderer, "replay", "entry"), (ui.Renderer, "doing", ""), (ui.Renderer, "notice", "text style_"),
+    (ui.Interactive, "set_session_config", "key value"), (ui.Interactive, "refresh", ""), (ui.Interactive, "run", ""), (ui.Interactive, "resume", ""), (ui.Interactive, "start_over", ""), (ui.Interactive, "forget_inputs", ""), (ui, "session_rows", "found"), (ui.tui.InputArea, "_open_question", "request"), (ui.tui.InputArea, "_pending_questions", ""), (ui.Renderer, "replay", "entry"), (ui.Renderer, "doing", ""), (ui.Renderer, "notice", "text style_"),
     (ui.Renderer, "info", "renderable"), (ui.Renderer, "reply", "text"), (ui.Renderer, "command", "text"), (ui.Renderer, "user", "text"), (ui.Renderer, "__call__", "kind data"), (ui.Md, "__init__", "text"),
     (ui.questions.Questions, "__call__", "args check_cancel"), (Agent, "submit", "text images clear_cancel on_cancel"), (Agent, "load_prompt", ""), (Agent, "take_inbox", ""), (Agent, "save_transcript", ""),
     (Agent, "_append_user", "text"), (Agent, "journal", "kind"), (Agent, "_check_cancel", ""), (Agent, "tool_bash", "args k"), (fh, "create", "cwd interactive overrides"), (fh, "for_cwd", "cwd"), (fh, "find", "prefix"),
@@ -341,7 +342,7 @@ class Terminal(ui.Interactive):
 
     def told(self, line: str) -> None:
         """what HX says on the way. A run in the background waits with it until nobody is writing"""
-        line = line.replace(", 0 of them count", ", none of them counts")
+        line = line.replace(", 0 of them count", ", none of them counts").replace(", 1 of them count", ", 1 of them counts")
         if threading.current_thread() in self.speakers:
             self.renderer.notice(line.strip(), "warn" if line.startswith(("refused", "The ")) else "dim")
         else:
@@ -458,6 +459,7 @@ class Terminal(ui.Interactive):
             pack, fired = guard.asked if guard and guard.asked else ("", None)
             always = "Always allow this" if pack == "coding.safety" else ""
             title = short("".join(c if c.isprintable() else " " for c in f"Allow `{short(what, 200)}`? {say}"), 480)
+            threading.Thread(target=self.unfold, daemon=True).start()
             got = json.loads(self.questions({"questions": [{"title": title, "options": [x for x in ("Allow once", "Not now", always) if x]}], "wait": True}, self.agent._check_cancel))
             answer = (got.get("answers") or [{}])[0].get("answer", "")
             yes = answer in ("Allow once", always) and bool(answer)
@@ -466,8 +468,26 @@ class Terminal(ui.Interactive):
                 s.allow = self.setup.allow = sorted({*s.allow, fired.rule})
                 s.write()
                 guard.packs = self.talk.packs = account.packs(s.allow, s.safety)
+            if answer and answer not in ("Allow once", "Not now", always):
+                self.handle(answer)  # words of your own reach the model at its next step, like every message
             self.told(f"{'Allowed' if yes else 'Not allowed'} by you{', from now on' if yes and answer == always else ''} · rule “{fired.rule if fired else ''}”")
             return yes
+
+    def unfold(self) -> None:
+        """opens the question with its choices, so that nobody has to know F2. Not over something that you are writing"""
+        for _ in range(100):
+            area = self.prompt
+            if area is None or not area.app.is_running:
+                pass
+            elif waiting := area._pending_questions():
+                def now() -> None:
+                    if area.question is None and not area.buffer.text:
+                        area._open_question(waiting[0])
+                        area.app.invalidate()
+
+                area.app.loop.call_soon_threadsafe(now)
+                return
+            time.sleep(0.05)
 
     # what stands around the conversation
 
