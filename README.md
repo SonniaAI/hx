@@ -53,11 +53,11 @@ We measured the small model alone and with HX on tasks that nobody had tuned HX 
 
 | Test | Small model alone | With HX |
 |---|---:|---:|
-| 65 questions about codebases, every point answered | 32.8% | **57.7%** |
+| 65 questions about codebases, every point answered | 42.9% | **63.1%** |
 | 197 changes to real projects, could be merged as they were | 13.2% | **37.8%** |
 | 20 hard tasks in a terminal | 23.8% | **42.5%** |
 
-So look at every change before you merge it. These are our own tests and no official scores. The small model was GPT-6.1 Terra, GPT-6.2 Sol (low) or Muse Ember 1.1, the reviewer Claude Opus 5.6. They were made with the loop that HX used before it ran in FreeHand; a comparison of the two is under way. More on [hx.sonnia.ai](https://hx.sonnia.ai).
+So look at every change before you merge it. These are our own tests and no official scores. The small model was GPT-6.1 Terra, GPT-6.2 Sol (low) or Muse Ember 1.1, the reviewer Claude Opus 5.6. They were made with the loop that HX used before it ran in FreeHand. On 58 practice changes the small model did at least as well in FreeHand: 79% passed their tests instead of 74%. More on [hx.sonnia.ai](https://hx.sonnia.ai).
 
 ## The same rules in your other agents
 
