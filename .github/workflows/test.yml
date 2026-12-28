@@ -34,6 +34,6 @@ jobs:
       - run: HX_INSTALL_SPEC="$PWD" sh install.sh
       - run: |
           export PATH="$HOME/.local/bin:$PATH"
-          hx --version && sonnia-hx --version && hx rules | grep "not allowed"
+          hx --version && sonnia-hx --version && hx rules | grep "HX refuses"
           printf '#!/bin/sh\necho "helix 25.07"\n' > /tmp/hx && chmod +x /tmp/hx
           PATH="/tmp:$PATH" HX_INSTALL_SPEC="$PWD" sh install.sh | grep "called sonnia-hx"
