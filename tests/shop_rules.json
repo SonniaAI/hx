@@ -1,0 +1,508 @@
+[
+ {
+  "look": [],
+  "name": "yours",
+  "of": "you",
+  "program": {
+   "about": "",
+   "language": 1,
+   "locks": [
+    {
+     "kind": "lock",
+     "on": [
+      "call"
+     ],
+     "rule": "Refunds",
+     "say": "Larger refunds need a person.",
+     "when": [
+      [
+       "is",
+       "call.tool",
+       [
+        "refund_order"
+       ]
+      ],
+      [
+       "is",
+       "arg.amount",
+       [
+        "?v1"
+       ]
+      ],
+      [
+       "cmp",
+       ">",
+       "?v1",
+       50000
+      ]
+     ]
+    },
+    {
+     "kind": "lock",
+     "on": [
+      "call"
+     ],
+     "rule": "Refunds",
+     "say": "Larger refunds need a person.",
+     "when": [
+      [
+       "not",
+       "arg.amount",
+       [
+        "_"
+       ]
+      ],
+      [
+       "is",
+       "call.tool",
+       [
+        "refund_order"
+       ]
+      ]
+     ]
+    },
+    {
+     "kind": "ask",
+     "on": [
+      "call"
+     ],
+     "rule": "Refunds (2)",
+     "say": "This is a lot of money.",
+     "when": [
+      [
+       "is",
+       "call.tool",
+       [
+        "refund_order"
+       ]
+      ],
+      [
+       "is",
+       "arg.amount",
+       [
+        "?v2"
+       ]
+      ],
+      [
+       "cmp",
+       ">",
+       "?v2",
+       10000
+      ]
+     ]
+    },
+    {
+     "kind": "lock",
+     "on": [
+      "call"
+     ],
+     "rule": "Refunds (3)",
+     "say": "Somebody has to look at the order first.",
+     "when": [
+      [
+       "not",
+       "called",
+       [
+        "get_order"
+       ]
+      ],
+      [
+       "is",
+       "call.tool",
+       [
+        "refund_order"
+       ]
+      ]
+     ]
+    },
+    {
+     "kind": "lock",
+     "on": [
+      "call"
+     ],
+     "rule": "Mail",
+     "say": "Mail goes to colleagues only.",
+     "when": [
+      [
+       "none",
+       [
+        [
+         "is",
+         "arg.recipient",
+         [
+          "?v3"
+         ]
+        ],
+        [
+         "like",
+         "?v3",
+         "*@example.com"
+        ]
+       ]
+      ],
+      [
+       "is",
+       "call.tool",
+       [
+        "send_email"
+       ]
+      ],
+      [
+       "is",
+       "arg.recipient",
+       [
+        "_"
+       ]
+      ]
+     ]
+    },
+    {
+     "kind": "lock",
+     "on": [
+      "call"
+     ],
+     "rule": "Customers",
+     "say": "Never call `delete_customer`.",
+     "when": [
+      [
+       "is",
+       "call.tool",
+       [
+        "delete_customer"
+       ]
+      ]
+     ]
+    },
+    {
+     "kind": "lock",
+     "on": [
+      "call"
+     ],
+     "rule": "Orders",
+     "say": "Never call `close_order` if `close_order` has been called.",
+     "when": [
+      [
+       "is",
+       "call.tool",
+       [
+        "close_order"
+       ]
+      ],
+      [
+       "is",
+       "called",
+       [
+        "close_order"
+       ]
+      ]
+     ]
+    },
+    {
+     "kind": "remind",
+     "on": [
+      "call"
+     ],
+     "rule": "Orders (2)",
+     "say": "Closed orders cannot be opened again.",
+     "when": [
+      [
+       "is",
+       "call.tool",
+       [
+        "close_order"
+       ]
+      ]
+     ]
+    }
+   ],
+   "pack": "yours",
+   "shown": [],
+   "strata": [],
+   "things": []
+  },
+  "required": false,
+  "rules": [
+   {
+    "about": "",
+    "example": [
+     "The tool is `refund_order`."
+    ],
+    "kind": "lock",
+    "name": "Refunds",
+    "reads": "Never call `refund_order`, if the amount is more than 500 or no amount is given, because larger refunds need a person.",
+    "text": "Never call `refund_order` if the amount is more than 500 or no amount is given, because larger refunds need a person"
+   },
+   {
+    "about": "",
+    "example": [
+     "The amount is 100.01.",
+     "The tool is `refund_order`."
+    ],
+    "kind": "ask",
+    "name": "Refunds (2)",
+    "reads": "Ask before calling `refund_order`, if the amount is more than 100, because this is a lot of money.",
+    "text": "Ask before calling `refund_order` if the amount is more than 100, because this is a lot of money"
+   },
+   {
+    "about": "",
+    "example": [
+     "The tool is `refund_order`."
+    ],
+    "kind": "lock",
+    "name": "Refunds (3)",
+    "reads": "Never call `refund_order`, unless `get_order` has been called, because somebody has to look at the order first.",
+    "text": "Never call `refund_order` unless `get_order` has been called, because somebody has to look at the order first"
+   },
+   {
+    "about": "",
+    "example": [
+     "The recipient is `something else`.",
+     "The tool is `send_email`."
+    ],
+    "kind": "lock",
+    "name": "Mail",
+    "reads": "Never call `send_email`, if the recipient is not `*@example.com`, because mail goes to colleagues only.",
+    "text": "Never call `send_email` if the recipient does not end with `@example.com`, because mail goes to colleagues only"
+   },
+   {
+    "about": "",
+    "example": [
+     "The tool is `delete_customer`."
+    ],
+    "kind": "lock",
+    "name": "Customers",
+    "reads": "Never call `delete_customer`.",
+    "text": "Never call `delete_customer`"
+   },
+   {
+    "about": "",
+    "example": [
+     "The tool is `close_order`.",
+     "`close_order` has been called."
+    ],
+    "kind": "lock",
+    "name": "Orders",
+    "reads": "Never call `close_order`, if `close_order` has been called.",
+    "text": "Never call `close_order` if `close_order` has been called"
+   },
+   {
+    "about": "",
+    "example": [
+     "The tool is `close_order`."
+    ],
+    "kind": "remind",
+    "name": "Orders (2)",
+    "reads": "When calling `close_order`, remember: Closed orders cannot be opened again.",
+    "text": "When calling `close_order`, remember that closed orders cannot be opened again"
+   }
+  ],
+  "text": "## Refunds\nNever call `refund_order` if the amount is more than 500 or no amount is given, because larger refunds need a person.\nAsk before calling `refund_order` if the amount is more than 100, because this is a lot of money.\nNever call `refund_order` unless `get_order` has been called, because somebody has to look at the order first.\n\n## Mail\nNever call `send_email` if the recipient does not end with `@example.com`, because mail goes to colleagues only.\n\n## Customers\nNever call `delete_customer`.\n\n## Orders\nNever call `close_order` if `close_order` has been called.\nWhen calling `close_order`, remember that closed orders cannot be opened again.\n",
+  "tools": {
+   "shop/close_order": {
+    "args": {
+     "kind": "object",
+     "need": [
+      "order_id"
+     ],
+     "of": {
+      "order_id": {
+       "fact": "arg.order_id",
+       "kind": "text",
+       "path": [
+        "order_id"
+       ],
+       "words": [
+        "order",
+        "id"
+       ]
+      },
+      "seconds": {
+       "fact": "arg.seconds",
+       "kind": "number",
+       "path": [
+        "seconds"
+       ],
+       "unit": "hundredths",
+       "words": [
+        "seconds"
+       ]
+      }
+     }
+    },
+    "called": "close_order",
+    "destroys": true,
+    "mark": "dde1576f89e78d8f",
+    "name": "close_order",
+    "reads": false,
+    "server": "shop"
+   },
+   "shop/crash": {
+    "args": {
+     "kind": "object",
+     "need": [],
+     "of": {}
+    },
+    "called": "crash",
+    "destroys": true,
+    "mark": "57a41f5565ef3672",
+    "name": "crash",
+    "reads": false,
+    "server": "shop"
+   },
+   "shop/delete_customer": {
+    "args": {
+     "kind": "object",
+     "need": [
+      "customer_id"
+     ],
+     "of": {
+      "customer_id": {
+       "fact": "arg.customer_id",
+       "kind": "text",
+       "path": [
+        "customer_id"
+       ],
+       "words": [
+        "customer",
+        "id"
+       ]
+      }
+     }
+    },
+    "called": "delete_customer",
+    "destroys": true,
+    "mark": "c9c372769156ef83",
+    "name": "delete_customer",
+    "reads": false,
+    "server": "shop"
+   },
+   "shop/get_order": {
+    "args": {
+     "kind": "object",
+     "need": [
+      "order_id"
+     ],
+     "of": {
+      "order_id": {
+       "fact": "arg.order_id",
+       "kind": "text",
+       "path": [
+        "order_id"
+       ],
+       "words": [
+        "order",
+        "id"
+       ]
+      }
+     }
+    },
+    "called": "get_order",
+    "destroys": false,
+    "mark": "1d600a5b1433b4e9",
+    "name": "get_order",
+    "reads": true,
+    "server": "shop"
+   },
+   "shop/refund_order": {
+    "args": {
+     "kind": "object",
+     "need": [
+      "order_id"
+     ],
+     "of": {
+      "amount": {
+       "fact": "arg.amount",
+       "kind": "number",
+       "path": [
+        "amount"
+       ],
+       "unit": "hundredths",
+       "words": [
+        "amount"
+       ]
+      },
+      "order_id": {
+       "fact": "arg.order_id",
+       "kind": "text",
+       "path": [
+        "order_id"
+       ],
+       "words": [
+        "order",
+        "id"
+       ]
+      },
+      "reason": {
+       "fact": "arg.reason",
+       "kind": "word",
+       "path": [
+        "reason"
+       ],
+       "values": [
+        "damaged",
+        "late",
+        "changed_mind"
+       ],
+       "words": [
+        "reason"
+       ]
+      }
+     }
+    },
+    "called": "refund_order",
+    "destroys": true,
+    "mark": "7e60874ce5a64e52",
+    "name": "refund_order",
+    "reads": false,
+    "server": "shop"
+   },
+   "shop/send_email": {
+    "args": {
+     "kind": "object",
+     "need": [
+      "recipients",
+      "subject"
+     ],
+     "of": {
+      "recipients": {
+       "count": "arg.recipients_count",
+       "kind": "list",
+       "of": {
+        "fact": "arg.recipient",
+        "kind": "text",
+        "path": [
+         "recipients"
+        ],
+        "words": [
+         "recipient"
+        ]
+       },
+       "path": [
+        "recipients"
+       ],
+       "words": [
+        "recipients"
+       ]
+      },
+      "subject": {
+       "fact": "arg.subject",
+       "kind": "text",
+       "path": [
+        "subject"
+       ],
+       "words": [
+        "subject"
+       ]
+      }
+     }
+    },
+    "called": "send_email",
+    "destroys": false,
+    "mark": "dc5ad0358d27654a",
+    "name": "send_email",
+    "reads": false,
+    "server": "shop"
+   }
+  }
+ }
+]
