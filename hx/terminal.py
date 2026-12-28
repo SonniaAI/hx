@@ -49,6 +49,7 @@ GO_ON = {"go on", "continue", "go on please", "please go on", "please continue",
 CODE = re.compile(r"`[^`]+`|\b[\w/-]+\.[a-z]{1,5}\b|\b\w+\(\)|\b[a-z0-9]+_\w+\b|\b[a-z]+[A-Z]\w+\b")
 TALK = re.compile(r"\b(you|your|that|this|it|again)\b", re.I)
 ADDED = "\n\n# What the user has added while the work was under way. Where it differs from the words above, it counts"
+ERRAND = re.compile(r"\s*(please\s+)?(git|commit|push|pull|stage|stash)\b", re.I)
 OPEN = ("the request now", "# The request now\n\n")
 
 # What HX relies on in FreeHand: the parameters that it passes or gets, in their order. FreeHand may add others behind them.
@@ -83,6 +84,8 @@ def straight(text: str, talked: bool) -> bool:
     words = text.split()
     if len(words) <= 3 and not CODE.search(text) and "?" not in text:
         return True  # hello, thanks, go on
+    if ERRAND.match(text) and len(words) < LONG:
+        return True  # nothing to prove and nothing to plan
     if not talked or len(words) >= LONG:
         return False
     return not ("?" in text and CODE.search(text) and not TALK.search(text))
@@ -206,6 +209,7 @@ class Terminal(ui.Interactive):
     def __init__(self, session_dir: Path, cwd: Path, setup: Setup | None, **more: Any) -> None:
         self.setup, self.chosen, self.known = setup, setup is not None, account
         self.coder: Coder | None = None
+        self.run_there: object | None = None  # the run of another maker's program that is under way
         self.decided = 0  # decisions of hooks that have been shown
         self.small: Engine | None = None
         self.reviewer: Engine | None = None
@@ -402,8 +406,14 @@ class Terminal(ui.Interactive):
     def may_there(self, what: str, say: str, pack: str = "", rule: str = "") -> bool:
         """a question from a hook. It comes from a thread that only waits for questions"""
         self.speakers.add(threading.current_thread())
+        run = self.run_there
+
+        def check() -> None:  # the next message may begin before this thread has seen that the last one was stopped
+            if self.run_there is not run or self.stopping:
+                raise Cancelled()
+
         try:
-            return self.may(what, say, pack, rule)
+            return self.may(what, say, pack, rule, check)
         except (KeyboardInterrupt, Stopped, Cancelled):
             return False
 
@@ -463,7 +473,11 @@ class Terminal(ui.Interactive):
             a._append_user(text)
             a.journal("user", text=text)
             self.renderer("model_call", {})
-            reply, used = outside("\n\n".join([text, *more]))
+            self.run_there = object()
+            try:
+                reply, used = outside("\n\n".join([text, *more]))
+            finally:
+                self.run_there = None
             self.kept["outside"][inner.spec.engine] = job.session
             self.renderer.end_group()
             self.renderer.reply(stay.form_of(reply)[1] if job.step == "stay" else reply)
@@ -504,7 +518,7 @@ class Terminal(ui.Interactive):
 
     # a rule asks
 
-    def may(self, what: str, say: str, pack: str = "", rule: str = "") -> bool:
+    def may(self, what: str, say: str, pack: str = "", rule: str = "", check: Callable[[], None] | None = None) -> bool:
         with self.asking_lock:
             guard = self.coder.guard if self.coder else None
             if not rule and guard and guard.asked:
@@ -512,7 +526,7 @@ class Terminal(ui.Interactive):
             always = "Always allow this" if pack == "coding.safety" else ""
             title = short("".join(c if c.isprintable() else " " for c in f"Allow `{short(what, 200)}`? {say}"), 480)
             threading.Thread(target=self.unfold, daemon=True).start()
-            got = json.loads(self.questions({"questions": [{"title": title, "options": [x for x in ("Allow once", "Not now", always) if x]}], "wait": True}, self.agent._check_cancel))
+            got = json.loads(self.questions({"questions": [{"title": title, "options": [x for x in ("Allow once", "Not now", always) if x]}], "wait": True}, check or self.agent._check_cancel))
             answer = (got.get("answers") or [{}])[0].get("answer", "")
             yes = answer in ("Allow once", always) and bool(answer)
             if yes and answer == always and rule and self.setup and guard:

@@ -90,7 +90,7 @@ class Straight(unittest.TestCase):
     def test_what_goes_straight_to_the_model(self):
         for text, talked, wanted in (("Thanks!", False, True), ("go on", True, True), ("why did you do that?", True, True), ("what is the next step?", True, True), ("run it again with -v", True, True),
                                      ("do the same for with_vat", True, True), ("why does `total` round here?", True, False), ("Why does the import fail?", False, False),
-                                     ("Make x two", False, True), ("word " * 30, True, False)):
+                                     ("Make x two", False, True), ("commit README.md with the message 'x', then run git push", False, True), ("Pushing fails when the branch is new, repair that", False, False), ("word " * 30, True, False)):
             self.assertEqual(terminal.straight(text, talked), wanted, text)
 
 
@@ -371,6 +371,24 @@ say(type="result", subtype="success", result=" ".join(got), usage={}, total_cost
                 self.assertIn("rule “Pushing”", said)
                 self.assertIn("refused by the rule “Rewriting what others have”", said)
                 self.assertIn("exit 1", said)
+
+    def test_a_question_from_a_hook_that_was_stopped_does_not_hold_up_the_next_one(self):
+        self.open()
+        app, got = self.app, []
+        app.coder = None
+        for turn in range(2):
+            app.run_there = object()
+            t = threading.Thread(target=lambda: got.append(app.may_there("git push", "This sends commits.", "coding.safety", "Pushing")))
+            t.start()
+            for _ in range(100):
+                if app.questions.pending:
+                    break
+                time.sleep(0.02)
+            self.assertTrue(app.questions.pending, turn)
+            app.questions.clear()  # what Esc does
+            app.run_there = None
+            t.join(3)
+            self.assertEqual(got, [False] * (turn + 1))
 
 class CommandLine(Interface):
     def hx(self, *words, there=True):

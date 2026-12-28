@@ -84,12 +84,15 @@ def answered(job: Job) -> Iterator[None]:
     from .hook import answer_questions
 
     over = threading.Event()
-    if job.guard and job.asks:
-        threading.Thread(target=answer_questions, args=(job.guard.home, job.asks, over.is_set), daemon=True).start()
+    listener = threading.Thread(target=answer_questions, args=(job.guard.home, job.asks, over.is_set), daemon=True) if job.guard and job.asks else None
+    if listener:
+        listener.start()
     try:
         yield
     finally:
         over.set()
+        if listener:
+            listener.join(2)
 
 
 def add(a: Used, b: Used) -> Used:

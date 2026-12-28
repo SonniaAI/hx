@@ -16,6 +16,7 @@ import shutil
 import sys
 import time
 from typing import Any, Callable
+import uuid
 
 from . import place
 from .guard import Guard
@@ -41,8 +42,13 @@ def over_there(home: Path, asked: Callable[[], Any] = lambda: None) -> Callable[
         name = f"question-{os.getpid()}"
         (home / f"{name}.new").write_text(json.dumps([what, question, *([by[0], by[1].rule] if by else [])]), encoding="utf-8")
         os.replace(home / f"{name}.new", home / f"{name}.json")
-        until = time.time() + 900
+        until, there = time.time() + 900, ""
         while time.time() < until:
+            now = listening(home)
+            if there and now != there:  # the HX that listened has been stopped, and it does not end this process: other programs start their hooks apart from themselves
+                (home / f"{name}.json").unlink(missing_ok=True)
+                return False
+            there = now
             try:
                 yes = (home / f"{name}.answer").read_text(encoding="utf-8") == "yes"
                 (home / f"{name}.answer").unlink()
@@ -54,8 +60,27 @@ def over_there(home: Path, asked: Callable[[], Any] = lambda: None) -> Callable[
     return ask
 
 
+def listening(home: Path) -> str:
+    """the mark of the HX that answers questions right now, or nothing"""
+    try:
+        return (home / "listening").read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
 def answer_questions(home: Path, ask: Callable[..., bool], over: Callable[[], bool]) -> None:
     """the other end of over_there"""
+    mark = uuid.uuid4().hex
+    home.mkdir(parents=True, exist_ok=True)
+    (home / "listening").write_text(mark, encoding="utf-8")
+    try:
+        _answer(home, ask, over)
+    finally:
+        if listening(home) == mark:
+            (home / "listening").unlink(missing_ok=True)
+
+
+def _answer(home: Path, ask: Callable[..., bool], over: Callable[[], bool]) -> None:
     while not over():
         for path in home.glob("question-*.json"):
             try:
