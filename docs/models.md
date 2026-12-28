@@ -16,6 +16,8 @@ HX runs models either in its built-in engine, which calls the provider's API, or
 
 Working model and reviewer can come from different providers. We have evaluated HX with GPT-6.2 Sol (low), GPT-6.1 Terra (high) and Muse Ember 1.1 (max) as working models and Claude Opus 5.6 (medium) as the reviewer. Other combinations are supported, but we have no measurements for them.
 
+Our [estimate on the Coding Agent Index](https://hx.sonnia.ai/progress/) applies to one combination only: Muse Ember 1.1 as the working model and Claude Opus 5.6 as the reviewer. Other working models start from different scores and cost more per task. In the figures that Artificial Analysis published on 27 December 2026, Muse Ember 1.1 scores 46 points for $0.08 per task and GPT-6.2 Sol at low effort 37.2 points for $0.33, both without HX. On a subscription, usage counts against the allowance of your plan instead.
+
 ```bash
 hx setup --small chatgpt --reviewer claude
 hx setup --small muse --reviewer none
