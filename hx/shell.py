@@ -36,6 +36,7 @@ class Simple:
 
     words: list[str] = field(default_factory=list)
     files: list[str] = field(default_factory=list)
+    then: str = ""  # what stands behind it: && || | & ; or nothing
 
 
 def _closing(text: str, i: int) -> int:
@@ -60,8 +61,8 @@ def _closing(text: str, i: int) -> int:
     return len(text)
 
 
-def split(text: str) -> tuple[list[Simple], list[str]]:
-    """the simple commands of a text, and the texts inside it that are commands again"""
+def split(text: str) -> tuple[list[Simple], list[tuple[str, Simple | None]]]:
+    """the simple commands of a text, and the texts inside it that are commands again, with the shell that reads them, if it is one"""
     out, inner = [Simple()], []
     word, has, target, documents, i = "", False, False, [], 0
 
@@ -72,12 +73,15 @@ def split(text: str) -> tuple[list[Simple], list[str]]:
             target = False
         word, has = "", False
 
-    def end_command() -> None:
+    def end_command(then: str = "") -> None:
         nonlocal target
         end_word()
         target = False
         if out[-1].words or out[-1].files:
+            out[-1].then = then
             out.append(Simple())
+        elif len(out) > 1 and out[-2].then in ("", ")") and then != "(":  # behind a bracket
+            out[-2].then = then
 
     while i < len(text):
         c = text[i]
@@ -97,24 +101,24 @@ def split(text: str) -> tuple[list[Simple], list[str]]:
                     i += 2
                 elif text.startswith("$(", i) and not text.startswith("$((", i):
                     j = _closing(text, i + 2)
-                    inner.append(text[i + 2 : j])
+                    inner.append((text[i + 2 : j], None))
                     word, i = word + text[i : j + 1], j + 1
                 elif text[i] == "`":
                     j = text.find("`", i + 1)
                     j = len(text) if j < 0 else j
-                    inner.append(text[i + 1 : j])
+                    inner.append((text[i + 1 : j], None))
                     word, i = word + text[i : j + 1], j + 1
                 else:
                     word, i = word + text[i], i + 1
             i += 1
         elif text.startswith("$(", i) and not text.startswith("$((", i):
             j = _closing(text, i + 2)
-            inner.append(text[i + 2 : j])
+            inner.append((text[i + 2 : j], None))
             word, has, i = word + text[i : j + 1], True, j + 1
         elif c == "`":
             j = text.find("`", i + 1)
             j = len(text) if j < 0 else j
-            inner.append(text[i + 1 : j])
+            inner.append((text[i + 1 : j], None))
             word, has, i = word + text[i : j + 1], True, j + 1
         elif c == "#" and not has:
             i = text.find("\n", i)
@@ -137,7 +141,7 @@ def split(text: str) -> tuple[list[Simple], list[str]]:
                 target = True
         elif c == "\n":
             command = out[-1]
-            end_command()
+            end_command(";")
             i += 1
             for mark, tabs, owner in documents:  # what follows is text for a program, not a command
                 lines, start = [], i
@@ -149,12 +153,14 @@ def split(text: str) -> tuple[list[Simple], list[str]]:
                         break
                     lines.append(line)
                 i = min(start, len(text))
-                if owner.words and os.path.basename(owner.words[0]) in SHELLS or command.words and os.path.basename(command.words[0]) in SHELLS:
-                    inner.append("\n".join(lines))
+                shell = next((c for c in (owner, command) if c.words and os.path.basename(c.words[0]) in SHELLS), None)
+                if shell:
+                    inner.append(("\n".join(lines), shell))
             documents = []
         elif c in ";&|()":
-            end_command()
-            i += 1
+            then = next((x for x in ("&&", "||", "|&", ";;") if text.startswith(x, i)), c)
+            end_command(then[0] if then in ("|&", ";;") else then)
+            i += len(then)
         elif c in " \t\r":
             end_word()
             i += 1
@@ -164,12 +170,48 @@ def split(text: str) -> tuple[list[Simple], list[str]]:
     return [s for s in out if s.words or s.files], inner
 
 
+def decide(simple: list[Simple]) -> list[bool]:
+    """For every command: has it ended well for sure if the whole line has? In `a && b` both have, in `a; b`, `a | b`, `a || b` and `a & b` one cannot tell about a."""
+    out, strict, pipes, depth, statements = [False] * len(simple), False, False, 0, [[]]
+    for i, c in enumerate(simple):
+        first, inside = c.words[0] if c.words else "", depth > 0
+        depth = max(0, depth + (first in ("if", "while", "until", "for", "case")) - (first in ("fi", "done", "esac")))
+        statements[-1].append((i, strict, pipes, inside or depth > 0 or first in KEYWORDS))
+        if first == "set":
+            strict |= any(re.fullmatch(r"-[a-z]*e[a-z]*", w) or w == "errexit" for w in c.words[1:])
+            pipes |= "pipefail" in c.words
+        if c.then in (";", "&"):
+            statements.append([])
+    statements = [x for x in statements if x]
+    for x in statements:
+        last = x is statements[-1]
+        if simple[x[-1][0]].then == "&" or not last and (not x[-1][1] or any(simple[i].then in ("&&", "||") for i, *_ in x[:-1])):
+            continue  # its result is lost, unless `set -e` ends the line there
+        known = True
+        for n in range(len(x) - 1, -1, -1):
+            i, _, pipes, hidden = x[n]
+            then, before = simple[i].then if n < len(x) - 1 else "", simple[x[n - 1][0]].then if n else ""
+            if then == "||":
+                break
+            start = n
+            while start and simple[x[start - 1][0]].then == "|":
+                start -= 1
+            behind = simple[x[start - 1][0]].then if start else ""  # what stands before the whole pipe
+            out[i] = known and not hidden and behind != "||" and (then != "|" or pipes)
+            if before == "||":
+                break
+    return out
+
+
 @dataclass
 class Read:
     """what rules can know about a command"""
 
     runs: list[str] = field(default_factory=list)  # git, git push, git push origin, git push --force, rm -r build
     names: list[str] = field(default_factory=list)  # every word that can be a file
+    sure: list[str] = field(default_factory=list)  # those that have ended well for sure if the line has
+    last: list[str] = field(default_factory=list)  # those of the last command, if it is one of them
+    parts: list["Read"] = field(default_factory=list)  # the same for every command of the line by itself
 
 
 def _name(word: str, folder: Path) -> str:
@@ -186,10 +228,11 @@ def _name(word: str, folder: Path) -> str:
 
 
 def read(command: str, folder: Path | str = ".", depth: int = 0) -> Read:
-    r, at = Read(), Path(folder)
+    whole, at = Read(), Path(folder)
     simple, inner = split(command)
-    for s in simple:
-        words = list(s.words)
+    for s, sure in zip(simple, decide(simple)):
+        r, words, texts = Read(), list(s.words), [t for t, shell in inner if shell is s]
+        r.names += [_name(f, at) for f in s.files]
         while words and (words[0] in KEYWORDS or re.match(r"[A-Za-z_]\w*\+?=", words[0])):
             words.pop(0)
         while words and os.path.basename(words[0]) in WRAPPERS:
@@ -201,35 +244,49 @@ def read(command: str, folder: Path | str = ".", depth: int = 0) -> Read:
                     words.pop(0)
             if wrapper in ("timeout", "gtimeout") and words:
                 words.pop(0)
-        r.names += [_name(f, at) for f in s.files]
-        if not words:
-            continue
-        program = os.path.basename(words[0])
-        if program in SHELLS and "-c" in words[1:-1]:
-            inner.append(words[words.index("-c") + 1])
-        elif program in SHELLS and any(re.fullmatch(r"-[a-z]*c", w) for w in words[1:-1]):
-            inner.append(words[next(i for i, w in enumerate(words) if re.fullmatch(r"-[a-z]*c", w)) + 1])
-        elif program == "eval":
-            inner.append(" ".join(words[1:]))
-        plain, options, skip = [program], [], False
-        for w in words[1:]:
-            if skip:
-                skip = False
-            elif w.startswith("-") and len(w) > 1:
-                options.append(w.split("=", 1)[0])
-                if re.fullmatch(r"-[A-Za-z]{2,5}", w):  # -rf is -r and -f
-                    options += [f"-{x}" for x in w[1:]]
-                skip = "=" not in w and len(plain) == 1 and w in VALUES.get(program, ())
-            else:
-                plain.append(w)
-        files = [_name(w, at) for w in plain[1:]]
-        r.runs += [" ".join(plain[:n]) for n in range(1, min(len(plain), 8) + 1)]
-        r.runs += [f"{' '.join(plain[:n])} {o}" for o in options[:20] for n in range(1, min(len(plain), 3) + 1)]
-        r.runs += [f"{program} {o} {f}" for o in options[:6] for f in files[:12]]
-        r.names += files
-    if depth < 4:
-        for text in inner:
-            more = read(text, folder, depth + 1)
-            r.runs, r.names = r.runs + more.runs, r.names + more.names
-    r.runs, r.names = list(dict.fromkeys(r.runs))[:600], list(dict.fromkeys(r.names))[:300]
-    return r
+        if words:
+            program = os.path.basename(words[0])
+            if program in SHELLS and "-c" in words[1:-1]:
+                texts.append(words[words.index("-c") + 1])
+            elif program in SHELLS and any(re.fullmatch(r"-[a-z]*c", w) for w in words[1:-1]):
+                texts.append(words[next(i for i, w in enumerate(words) if re.fullmatch(r"-[a-z]*c", w)) + 1])
+            elif program == "eval":
+                texts.append(" ".join(words[1:]))
+            plain, options, skip, open_ = [program], [], False, True
+            for w in words[1:]:
+                if skip:
+                    skip = False
+                elif w == "--" and open_ and program not in ("npm", "pnpm", "yarn"):  # behind it nothing is an option any more; npm hands on what follows
+                    open_ = False
+                elif w.startswith("-") and len(w) > 1 and open_:
+                    options.append(w.split("=", 1)[0])
+                    if re.fullmatch(r"-[A-Za-z]{2,5}", w):  # -rf is -r and -f
+                        options += [f"-{x}" for x in w[1:]]
+                    skip = "=" not in w and len(plain) == 1 and w in VALUES.get(program, ())
+                else:
+                    plain.append(w if open_ or not w.startswith("-") else f"-- {w}")
+            options = [o for i, o in enumerate(options) if not (o.startswith("--") and "--no-" + o[2:] in options[i + 1 :])]  # --dry-run --no-dry-run
+            files = [_name(w, at) for w in plain[1:]]
+            r.runs += [" ".join(plain[:n]) for n in range(1, min(len(plain), 8) + 1)]
+            r.runs += [f"{' '.join(plain[:n])} {o}" for o in options[:20] for n in range(1, min(len(plain), 3) + 1)]
+            r.runs += [f"{program} {o} {f}" for o in options[:6] for f in files[:12]]
+            r.names += files
+        _add(whole, r, sure)
+        for text in texts * (depth < 4):
+            _add(whole, read(text, folder, depth + 1), sure)
+    for text in [t for t, shell in inner if shell is None] * (depth < 4):
+        _add(whole, read(text, folder, depth + 1), False)
+    whole.runs, whole.names, whole.sure = _once(whole.runs, 600), _once(whole.names, 300), _once(whole.sure, 600)
+    return whole
+
+
+def _once(items: list[str], most: int) -> list[str]:
+    return list(dict.fromkeys(items))[:most]
+
+
+def _add(whole: Read, r: Read, sure: bool) -> None:
+    """one command of a line, or a line inside it"""
+    if r.runs or r.names:
+        whole.parts += r.parts or [Read(_once(r.runs, 600), _once(r.names, 300))]
+        won = (r.sure if r.parts else r.runs) if sure else []
+        whole.runs, whole.names, whole.sure, whole.last = whole.runs + r.runs, whole.names + r.names, whole.sure + won, (r.last if r.parts else r.runs) if sure else []

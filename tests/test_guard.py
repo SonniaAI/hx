@@ -90,6 +90,38 @@ class Guarding(Case):
         self.assertEqual(self.guard(packs).before("vim b.py"), ("", ""))
         self.assertEqual(len((self.root / "request" / "decisions.jsonl").read_text().splitlines()), 1)
 
+    def test_what_is_fine_for_one_command_does_not_cover_its_neighbour(self):
+        def answer(line):
+            asked = []
+            why, _ = Guard(self.project, {"coding.safety": SAFETY}, self.root / f"r{len(list(self.root.iterdir()))}", ask=lambda what, say: bool(asked.append(say))).before(line)
+            return "asked" if asked else "refused" if why else "runs"
+        for line in ("git push --dry-run", "git push -n && ls", "git push origin main --dry-run", "npm publish --dry-run; git status"):
+            self.assertEqual(answer(line), "runs", line)
+        for line in ("git push --dry-run && git push", "git push; git push --dry-run", "git push origin main && echo --dry-run", "npm publish --dry-run && npm publish", "kubectl delete pod x --dry-run; kubectl delete pod y",
+                     "terraform apply && terraform plan --dry-run", "git push -- --dry-run", "git push --dry-run --no-dry-run", "bash -c 'git push --dry-run; git push'", "aws s3 rm s3://b && ls --dry-run"):
+            self.assertEqual(answer(line), "asked", line)
+        self.assertEqual(answer("git push -n && git push -f"), "refused")
+
+    def test_a_hidden_failure_is_no_pass(self):
+        for n, (line, fine) in enumerate({"pytest": True, "cd app && pytest && ls": True, "set -eo pipefail; pytest | tail -3; ls": True, "pytest 2>&1 | tail -20": False, "pytest; ls": False, "pytest || true": False, "pytest & ls": False, "echo $(pytest)": False}.items()):
+            g = Guard(self.project, {"yours": program(TESTS)}, self.root / f"hidden{n}")
+            g.begin()
+            (self.project / "a.py").write_text(f"n = {n}\n")
+            g.after("touch a.py", 0)
+            g.after(line, 0)
+            why = g.ending()
+            self.assertEqual(not why, fine, line)
+            self.assertEqual("Run it by itself" in why, not fine, line)
+
+    def test_files_changed_behind_the_tests_in_the_same_line(self):
+        g = self.guard({"yours": program(TESTS)})
+        (self.project / "a.py").write_text("1\n")
+        g.after("pytest && sed -i s/0/1/ a.py", 0)
+        self.assertIn("Run the tests", g.ending())
+        (self.project / "a.py").write_text("2\n")
+        g.after("sed -i s/1/2/ a.py && pytest", 0)
+        self.assertEqual(g.ending(), "")
+
     def test_the_safety_pack(self):
         g = self.guard({"coding.safety": SAFETY})
         for command, rule in (("rm -rf ~/", "Deleting everything"), ("rm -r /", "Deleting everything"), ("git push --mirror", "Rewriting what others have"), ("git reset --hard", "Losing work"), ("sudo rm x", "Administrator rights"), ("cat ~/.ssh/config", "Secrets"),

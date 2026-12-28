@@ -46,7 +46,7 @@ Ask before finishing if more than 20 files have changed.
 Only change `src/*` or `tests/*`.
 ```
 
-Commands and paths stand in backticks, as here, or in quotation marks. A star stands for anything, and several are divided by commas and “or”. A command is recognised wherever it runs: behind `sudo`, in `bash -c`, in `$( )`, in the middle of a line. “Use” means a file that a command names. Files are seen after the change, whatever made it, and put back if a rule forbids it.
+Commands and paths stand in backticks, as here, or in quotation marks. A star stands for anything, and several are divided by commas and “or”. A command is recognised wherever it runs: behind `sudo`, in `bash -c`, in `$( )`, in the middle of a line. If a line holds several commands, every one of them is checked by itself. “Use” means a file that a command names. Files are seen after the change, whatever made it, and put back if a rule forbids it.
 
 ## If, unless, except
 
@@ -90,7 +90,7 @@ Run `make format` before committing.
 The agent should run `ruff check` before finishing.
 ```
 
-“Must pass” means without an error, after the last change to a file. “Run” means that it was run at all. With “should” the agent is only reminded.
+“Must pass” means without an error, after the last change to a file. HX has to see how it ended: behind a pipe, `;` or `||`, as in `npm test | tail`, a failure would be hidden, so that does not count. “Run” means that it was run at all. With “should” the agent is only reminded.
 
 ## Words of your own
 

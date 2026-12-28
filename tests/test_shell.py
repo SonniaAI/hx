@@ -39,6 +39,17 @@ class Shell(unittest.TestCase):
         got = read(f"cat /work/project/src/a.py {home}/.ssh/id_rsa $HOME/.aws/credentials ./b.txt /etc/passwd > out.txt 2>&1", "/work/project").names
         self.assertEqual(set(got), {"src/a.py", "~/.ssh/id_rsa", "~/.aws/credentials", "b.txt", "/etc/passwd", "out.txt"})
 
+    def test_how_a_command_in_a_line_has_ended(self):
+        known = ["t", "cd a && t", "t && b", "bash -c 't'", "set -euo pipefail; t | tail; b", "set -e; t; b", "set -e\nt\nb", "(cd a && t)", "(t) && b", "timeout 60 t", "t > log 2>&1 && b", "a | b && t", "t && a | b", "a; t && b", "a || b && t", "t\n", "t;", "a\nt", "bash <<E\nt\nE", "cat a | xargs t", "t &&\n b"]
+        lost = ["t | tail", "t 2>&1 | tail -20", "t; b", "t || b", "a || t", "bash -c 't | tail'", "! t", "set -e; t | tail; b", "set -e; t && a; b", "t && a || b", "t &", "(t) | tail", "if t; then a; fi", "while true; do t; done", "echo $(t)", "echo `t`", "t > log; b", "bash <<E\nt\na || b\nE", "t | tee log"]
+        for line in known + lost:
+            self.assertEqual("t" in read(line).sure, line in known, line)
+
+    def test_every_command_by_itself(self):
+        self.assertEqual([p.runs[-1] for p in read("a b && c d; e").parts], ["a b", "c d", "e"])
+        self.assertEqual(read("a -x && b").last, ["b"])
+        self.assertNotIn("rm -r", read("rm -- -r").runs)
+
     def test_strange_texts_do_not_break_it(self):
         for command in ("", "'", '"$(', "<<", "cat <<EOF", "a\\", "((1+2))", "$(", "`", "> ", "2>", "<<<x", "a && && b", "\n\n", "case x in y) z;; esac", "echo $((1 + 2))", "é ü 日本 | 语"):
             read(command)

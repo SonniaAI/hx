@@ -7,7 +7,8 @@
 They can be about a command (before it runs), about a file (after a command has changed it: if it is not allowed, the file is put back) and
 about the end of the work. Every decision is written down with the rule and the facts behind it.
 
-A rule sees the command as it stands there. What a script does inside, it does not see: the files that come out of it, it does.
+A rule sees the command as it stands there. What a script does inside, it does not see: the files that come out of it, it does. If a line
+holds several commands, every one of them is checked by itself and the line as a whole, so what is allowed for one does not cover its neighbour.
 """
 from __future__ import annotations
 
@@ -20,12 +21,13 @@ import threading
 import time
 from typing import Any, Callable, Iterator
 
-from .engine import Fact, Fired, apply
+from .engine import Fact, Fired, apply, pattern
 from .marks import Marks, NoMark
-from .shell import read
+from .shell import Read, read
 
 Ask = Callable[[str, str], bool]  # (what it is about, the question) -> yes
 ANYWAY = "Do not look for a way round it. If the task cannot be done without it, say so in your answer."
+HIDDEN = "It has run in a line that does not say how it ended, because of a pipe, `;`, `||` or `&`. Run it by itself."
 MOST_REFUSALS = 4  # so often the end of a run is refused by the same rule
 
 
@@ -104,9 +106,11 @@ class Guard:
         with open(self.home / "decisions.jsonl", "a", encoding="utf-8") as out:
             out.write(json.dumps(row, ensure_ascii=False) + "\n")
 
-    def _speak(self, s: dict[str, Any], action: str, what: str, facts: list[Fact]) -> tuple[str, list[str]]:
-        """(why it does not happen, or nothing; reminders). Locks go before questions, so nobody is asked about what is locked anyway."""
-        fired = [(pack, f) for pack, program in self.packs.items() if any(action in lock["on"] for lock in program["locks"]) for f in apply(program, facts, action).fired]
+    def _speak(self, s: dict[str, Any], action: str, what: str, *views: list[Fact]) -> tuple[str, list[str]]:
+        """(why it does not happen, or nothing; reminders). views: the facts, for a line of several commands once for each of them.
+        Locks go before questions, so nobody is asked about what is locked anyway."""
+        found = {(pack, f.rule, f.kind): (pack, f) for facts in reversed(views) for pack, program in self.packs.items() if any(action in lock["on"] for lock in program["locks"]) for f in apply(program, facts, action).fired}
+        fired = [found[k] for pack in self.packs for k in found if k[0] == pack]
         for pack, f in fired:
             if f.kind == "lock":
                 self._record(action, what, pack, f, "refused")
@@ -147,18 +151,20 @@ class Guard:
             return "", ""
         got = read(command, self.folder)
         with self._state() as s:
-            facts = [("command.text", command), *(("command.runs", x) for x in got.runs), *(("command.names", x) for x in got.names), *self._known(s)]
-            why, notes = self._speak(s, "command", command, facts)
+            known = [("command.text", command), *self._known(s)]
+            why, notes = self._speak(s, "command", command, *([*(("command.runs", x) for x in r.runs), *(("command.names", x) for x in r.names), *known] for r in ([got] if len(got.parts) < 2 else [got, *got.parts])))
             return why, "\n".join(notes)
 
     def after(self, command: str, code: int) -> str:
         """what the agent hears after a command, for example that a file was put back"""
         with self._state() as s:
-            runs = read(command, self.folder).runs if self.facts & {"run", "passed"} else []
-            s["did"] = list(dict.fromkeys([*s["did"], *runs]))[-3000:]
+            got = read(command, self.folder) if self.facts & {"run", "passed"} else Read()
+            s["did"] = list(dict.fromkeys([*s["did"], *got.runs]))[-3000:]
+            tree = s["tree"]
             told = self._files(s)
-            if code == 0:
-                s["passed"] = list(dict.fromkeys([*s["passed"], *runs]))[-3000:]
+            passed = [] if code else got.sure if s["tree"] == tree else got.last  # what ran before files were changed says nothing about them
+            s["passed"] = list(dict.fromkeys([*s["passed"], *passed]))[-3000:]
+            s["hidden"] = [x for x in dict.fromkeys([*s.get("hidden", []), *(got.runs if not code else [])]) if x not in s["passed"]][-1000:]
             return told
 
     def _files(self, s: dict[str, Any]) -> str:
@@ -209,8 +215,21 @@ class Guard:
                 if s["refused"][why] > MOST_REFUSALS:
                     self.tell("The work ends although a rule is not met. See decisions.jsonl.")
                     return ""
-                return why.replace(ANYWAY, "Do what is missing, then end again.")
+                return why.replace(ANYWAY, "Do what is missing, then end again.") + (f" {HIDDEN}" if self._hidden(s) else "")
             return "\n".join(notes)
+
+    def _hidden(self, s: dict[str, Any]) -> bool:
+        """whether something that has to pass has run in a line that does not say how it ended"""
+        def patterns(x: Any) -> Iterator[str]:
+            if isinstance(x, list):
+                if x[:2] == ["not", "passed"]:
+                    yield from (y for y in x[2] if isinstance(y, str) and y[:1] != "?")
+                elif len(x) == 2 and x[0] == "none" and any(isinstance(y, list) and y[:2] == ["is", "passed"] for y in x[1]):
+                    yield from (z for y in x[1] if isinstance(y, list) and y[0] in ("in", "like") for z in ([y[2]] if isinstance(y[2], str) else y[2]))
+                for y in x:
+                    yield from patterns(y)
+        wanted = [pattern(t) for p in self.packs.values() for lock in p["locks"] if "finish" in lock["on"] for t in patterns(lock["when"])]
+        return any(w.fullmatch(x) for w in wanted for x in s.get("hidden", ()))
 
     # a program whose commands HX cannot see one by one
 
