@@ -388,14 +388,16 @@ class Claude(Program):
                 for block in (e.get("message") or {}).get("content") or []:
                     if isinstance(block, dict) and block.get("type") == "tool_use":
                         given = block.get("input") or {}
-                        watch(str(given.get("command") or f"{str(block.get('name')).lower()} {given.get('file_path') or given.get('pattern') or ''}"))
+                        watch(str(given.get("command") or f"{str(block.get('name')).lower()} {given.get('file_path') or given.get('url') or given.get('query') or given.get('pattern') or ''}"))
             elif e.get("type") == "result":
                 last.update(e)
 
-        errors = self._run(["claude", "-p", "--model", self.spec.model, "--output-format", "stream-json", "--verbose", *argv, *self._args()], text, seconds, hear, env, folder)
+        errors = self._run(["claude", "-p", *(["--model", self.spec.model] if self.spec.model else []), "--output-format", "stream-json", "--verbose", *argv, *self._args()], text, seconds, hear, env, folder)
         u = last.get("usage") or {}
         cached = int(u.get("cache_read_input_tokens") or 0)
         used = {"in": int(u.get("input_tokens") or 0) + int(u.get("cache_creation_input_tokens") or 0) + cached, "cached": cached, "out": int(u.get("output_tokens") or 0), "dollars": last.get("total_cost_usd")}
+        if not self.spec.model and isinstance(last.get("modelUsage"), dict) and last["modelUsage"]:  # the one that your own settings name
+            self.name = max(last["modelUsage"], key=lambda m: (last["modelUsage"][m] or {}).get("costUSD") or 0)
         if not last:
             raise Trouble(f"Claude Code gave no answer. {' '.join(errors.split())[-300:]}")
         if last.get("is_error") or last.get("subtype") != "success":

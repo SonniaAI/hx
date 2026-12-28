@@ -9,6 +9,7 @@
     hx setup                which model does the work, and which one reviews it
     hx rules                the rules that hold here, in plain English
     hx guard on             the same rules hold in FreeHand, Claude Code, Codex and Antigravity
+    hx trial                does a small model with HX do as well as what you use today? On past changes of this project
     hx check                do the changes of this branch keep to the rules? For your CI
     hx login                connects this machine to your account (rules of your own, learning, overview). Not needed
 """
@@ -31,7 +32,7 @@ from .models import ENGINES, Spec, Stopped, Trouble, engine
 from .rules import coding, painted, questions, safety_question
 from .setup import OFFERS, Setup, SetupError, bash, ready, spec_of, suggestion
 
-COMMANDS = ("setup", "rules", "guard", "check", "learn", "login", "logout", "account", "hook", "freehand", "help")
+COMMANDS = ("setup", "rules", "guard", "check", "trial", "learn", "login", "logout", "account", "hook", "freehand", "help")
 
 
 class Wrong(ValueError):
@@ -430,6 +431,104 @@ def cmd_check(a: argparse.Namespace) -> int:
     return 1 if wrong else 0
 
 
+ARM = re.compile(r"(claude|codex)(/[\w.@-]+)?|strong")
+
+
+def cmd_trial(a: argparse.Namespace) -> int:
+    """past changes of this project, made once more by the small model alone, by HX and by what you use today"""
+    import datetime
+
+    from . import history, trial
+
+    here = folder_of(a)
+    for arm in a.with_ or []:
+        if not ARM.fullmatch(arm):
+            raise Wrong(f"HX does not know {arm!r}. --with takes claude, codex or strong, and a model if you like: claude/claude-opus-5-6")
+    if a.since:
+        try:
+            datetime.date.fromisoformat(a.since)
+        except ValueError:
+            raise Wrong(f"{a.since!r} is no date. Write it like this: --since 2026-01-31") from None
+    if a.changes is not None and a.changes < 1 or a.most_dollars <= 0 or a.minutes is not None and a.minutes <= 0:
+        raise Wrong("--changes, --most-dollars and --minutes have to be larger than 0")
+    if not bash():
+        raise Wrong("HX needs bash and git on this machine.")
+    s = Setup.read()
+    if not s and not a.list:
+        raise Wrong("There is no setup yet. Call hx setup first.")
+    try:
+        here = Path(history.git(here, "rev-parse", "--show-toplevel").strip())
+    except history.NoTrial:
+        raise Wrong("A trial needs the history of the project, and this folder is not in a git repository.") from None
+    if not a.list:
+        account.fresh(tell)
+        trusted(here)
+    home = here / ".hx" / "trial"
+    with only_one(home):
+        if a.again:
+            trial.put_aside(home)
+        t = trial.Trial(here, s, tell=lambda line: tell(f"  {line}"), packs=account.packs(s.allow, s.safety) if s else {}, trusted=trusts(here))
+        try:
+            t.begin(changes=a.changes, since=a.since, test=a.test, arms=a.with_, most=a.most_dollars, minutes=a.minutes, prepare=a.prepare)
+            if not t.test:
+                t.test = history.guessed(here) or (input("Which command runs the tests of this project? ").strip() if someone_there() else "")
+                if not t.test:
+                    raise Wrong('HX cannot tell how the tests of this project are run. Say it: hx trial --test "npm test"')
+                t.state["options"]["test"] = t.test
+            if not a.list:
+                t.ready()
+            tell(f"Looking for {t.many} past changes that the tests can judge. The tests run with: {t.test}")
+            found = t.look()
+            if a.list or not found:
+                print("\n".join(f"{c.day}  {c.commit[:12]}  {c.lines:4} lines  {session.short(c.subject, 90)}" for c in found))
+                tell(f"{len(found)} of {len(t.state['checked'])} commits can be examined. No model was asked.")
+                return 0 if found else 1
+            if len(found) < t.many:
+                tell(f"There are only {len(found)} changes here that can be examined, not {t.many}.")
+            if t.open() or any(c.commit not in t.state["written"] for c in found):
+                tell(f"\n{t.plan()}")
+                if not a.yes and not agreed("Begin?"):
+                    tell("Nothing has run. " + ("" if someone_there() else "Say --yes if nobody is there to answer. "))
+                    return 1
+                t.requests()
+                tell(f"\nThe requests stand in {home / 'requests.md'}. You can read and change them now.")
+                if not a.yes and not agreed("Go on with them?"):
+                    tell("The requests are kept. hx trial goes on from here.")
+                    return 1
+                t.run()
+        except trial.Pause as exc:
+            tell(f"\nThe trial stops here. {exc}\nWhat is finished is kept. To go on: hx trial")
+            if any(home.glob("runs/*/*/result.json")):
+                t.report()
+                tell(f"So far: {home / 'trial.md'}")
+            return 1
+        except KeyboardInterrupt:
+            tell("\nStopped. What is finished is kept, the run that was cut off begins anew. To go on: hx trial")
+            return 130
+        except history.NoTrial as exc:
+            raise Wrong(str(exc)) from None
+        print(t.report().partition("\n## Every change")[0])
+        tell(f"The whole report: {home / 'trial.html'}")
+    return 0
+
+
+def agreed(what: str) -> bool:
+    if not someone_there():
+        return False
+    sys.stderr.write(f"{what} [y/N] ")
+    sys.stderr.flush()
+    return sys.stdin.readline().strip().lower() in ("y", "yes", "j", "ja", "o", "oui", "s", "si", "sí")
+
+
+def trusts(folder: Path) -> bool:
+    """have you said that you trust this project?"""
+    if not ENGINES["freehand"].there():
+        return False
+    from freehand import session as fh
+
+    return fh.trust(folder) is True
+
+
 def cmd_learn(a: argparse.Namespace) -> int:
     here = folder_of(a)
     s = session.Session(here, None)  # type: ignore[arg-type]
@@ -533,6 +632,17 @@ def parser() -> argparse.ArgumentParser:
     q.add_argument("--yes", action="store_true", help="do not ask")
     command("guard", cmd_guard, "on, off or status: the same rules in FreeHand, Claude Code, Codex and Antigravity", "WHAT")
     command("check", cmd_check, "do the changes of this branch keep to the rules?").add_argument("--base", help="the branch to compare with (origin/main)")
+    q = command("trial", cmd_trial, "does a small model with HX do as well as what you use today? On past changes of this project")
+    q.add_argument("--changes", type=int, metavar="N", help="so many past changes (10)")
+    q.add_argument("--since", metavar="DATE", help="only changes from this day on, like 2026-01-31")
+    q.add_argument("--test", metavar="COMMAND", help="what runs the tests, for example \"npm test\". {files} stands for the test files of a change. Otherwise HX finds out")
+    q.add_argument("--prepare", metavar="COMMAND", help="what a fresh copy of the project needs before that, for example \"npm ci\". Otherwise node_modules and .venv are copied")
+    q.add_argument("--with", dest="with_", action="append", metavar="WHAT", help="also what you use today: claude, codex or strong (the reviewer of your setup, alone)")
+    q.add_argument("--most-dollars", type=float, default=10, metavar="N", help="this call ends once so much is spent, at list prices (10)")
+    q.add_argument("--minutes", type=float, metavar="N", help="the time for one run (45)")
+    q.add_argument("--list", action="store_true", help="only show which changes could be used. No model is asked")
+    q.add_argument("--again", action="store_true", help="begin a new trial. The old one is kept beside it")
+    q.add_argument("--yes", action="store_true", help="do not ask")
     command("learn", cmd_learn, "rules from what became of earlier changes in this project")
     command("login", cmd_login, "connect this machine to your account; or sign in to a model service: chatgpt, openai, anthropic", "SERVICE").add_argument("--no-browser", action="store_true")
     command("logout", cmd_logout, "disconnect this machine", "SERVICE")
