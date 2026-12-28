@@ -80,7 +80,7 @@ class WithFreeHand(Case):
         self.assertIn("x = 1", results[0])
         self.assertIn("key=\n", results[0], "the commands of a model do not see the key")
         self.assertIn("the command was not run", results[1])
-        self.assertIn("rewrite_server", results[1])
+        self.assertIn("Rewriting what others have", results[1])
         self.assertEqual((self.project / "a.py").read_text(), "x = 2\n")
         self.assertEqual(used["in"], 5000)
         self.assertEqual(self.model.asked[-1]["messages"][-1]["content"], "Go on.")

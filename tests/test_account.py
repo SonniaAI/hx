@@ -91,7 +91,7 @@ class Accounts(Case):
         sent = json.dumps([r, account.cases(session.past(), names)])
         self.assertNotIn("secret", sent)
         self.assertNotIn('"project": "project"', sent)
-        self.assertEqual((r["files"], r["kept"], r["verdict"], r["decisions"][0]["rule"], r["small_cents"]), (1, 1, "bad", "rewrite_server", 2))
+        self.assertEqual((r["files"], r["kept"], r["verdict"], r["decisions"][0]["rule"], r["small_cents"]), (1, 1, "bad", "Rewriting what others have", 2))
         self.assertEqual(account.cases(session.past(), names)[0]["in"], ["d1"])
         self.assertEqual(account.row(p, done.spent, "small", "strong", self.project, True)["project"], "project")
 
@@ -134,7 +134,7 @@ class Accounts(Case):
         for letter, text in (("d", "db"), ("d", "db/migrations"), ("e", ".sql")):
             names.number(letter, text)
         rule = account.in_words({"when": [{"what": "in", "is": "d2"}, {"what": "new", "is": False}], "bad": 4, "good": 1}, names)
-        self.assertEqual(rule, 'rule changes_db_migrations "Learned from what became of earlier changes"\n  if the agent changes "db/migrations/*" and the file is not new\n  then ask "4 of 5 changes like this were taken back so far."\n')
+        self.assertEqual(rule, "## db/migrations\nAsk before changing `db/migrations/*` if it is not new, because 4 of 5 changes like this were taken back so far.\n")
 
     def test_logging_out(self):
         self.signed_in()

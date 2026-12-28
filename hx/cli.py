@@ -7,7 +7,7 @@
     hx --good | --bad WHY   how the last one turned out. What you criticise goes along with every further request
 
     hx setup                which model does the work, and which one reviews it
-    hx rules                the rules that decide, as text and in plain English
+    hx rules                the rules that hold here, in plain English
     hx guard on             the same rules hold in FreeHand, Claude Code and Antigravity
     hx check                do the changes of this branch keep to the rules? For your CI
     hx login                connects this machine to your account (rules of your own, learning, overview). Not needed
@@ -19,6 +19,7 @@ from collections.abc import Callable, Iterator
 import contextlib
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -27,7 +28,7 @@ from typing import Any
 
 from . import __version__, account, hook, place, session
 from .models import ENGINES, Spec, Stopped, Trouble, engine
-from .rules import coding
+from .rules import coding, painted, questions, safety_question
 from .setup import OFFERS, Setup, SetupError, bash, ready, spec_of, suggestion
 
 COMMANDS = ("setup", "rules", "guard", "check", "learn", "login", "logout", "account", "hook", "freehand", "help")
@@ -137,11 +138,10 @@ def cmd_setup(a: argparse.Namespace) -> int:
     s = old or Setup(small)
     s.small, s.reviewer = small, reviewer
     s.hours, s.note = a.hours or s.hours, s.note if a.note is None else a.note
-    known = {k["rule"] for k in coding()["packs"]["safety"]["program"]["locks"] if k["kind"] == "ask"}
     for name in [*(a.allow or []), *(a.ask or [])]:
-        if name not in known:
-            raise SetupError(f"There is no question {name!r} in the safety pack. There are: {', '.join(sorted(known))}")
-    s.allow = sorted((set(s.allow) | set(a.allow or [])) - set(a.ask or []))
+        if not safety_question(name):
+            raise SetupError(f"There is no question {name!r} in the safety pack. There are: {', '.join(questions())}")
+    s.allow = sorted(({safety_question(q) for q in s.allow} | {safety_question(q) for q in a.allow or []}) - {safety_question(q) for q in a.ask or []} - {""})
     s.write()
     print(f"\nWork:    {s.small}\nReview:  {s.reviewer or 'nobody'}\nEnds after {s.hours:g} hours at the latest." + (f"\nAllowed without a question: {', '.join(s.allow)}" if s.allow else "") + f"\nWritten to {place.home() / 'setup.json'}")
     print("\nNow go to a project and say what you want: hx \"why does the import fail?\"")
@@ -209,7 +209,7 @@ def cmd_request(a: argparse.Namespace) -> int:
             if s and any(m and m.options.get("auth") == "chatgpt" for m in (s.small, s.reviewer)):
                 tell("Using your ChatGPT plan. Manage usage: https://chatgpt.com/settings/usage")
             if not text and not a.resume:
-                return session.talk(talk, tell, lambda: rules_text(False), plan)
+                return session.talk(talk, tell, lambda: rules_text("", colourful()), plan)
             got = talk.resume() if a.resume else talk.ask(text, a.kind, a.more)
         except KeyboardInterrupt:
             tell("\nStopped. `hx --undo` takes back what was changed so far, `hx --resume` goes on.")
@@ -257,15 +257,22 @@ def all_packs() -> list[dict[str, Any]]:
     return [{"name": f"coding.{n}", "of": "comes with HX", **p} for n, p in own["packs"].items()] + [p | {"of": "of your team" if p.get("of") == "team" else "yours"} for p in account.kept_rules().get("packs") or []]
 
 
-def rules_text(as_code: bool, which: str = "") -> str:
-    out = []
-    for p in all_packs():
-        if which and which not in (p["name"], p["name"].split(".")[-1]):
-            continue
-        out.append(f"{p['name']}  ({p['of']})  {p.get('about', '')}".rstrip())
-        out += ["", p["text"].strip()] if as_code else [f"  {r['name']}: {r['reads']}" for r in p["rules"]]
-        out.append("")
-    return "\n".join(out).rstrip() or f"There is no pack {which!r}. There are: {', '.join(p['name'] for p in all_packs())}"
+def colourful() -> bool:
+    return sys.stdout.isatty() and not os.environ.get("NO_COLOR") and os.environ.get("TERM") != "dumb"
+
+
+def rules_text(which: str = "", colours: bool = False) -> str:
+    packs = [p for p in all_packs() if not which or which in (p["name"], p["name"].split(".")[-1])]
+    line = (lambda t: f"\x1b[2m{t}\x1b[0m") if colours else (lambda t: t)
+    return "\n\n".join(f"{line('─── ' + p['name'] + ', ' + p['of'] + ' ───')}\n{painted(p['text'], p.get('marks') or [], colours).strip()}" for p in packs) or f"There is no pack {which!r}. There are: {', '.join(p['name'] for p in all_packs())}"
+
+
+def show_understood(got: dict[str, Any]) -> None:
+    """every sentence as HX has read it, with a case in which it speaks"""
+    for r in got.get("rules") or []:
+        print(f"  {r['reads']}".replace("\n", "\n  "))
+        if r.get("example") and r.get("kind") in ("lock", "ask", "remind"):
+            print(f"      for example: {' '.join(r['example'])}")
 
 
 def show_findings(got: dict[str, Any]) -> None:
@@ -283,8 +290,8 @@ def save_rules(text: str, yes: bool = False) -> int:
     show_findings(got)
     if not got.get("ok"):
         return 1
-    for r in got.get("rules") or []:
-        print(f"  {r['name']}: {r['reads']}")
+    print("HX understands:")
+    show_understood(got)
     if not yes and someone_there() and input("\nIs this what you mean? [Y/n] ").strip().lower() in ("n", "no"):
         print("Nothing was changed.")
         return 1
@@ -294,7 +301,7 @@ def save_rules(text: str, yes: bool = False) -> int:
     return 0
 
 
-ADD = """You turn a wish into a rule of the rule language described below. Reply with the text of the rule alone, without a code block and without an explanation. The rule ends in `then refuse` if it must never happen, in `then ask` if the user wants to be asked, and in `then remind` if the agent should only hear something. The text behind refuse and remind is for the agent, the one behind ask is for the user. If the wish cannot be said with these conditions, reply with one line that begins with CANNOT: and says why.
+ADD = """You put a wish into the sentences described below. Reply with a heading of two to four words and the sentence or sentences below it, without a code block and without an explanation. Begin with `Never` if it must not happen at all, with `Ask before` if the user wants to be asked, and with `When ..., remember:` if the agent should only hear something. Use only the forms and conditions shown here, word for word. Say the reason behind `because` if the wish gives one or it is plain. If the wish cannot be said with these forms, reply with one line that begins with CANNOT: and says why.
 
 """
 
@@ -302,25 +309,26 @@ ADD = """You turn a wish into a rule of the rule language described below. Reply
 def cmd_rules(a: argparse.Namespace) -> int:
     what, rest = (a.words[0] if a.words else "show"), a.words[1:]
     if what in ("show", "code"):
-        print(rules_text(what == "code" or a.text, rest[0] if rest else ""))
+        print(rules_text(rest[0] if rest else "", colourful()))
         return 0
     if what == "check":
         got = account.call("POST", "/v1/rules/check", {"text": Path(rest[0]).read_text(encoding="utf-8") if rest else own_rules()})
         show_findings(got)
-        for r in got.get("rules") or []:
-            print(f"  {r['name']}: {r['reads']}")
+        show_understood(got)
         return 0 if got.get("ok") else 1
+    if what == "from":
+        return rules_from(Path(rest[0]), a.yes) if rest else fail("Which file? hx rules from AGENTS.md")
     if what == "sync":
         got = account.sync()
         print(f"{sum(len(p.get('rules') or []) for p in got['packs'])} rules in {len(got['packs'])} packs of your account, and the coding pack")
         return 0
     if what == "push":
-        return save_rules(Path(rest[0]).read_text(encoding="utf-8"), a.yes) if rest else fail("Which file? hx rules push my.rules")
+        return save_rules(Path(rest[0]).read_text(encoding="utf-8"), a.yes) if rest else fail("Which file? hx rules push my-rules.md")
     if what == "edit":
         import shlex
-        path = place.home() / "own.rules"
+        path = place.home() / "my-rules.md"
         old = own_rules()
-        place.write(path, old or '# Rules of your own. https://hx.sonnia.ai/docs/rules/ explains the language.\n\nrule old_migrations "Written migrations are history"\n  if the agent changes "migrations/*"\n  then refuse "Write a new migration instead of changing an old one."\n  unless the file is new\n')
+        place.write(path, old or "# My rules\n> Every sentence is a rule. How they are written: https://hx.sonnia.ai/docs/rules/\n\n## Migrations\nNever change `migrations/*`, unless the file is new, because old migrations have already run.\n")
         while True:
             subprocess.call([*shlex.split(os.environ.get("VISUAL") or os.environ.get("EDITOR") or "vi"), str(path)])
             text = path.read_text(encoding="utf-8")
@@ -335,9 +343,12 @@ def cmd_rules(a: argparse.Namespace) -> int:
         wish = " ".join(rest).strip()
         if not wish:
             return fail('Say it in a sentence: hx rules add "ask me before anything under migrations is changed"')
+        sentence = wish[:1].upper() + wish[1:] + ("" if wish.endswith(".") else ".")
+        if account.call("POST", "/v1/rules/check", {"text": sentence}).get("ok"):  # it is a rule as it stands
+            return save_rules(f"{own_rules().rstrip()}\n\n{sentence}\n".lstrip(), a.yes)
         s = Setup.read()
         if not s:
-            raise Wrong("Call hx setup first, one of your models writes the rule.")
+            raise Wrong("Call hx setup first, one of your models puts it into the right words.")
         from .words import text
         writer = engine(s.reviewer or s.small, Path.cwd(), tell)
         reply, _ = writer.ask(ADD + text("rules"), wish)
@@ -348,7 +359,23 @@ def cmd_rules(a: argparse.Namespace) -> int:
             return fail(rule)
         print(f"\n{rule}\n")
         return save_rules(f"{own_rules().rstrip()}\n\n{rule}\n".lstrip(), a.yes)
-    return fail(f"hx rules knows: show, code, check, edit, add, push, sync. Not {what!r}")
+    return fail(f"hx rules knows: show, check, edit, add, from, push, sync. Not {what!r}")
+
+
+def rules_from(path: Path, yes: bool) -> int:
+    """which sentences of a file, such as AGENTS.md, are rules as they stand"""
+    text = path.read_text(encoding="utf-8")
+    sentences = [s for s in (re.sub(r"^\s*(?:[-+*]|\d+[.)])\s+|\*\*", "", x).strip() for line in text.splitlines() if not line.lstrip().startswith(("#", ">", "```", "|")) for x in re.split(r"(?<=[.!])\s+(?=[A-Z`])", line)) if len(s) > 8]
+    got = account.call("POST", "/v1/rules/check", {"text": "\n\n".join(sentences)[:38_000]})
+    good = [r["text"] + ("" if r["text"].endswith(".") else ".") for r in got.get("rules") or []]
+    print(f"{len(good)} of {len(sentences)} sentences in {path.name} are rules as they stand." + (" The others stay advice for the agent; say one again with hx rules add." if len(good) < len(sentences) else ""))
+    if not good:
+        return 0
+    print()
+    show_understood(got)
+    if yes or someone_there() and input("\nShall HX enforce them from now on? [y/N] ").strip().lower() in ("y", "yes"):
+        return save_rules(f"{own_rules().rstrip()}\n\n## From {path.name}\n" .lstrip() + "\n".join(good) + "\n", True)
+    return 0
 
 
 def fail(text: str) -> int:
@@ -502,8 +529,7 @@ def parser() -> argparse.ArgumentParser:
     q.add_argument("--ask", action="append", metavar="RULE", help="ask it again")
     q.add_argument("--hours", type=float, help="a request ends after this time")
     q.add_argument("--note", help="something that goes along with every request")
-    q = command("rules", cmd_rules, "show, code, check FILE, edit, add \"SENTENCE\", push FILE, sync", "WHAT")
-    q.add_argument("--text", action="store_true", help="as text of the rule language")
+    q = command("rules", cmd_rules, "show, check FILE, edit, add \"SENTENCE\", from AGENTS.md, push FILE, sync", "WHAT")
     q.add_argument("--yes", action="store_true", help="do not ask")
     command("guard", cmd_guard, "on, off or status: the same rules in FreeHand, Claude Code and Antigravity", "WHAT")
     command("check", cmd_check, "do the changes of this branch keep to the rules?").add_argument("--base", help="the branch to compare with (origin/main)")

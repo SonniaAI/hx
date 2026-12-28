@@ -75,7 +75,7 @@ class Cli(Case):
         code, out, err = self.hx("setup", "--small", "muse/muse-ember-1.1:max", "--reviewer", "claude", "--allow", "push", "--hours", "1")
         self.assertEqual(code, 0, err)
         s = Setup.read()
-        self.assertEqual((s.small.engine, s.reviewer.model, s.allow, s.hours), ("muse", "claude-opus-5-6", ["push"], 1))
+        self.assertEqual((s.small.engine, s.reviewer.model, s.allow, s.hours), ("muse", "claude-opus-5-6", ["Pushing"], 1))
         self.hx("setup", "--ask", "push", "--reviewer", "none")
         self.assertEqual((Setup.read().allow, Setup.read().reviewer), ([], None))
         self.assertIn("There is no question", self.hx("setup", "--allow", "rewrite_server")[2])
@@ -84,10 +84,11 @@ class Cli(Case):
 
     def test_the_rules_can_be_read(self):
         _, out, _ = self.hx("rules")
-        self.assertIn("HX refuses if the command runs “git push --force”", out)
-        _, out, _ = self.hx("rules", "code", "safety")
-        self.assertIn("rule rewrite_server", out)
-        self.assertNotIn("rule share_question", out)
+        self.assertIn("## Pushing\nAsk before running `git push`, because this sends commits to a server.\n", out)
+        self.assertIn("The request is a question if", out)
+        self.assertNotIn("\x1b", out, "colours are for people")
+        _, out, _ = self.hx("rules", "show", "safety")
+        self.assertNotIn("The request is a question if", out)
 
     def test_check_for_a_pull_request(self):
         place.write(place.home() / "rules.json", {"packs": [{"name": "yours", "program": {"language": 1, "pack": "yours", "things": [], "strata": [], "locks": [
@@ -101,7 +102,7 @@ class Cli(Case):
         git(self.project, "commit", "-qam", "not fine")
         code, out, _ = self.hx("check", "--base", "base", "--folder", str(self.project))
         self.assertEqual(code, 1)
-        self.assertIn("migrations/1.sql: Not allowed by the rule old: Write a new one.", out)
+        self.assertIn("migrations/1.sql: Not allowed by the rule “old”: Write a new one.", out)
         self.assertEqual((self.project / "migrations/1.sql").read_text(), "changed\n", "check changes nothing")
 
     def test_two_at_once(self):

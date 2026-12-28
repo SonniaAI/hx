@@ -29,6 +29,11 @@ ANYWAY = "Do not look for a way round it. If the task cannot be done without it,
 MOST_REFUSALS = 4  # so often the end of a run is refused by the same rule
 
 
+def heard(before: str, f: Fired) -> str:
+    """Not allowed by the rule “Server”: Releases are made by hand. A rule without a name of its own is called by its first words, which are not said twice"""
+    return f"{before}: {f.say}" if f.say.startswith(f.rule.removesuffix(" …")) else f"{before} by the rule “{f.rule}”: {f.say}"
+
+
 def spoken(program: dict[str, Any]) -> tuple[set[str], set[str]]:
     """the facts that a program looks at, and the actions that its locks are about"""
     names: set[str] = set()
@@ -105,14 +110,14 @@ class Guard:
         for pack, f in fired:
             if f.kind == "lock":
                 self._record(action, what, pack, f, "refused")
-                self.tell(f"rule {f.rule}: refused  {' '.join(what.split())[:100]}")
-                return f"Not allowed by the rule {f.rule}: {f.say} {ANYWAY}", []
+                self.tell(f"refused by the rule “{f.rule}”  {' '.join(what.split())[:100]}")
+                return f"{heard('Not allowed', f)} {ANYWAY}", []
         for pack, f in fired:
             if f.kind == "ask" and [f"{pack}/{f.rule}", what] not in s["agreed"]:
                 if self.ask is None:
                     self._record(action, what, pack, f, "refused, nobody was there to ask")
-                    self.tell(f"rule {f.rule}: refused, because nobody is here to answer  {' '.join(what.split())[:100]}")
-                    return f"The rule {f.rule} asks the user first, and nobody is here to answer: {f.say} {ANYWAY}", []
+                    self.tell(f"refused by the rule “{f.rule}”, because nobody is here to answer  {' '.join(what.split())[:100]}")
+                    return f"The user has to be asked first (rule “{f.rule}”), and nobody is here to answer: {f.say} {ANYWAY}", []
                 part = ", ".join(dict.fromkeys(str(b[-1]) for b in f.because if b[0].startswith("command.") and len(str(b[-1])) < 100))
                 if not self.ask(what, f"{f.say} ({part})" if part and part != what else f.say):
                     self._record(action, what, pack, f, "refused by you")
@@ -124,7 +129,7 @@ class Guard:
             if f.kind == "remind" and f"{pack}/{f.rule}" not in s["reminded"]:
                 s["reminded"].append(f"{pack}/{f.rule}")
                 self._record(action, what, pack, f, "reminded")
-                notes.append(f"Reminder by the rule {f.rule}: {f.say}")
+                notes.append(heard("Reminder", f))
         return "", notes
 
     # what an agent does
@@ -200,9 +205,8 @@ class Guard:
         with self._state() as s:
             why, notes = self._speak(s, "finish", "end the work", self._known(s))
             if why:
-                rule = why.split(":")[0]
-                s["refused"][rule] = s["refused"].get(rule, 0) + 1
-                if s["refused"][rule] > MOST_REFUSALS:
+                s["refused"][why] = s["refused"].get(why, 0) + 1
+                if s["refused"][why] > MOST_REFUSALS:
                     self.tell("The work ends although a rule is not met. See decisions.jsonl.")
                     return ""
                 return why.replace(ANYWAY, "Do what is missing, then end again.")

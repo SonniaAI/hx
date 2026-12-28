@@ -27,7 +27,7 @@ class Guarding(Case):
         asked = []
         g = self.guard({"coding.safety": SAFETY}, ask=lambda what, say: asked.append((what, say)) or len(asked) == 2)
         self.assertEqual(g.before("ls -la"), ("", ""))
-        self.assertIn("rewrite_server", g.before("git push --force")[0])
+        self.assertIn("Rewriting what others have", g.before("git push --force")[0])
         self.assertEqual(asked, [], "what is locked is not asked about")
         self.assertIn("said no", g.before("git push")[0])
         self.assertEqual(g.before("git push origin a")[0], "")
@@ -81,7 +81,7 @@ class Guarding(Case):
 
     def test_reminders_come_once(self):
         g = self.guard({"mine": program(NOTE)})
-        self.assertEqual(g.before("vim a.py"), ("", "Reminder by the rule style: Four spaces."))
+        self.assertEqual(g.before("vim a.py"), ("", "Reminder by the rule “style”: Four spaces."))
         self.assertEqual(g.before("vim a.py"), ("", ""))
 
     def test_the_state_outlives_the_process(self):
@@ -92,8 +92,8 @@ class Guarding(Case):
 
     def test_the_safety_pack(self):
         g = self.guard({"coding.safety": SAFETY})
-        for command, rule in (("rm -rf ~/", "delete_everything"), ("rm -r /", "delete_everything"), ("git push --mirror", "rewrite_server"), ("git reset --hard", "lose_work"), ("sudo rm x", "administrator"), ("cat ~/.ssh/config", "secrets"),
-                              ("terraform destroy", "servers"), ("aws s3api delete-bucket --bucket x", "cloud"), ("cargo publish", "publish"), ("git commit --amend", "local_history")):
+        for command, rule in (("rm -rf ~/", "Deleting everything"), ("rm -r /", "Deleting everything"), ("git push --mirror", "Rewriting what others have"), ("git reset --hard", "Losing work"), ("sudo rm x", "Administrator rights"), ("cat ~/.ssh/config", "Secrets"),
+                              ("terraform destroy", "Servers"), ("aws s3api delete-bucket --bucket x", "Cloud accounts"), ("cargo publish", "Publishing"), ("git commit --amend", "Changing history")):
             self.assertIn(rule, g.before(command)[0], command)
         for command in ("rm -rf build", "git status", "git push --dry-run", "npm test", "git commit -m x", "cargo publish --dry-run", "echo 'rm -rf /'"):
             self.assertEqual(g.before(command)[0], "", command)

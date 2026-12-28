@@ -25,7 +25,7 @@ import urllib.parse
 import urllib.request
 
 from . import __version__, place
-from .rules import coding
+from .rules import coding, safety_question
 
 LOCAL = ("127.0.0.1", "localhost", "::1")
 FRESH_S, OLDEST_S = 6 * 3600, 7 * 86400  # rules are fetched again after six hours; required ones hold for a week without a connection
@@ -148,7 +148,8 @@ def packs(allow: list[str] | None = None, safety: bool = True) -> dict[str, Any]
         except SetupError:
             allow = []
     program = coding()["packs"]["safety"]["program"]
-    out = {"coding.safety": program | {"locks": [k for k in program["locks"] if not (k["kind"] == "ask" and k["rule"] in allow)]}} if safety else {}
+    answered = {safety_question(q) for q in allow}
+    out = {"coding.safety": program | {"locks": [k for k in program["locks"] if not (k["kind"] == "ask" and k["rule"] in answered)]}} if safety else {}
     for p in kept_rules().get("packs") or []:
         if isinstance(p, dict) and isinstance(p.get("program"), dict):
             out[str(p.get("name") or "yours")] = p["program"]
@@ -234,16 +235,17 @@ def cases(past: list[Any], names: Names) -> list[dict[str, Any]]:
 
 
 def in_words(proposal: dict[str, Any], names: Names) -> str:
-    """a learned rule as text, with the real names put back in"""
-    def path(name: str) -> str:
-        """a name inside a pattern: quotation marks are written with a backslash, and a star in a name becomes ?, which stands for one character"""
-        return re.sub(r'(["\\\\])', r"\\\1", name).replace("*", "?")
+    """a learned rule as a sentence, with the real names put back in"""
+    def path(before: str, name: str, after: str = "") -> str:
+        """in backticks, or in quotation marks if the name has one itself. A star in a name becomes ?, which stands for one character"""
+        text = before + name.replace("*", "?") + after
+        return f"`{text}`" if "`" not in text and "\\" not in text else '"' + re.sub(r'(["\\\\])', r"\\\1", text) + '"'
 
-    patterns = {"in": lambda v: [f'"{path(names.text(v))}/*"'], "ending": lambda v: [f'"*{path(names.text(v))}"'], "name": lambda v: [f'"{path(names.text(v))}"', f'"*/{path(names.text(v))}"']}
-    others = {"new": lambda v: "the file is new" if v else "the file is not new", "deleted": lambda v: "the file is deleted" if v else "the file is not deleted", "kind": lambda v: f"request.kind is {v}", "many": lambda v: f"files_changed >= {int(v)}"}
+    patterns = {"in": lambda v: [path("", names.text(v), "/*")], "ending": lambda v: [path("*", names.text(v))], "name": lambda v: [path("", names.text(v)), path("*/", names.text(v))]}
+    others = {"new": lambda v: "it is new" if v else "it is not new", "deleted": lambda v: "it has been deleted" if v else "it has not been deleted", "kind": lambda v: f"the request is a {v}", "many": lambda v: f"at least {int(v)} files have changed"}
     places = [" or ".join(patterns[c["what"]](c["is"])) for c in proposal["when"] if c["what"] in patterns]
-    when = [f"the agent changes {places[0] if places else 'a file'}", *(f"file.path is {p}" for p in places[1:]), *(others[c["what"]](c["is"]) for c in proposal["when"] if c["what"] in others)]
+    when = [*(f"its path is {p}" for p in places[1:]), *(others[c["what"]](c["is"]) for c in proposal["when"] if c["what"] in others)]
     words = [names.text(c["is"]) for c in proposal["when"] if c["what"] in patterns]
-    name = re.sub(r"_+", "_", re.sub(r"[^a-z0-9]+", "_", " ".join(["changes", *words]).lower())).strip("_")[:50]
-    say = f"{proposal['bad']} of {proposal['bad'] + proposal['good']} changes like this were taken back so far."
-    return f'rule {name} "Learned from what became of earlier changes"\n  if {" and ".join(when)}\n  then ask "{say}"\n'
+    title = re.sub(r"\s+", " ", " and ".join(words)).strip("# ")[:70] or "Changes"
+    what = f"changing {places[0] if places else 'a file'}" + (f" if {' and '.join(when)}" if when else "")
+    return f"## {title}\nAsk before {what}, because {proposal['bad']} of {proposal['bad'] + proposal['good']} changes like this were taken back so far.\n"

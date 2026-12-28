@@ -43,9 +43,12 @@ HX needs no account. Nothing is sent to us unless you connect one.
 3. **A strong model reads the result once.** Rules decide which of its remarks count, and the small model completes the work.
 4. **Rules watch every command.** Force pushes and deleting your home folder are refused. Pushing, publishing, deploying and throwing away uncommitted work ask you first.
 
-Which step comes next, which remark counts and when a job is done is never left to a model. It is written in [rules](docs/rules.md), and `hx rules` reads them out in English:
+Which step comes next, which remark counts and when a job is done is never left to a model. It is written in [rules](docs/rules.md). A rule is an English sentence that HX reads word by word and applies exactly as it stands:
 
-> **push:** When the agent wants to run a command, you are asked first if the command runs "git push", unless the command runs "git push --dry-run" or "git push -n".
+> **Pushing**<br>
+> Ask before running `git push`, because this sends commits to a server. Running `git push --dry-run` is fine.
+
+`hx rules` shows all of them. `hx rules from AGENTS.md` shows which sentences of a file that you already have could be rules.
 
 ## How well it works
 

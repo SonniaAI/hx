@@ -123,7 +123,7 @@ class Hooks(Case):
 class Pack(unittest.TestCase):
     def test_every_rule_can_be_read(self):
         for name, p in coding()["packs"].items():
-            self.assertTrue(p["about"] and p["text"].startswith(f"pack coding.{name}"))
+            self.assertTrue(p["about"] and p["text"].startswith(f"# {name.capitalize()}\n> "))
             for r in p["rules"]:
                 self.assertTrue(r["reads"].endswith((".", "”")), r)
         self.assertGreater(Path(hook.__file__).with_name("packs").joinpath("coding.json").stat().st_size, 10_000)

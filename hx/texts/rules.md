@@ -1,111 +1,116 @@
+
 # Rules
 
-HX is held together by rules. They say which step comes next, which remarks of a reviewer count, when a job is done, and what an agent must not do. Every one of them has the same form: if this, then that, unless something else. `hx rules` says them in plain English, `hx rules code` shows them as they are written.
+HX is held together by rules. They say which step comes next, which remarks of a reviewer count, when a job is done, and what an agent must not do. A rule is an English sentence. HX reads it word by word and applies exactly what it says.
 
-The coding pack comes with HX and is free. Rules of your own need an account with the Pro plan (`hx login`, then `hx rules edit`). They are checked before they hold, and afterwards they are applied on your machine, also without a connection.
+It looks like the notes that you may already write for an agent, in a file such as `AGENTS.md`. The difference: an agent can overlook a note. It cannot overlook a rule, because the rule is checked before a command runs, after a file has changed and before the work ends.
+
+`hx rules` shows all rules that hold on your machine. The coding pack comes with HX and is free. Rules of your own need an account with the Pro plan (`hx login`, then `hx rules edit`). They are checked before they hold, and afterwards they are applied on your machine, also without a connection.
 
 ## A first rule
 
-```
-rule old_migrations "Written migrations are history"
-  if the agent changes "migrations/*"
-  then refuse "Write a new migration instead of changing an old one."
-  unless the file is new
+```rules
+## Migrations
+Never change `migrations/*`, unless the file is new, because old migrations have already run on the server.
 ```
 
-HX reads it back to you: *When the agent has created, changed or deleted a file, HX refuses if the path of the file begins with "migrations/", unless the file is new.* If that is not what you meant, the rule is wrong, not the sentence.
+The heading is the name of the rule. What stands behind “because” is what the agent hears. When you save a rule, HX says how it has understood it and gives an example of a case in which it speaks.
 
-If you would rather say it in your own words: `hx rules add "never touch old migrations"`. One of your models writes the rule, the server checks it, and you confirm the sentence.
+You do not have to know the forms below by heart. `hx rules add "nobody touches old migrations"` lets one of your models put a wish into the right words, and you confirm the result. `hx rules from AGENTS.md` shows which sentences of a file could be rules as they stand.
 
-## If the agent does something
+## Three kinds of guardrails
 
-| Behind `if` | When the rule is asked |
+```rules
+Never run `git push --force`, because this would replace what others have on the server.
+Ask before running `npm install`, because this adds a package.
+When changing `billing/*`, remember: amounts are whole cents, never floating point.
+```
+
+| Begins with | What happens |
 |---|---|
-| `the agent runs "git push"` | before a command runs |
-| `the agent changes "src/*"` | after a command has created, changed or deleted a file |
-| `the agent finishes` | when the agent wants to end |
+| Never, Do not | It does not happen. A command is not run, a changed file is put back, the work does not end. The agent hears why |
+| Ask before | You are asked first. If nobody is there to answer, it does not happen |
+| When ..., remember: | The agent hears it, once in a request, and goes on |
 
-## Then refuse, ask or remind
+## What the agent does
 
-| Behind `then` | What happens |
+```rules
+Never run `docker push`.
+Never change `vendor/*`.
+Never delete files in `docs/`.
+Never create `*.env`.
+Never use `~/.ssh/*`.
+Never push.
+Ask before committing.
+Ask before finishing if more than 20 files have changed.
+Only change `src/*` or `tests/*`.
+```
+
+Commands and paths stand in backticks, as here, or in quotation marks. A star stands for anything, and several are divided by commas and “or”. A command is recognised wherever it runs: behind `sudo`, in `bash -c`, in `$( )`, in the middle of a line. “Use” means a file that a command names. Files are seen after the change, whatever made it, and put back if a rule forbids it.
+
+## If, unless, except
+
+```rules
+Never commit on the branch `main`.
+Never change `migrations/*`, unless the file is new.
+If the request is a question, never change a file.
+Ask before running `npm publish`, except `npm publish --dry-run`.
+Ask before running `git push`. Running `git push --dry-run` is fine.
+Never push, because releases are made by hand. Instead, open a pull request.
+Stop when the request has cost more than $5.
+```
+
+| Condition | What it looks at |
 |---|---|
-| `refuse "why"` | It does not happen. A command is not run, a changed file is put back, the work does not end. The agent hears the reason |
-| `ask "what"` | You are asked first, with this text. If nobody is there to answer, it does not happen |
-| `remind "of what"` | The agent hears the text, once in a request, and goes on |
+| the file is new; it has been deleted; its path is `src/*` | the file that has just changed. *It* is always the first thing that the sentence names |
+| `src/*` has changed | a file that was changed in this request |
+| more than 20 files have changed | how many files were changed in this request |
+| `npm install` has been run | something that was run in this request |
+| `npm test` has passed | something that ran without an error since the last change to a file |
+| the request is a question | a question, a change or a job |
+| the branch is `main` | the branch that is checked out |
+| the request has taken more than 30 minutes | the time since the request began |
+| the request has cost more than $2 | what it has cost so far |
 
-## The parts of a rule
+Every condition can be turned round with “not”. Several are joined with “and” or with “or”. Both in one sentence could be read in two ways, so HX asks you to say which one you mean:
 
-```
-rule NAME "what it is for"
-  if CONDITION
-  then refuse "TEXT"
-  unless CONDITION
-```
-
-The name is one word in small letters. The sentence behind it and `unless` may be left out. Line breaks mean nothing, and `#` begins a comment.
-
-## What a rule can look at
-
-| Condition | What it is | Can be used |
-|---|---|---|
-| `the agent runs "git push"` | what the command runs: `"git"`, `"git push"`, `"git push --force"`, `"rm -r build"`. True for every program in the line, also behind `sudo`, in `bash -c` or in `$( )` | for commands |
-| `the command names "src/a.py"` | a file that the command names, from the folder of the project or from your home (`"~/.ssh/config"`) | for commands |
-| `command.text is "*--force*"` | the whole command | for commands |
-| `the agent changes "src/*"` | the path of the file, from the folder of the project. The same as `file.path is "src/*"` | for files |
-| `the file is new`, `the file is deleted` | the file was created, was deleted | for files |
-| `"src/*" was changed` | a file that was changed in this request | everywhere |
-| `files_changed > 5` | how many files were changed in this request | everywhere |
-| `"npm install" was run` | something that was run in this request | everywhere |
-| `"npm test" has passed` | something that was run without an error since the last change to a file | everywhere |
-| `request.kind is change` | `question`, `change` or `job` | everywhere |
-| `the branch is "main"` | the branch that is checked out | everywhere |
-| `minutes > 30`, `cost > $2` | the time since the request began; what it has cost so far | everywhere |
-
-## Conditions
-
-```
-the agent runs "git push"                              the same text
-the agent runs "npm publish" or "yarn publish"         one of several
-the agent changes "src/*"                              * stands for anything
-the agent changes "*.env" or "secrets/*"               one of several patterns
-files_changed > 20      minutes >= 30      cost > $2.50
-the file is new                    the file is not new
-"npm test" has passed              not "npm test" has passed
-(the branch is "main" or files_changed > 20) and minutes > 5
+```rules
+Ask before finishing if
+- more than 20 files have changed, or
+- `migrations/*` has changed and the request is not a job, or
+- the request has cost more than $5.
 ```
 
-`and` binds more strongly than `or`. Texts stand in quotation marks, words from a list such as `change` do not. A text has to fit as a whole: `"test"` is only `test`, `"*test*"` is everything with `test` in it. If you mean the star itself, write `\*`. `the` and `a` are there for the reader and may be left out.
+## What has to be done
 
-## Examples
-
+```rules
+`npm test` must pass before finishing.
+If `src/*` has changed, `npm test` must pass before the agent finishes.
+Run `make format` before committing.
+The agent should run `ruff check` before finishing.
 ```
-# The tests have to pass before the work is done
-rule tests_first
-  if the agent finishes and files_changed > 0
-  then refuse "Run the tests with pytest. They have to pass after your last change."
-  unless "*pytest*" has passed
 
-# Large changes are talked about first
-rule large
-  if the agent changes a file and files_changed > 20
-  then ask "More than 20 files were changed in this request."
+“Must pass” means without an error, after the last change to a file. “Run” means that it was run at all. With “should” the agent is only reminded.
 
-rule main
-  if the agent runs "git commit" and the branch is "main" or "master"
-  then refuse "Nothing is committed to the main branch. Make a branch first."
+## Words of your own
 
-rule new_packages
-  if the agent runs "npm install", "pip install", "uv add" or "cargo add"
-  then ask "This adds a package."
+```rules
+A file is a test if its path is `tests/*` or `*_test.py`.
+Never change a test, unless the request is a job.
 
-rule money
-  if the agent changes "billing/*"
-  then remind "Amounts are whole cents here, never floating point."
+The change is large if more than 20 files have changed.
+Ask before finishing if the change is large.
 ```
+
+A sentence with “if” can give a meaning to new words. After that they can be used like all others.
+
+## The form of the text
+
+A text of rules is a Markdown file. Headings are names, and a heading can stand above several sentences. A line that begins with `>` is a note for people. Everything else has to be a rule: a sentence that HX cannot read is not skipped, it is reported with the place where it stops being clear. If you mean a star itself, write `\*`.
 
 ## What the check finds
 
-Before rules hold, they are checked against each other: a rule that can never speak, one that another one makes superfluous, a question about something that is refused anyway, a fact that does not exist. Every message names the line. For each rule there is a case in which it speaks, so you can see that it does what you wanted.
+Before rules hold, they are checked against each other: a rule that can never speak, one that another one makes superfluous, a question about something that is refused anyway, two answers at once. Every message names the line.
 
 ## What rules cannot do
 
