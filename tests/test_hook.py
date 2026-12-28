@@ -129,7 +129,7 @@ class Hooks(Case):
             code, out, _ = self.call(agent, {"cwd": "/does/not/exist", "hook_event_name": "PreToolUse", "hookEventName": "PreToolUse", "tool_name": "Bash", "tool_input": 5, "toolCall": 5})
             self.assertEqual(code, 0)
             self.assertIn(wanted, out)
-            self.assertIn("hx guard off", out)
+            self.assertIn("hx hooks off", out)
         with mock.patch.object(hook, "guard_of", side_effect=RuntimeError("broken")):
             code, _, why = self.call("freehand", {"event": "pre_bash", "cwd": ".", "command": "ls", "session": 1})
         self.assertEqual(code, 1)
