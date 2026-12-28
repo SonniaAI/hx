@@ -253,8 +253,8 @@ def look_back(s: session.Session, a: argparse.Namespace) -> int:
 
 # ------------------------------------------------------------------------------------------------------------------------------------------ rules
 def all_packs() -> list[dict[str, Any]]:
-    own = coding()
-    return [{"name": f"coding.{n}", "of": "comes with HX", **p} for n, p in own["packs"].items()] + [p | {"of": "of your team" if p.get("of") == "team" else "yours"} for p in account.kept_rules().get("packs") or []]
+    own = coding()["packs"]
+    return [{"name": f"coding.{n}", "of": "comes with HX", **own[n]} for n in sorted(own, key=lambda n: n != "safety")] + [p | {"of": "of your team" if p.get("of") == "team" else "yours"} for p in account.kept_rules().get("packs") or []]
 
 
 def colourful() -> bool:
