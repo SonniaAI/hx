@@ -313,6 +313,9 @@ def cmd_rules(a: argparse.Namespace) -> int:
     if what in ("show", "code"):
         print(rules_text(rest[0] if rest else "", colourful()))
         return 0
+    if what == "mine":
+        print(own_rules().rstrip() or "> You have no rules of your own yet.")
+        return 0
     if what == "check":
         got = account.call("POST", "/v1/rules/check", {"text": Path(rest[0]).read_text(encoding="utf-8") if rest else own_rules()})
         show_findings(got)
@@ -325,10 +328,10 @@ def cmd_rules(a: argparse.Namespace) -> int:
         print(f"{sum(len(p.get('rules') or []) for p in got['packs'])} rules in {len(got['packs'])} packs of your account, and the coding pack")
         return 0
     if what == "push":
-        return save_rules(Path(rest[0]).read_text(encoding="utf-8"), a.yes) if rest else fail("Which file? hx rules push my-rules.md")
+        return save_rules(Path(rest[0]).read_text(encoding="utf-8"), a.yes) if rest else fail("Which file? hx rules push my.rules")
     if what == "edit":
         import shlex
-        path = place.home() / "my-rules.md"
+        path = place.home() / "my.rules"
         old = own_rules()
         place.write(path, old or "# My rules\n> Every sentence is a rule. How they are written: https://hx.sonnia.ai/docs/rules/\n\n## Migrations\nNever change `migrations/*`, unless the file is new, because old migrations have already run.\n")
         while True:
@@ -361,7 +364,7 @@ def cmd_rules(a: argparse.Namespace) -> int:
             return fail(rule)
         print(f"\n{rule}\n")
         return save_rules(f"{own_rules().rstrip()}\n\n{rule}\n".lstrip(), a.yes)
-    return fail(f"hx rules knows: show, check, edit, add, from, push, sync. Not {what!r}")
+    return fail(f"hx rules knows: show, mine, check, edit, add, from, push, sync. Not {what!r}")
 
 
 def rules_from(path: Path, yes: bool) -> int:
@@ -397,7 +400,7 @@ def cmd_guard(a: argparse.Namespace) -> int:
         elif wanted or what == "off" or hook.used(agent):
             print(hook.switch(agent, what == "on"))
     if what == "on":
-        print("The safety pack and your own rules hold there now as well: hx rules show")
+        print("The safety pack and your own rules hold there now as well: hx rules show\nThese agents also know how rules are written. Ask one of them, for example: turn the conventions in our AGENTS.md into HX rules.")
     return 0
 
 

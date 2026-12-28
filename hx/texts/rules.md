@@ -5,7 +5,7 @@ HX is held together by rules. They say which step comes next, which remarks of a
 
 It looks like the notes that you may already write for an agent, in a file such as `AGENTS.md`. The difference: an agent can overlook a note. It cannot overlook a rule, because the rule is checked before a command runs, after a file has changed and before the work ends.
 
-`hx rules` shows all rules that hold on your machine. The coding pack comes with HX and is free. Rules of your own need an account with the Pro plan (`hx login`, then `hx rules edit`). They are checked before they hold, and afterwards they are applied on your machine, also without a connection.
+`hx rules` shows all rules that hold on your machine. The coding pack comes with HX and is free. Rules of your own need an account with the Pro plan (`hx login`, then `hx rules edit`). They are checked before they hold, and afterwards they are applied on your machine, also without a connection. Checking a file needs no account: `hx rules check team.rules`.
 
 ## A first rule
 
@@ -16,7 +16,7 @@ Never change `migrations/*`, unless the file is new, because old migrations have
 
 The heading is the name of the rule. What stands behind “because” is what the agent hears. When you save a rule, HX says how it has understood it and gives an example of a case in which it speaks.
 
-You do not have to know the forms below by heart. `hx rules add "nobody touches old migrations"` lets one of your models put a wish into the right words, and you confirm the result. `hx rules from AGENTS.md` shows which sentences of a file could be rules as they stand.
+You do not have to know the forms below by heart. `hx rules add "nobody touches old migrations"` lets one of your models put a wish into the right words, and you confirm the result. `hx rules from AGENTS.md` shows which sentences of a file could be rules as they stand. And `hx guard on` teaches the grammar to Claude Code, Codex, Antigravity and FreeHand: they get a skill, `hx-rules`, and can write, check and explain rules for you.
 
 ## Three kinds of guardrails
 
@@ -107,7 +107,7 @@ A sentence with “if” can give a meaning to new words. After that they can be
 
 ## The form of the text
 
-A text of rules is a Markdown file. Headings are names, and a heading can stand above several sentences. A line that begins with `>` is a note for people. Everything else has to be a rule: a sentence that HX cannot read is not skipped, it is reported with the place where it stops being clear. If you mean a star itself, write `\*`.
+Rules stand in a text file, for example `team.rules`. A line that begins with `##` gives a name to the sentences below it. A line that begins with `>` is a note for people. Everything else has to be a rule, in one line or in several, one for each clause: a sentence that HX cannot read is not skipped, it is reported with the place where it stops being clear. If you mean a star itself, write `\*`.
 
 ## What the check finds
 

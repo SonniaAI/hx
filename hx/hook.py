@@ -266,6 +266,24 @@ def used(agent: str) -> bool:
     return places()[agent][1].parent.is_dir() or shutil.which({"antigravity": "agy"}.get(agent, agent)) is not None
 
 
+SKILL = "hx-rules"  # teaches an agent to write rules in the grammar that HX reads
+
+
+def skill(agent: str, on: bool) -> None:
+    """Puts the skill into the folder where this agent looks for skills, or takes it out. A folder of the same name that is not ours stays as it is."""
+    at = places()[agent][1].parent / "skills" / SKILL
+    old = (at / "SKILL.md").read_text(encoding="utf-8", errors="replace") if (at / "SKILL.md").is_file() else ""
+    if at.exists() and not old.startswith(f"---\nname: {SKILL}\n"):
+        return
+    if on:
+        at.mkdir(parents=True, exist_ok=True)
+        (at / "SKILL.md").write_text((Path(__file__).with_name("skills") / SKILL / "SKILL.md").read_text(encoding="utf-8"), encoding="utf-8")
+    elif old:
+        (at / "SKILL.md").unlink()
+        if not any(at.iterdir()):
+            at.rmdir()
+
+
 def switch(agent: str, on: bool) -> str:
     """Puts the call into the settings of an agent or takes it out. Everything else in the file stays as it is."""
     title, path, change = places()[agent]
@@ -285,6 +303,10 @@ def switch(agent: str, on: bool) -> str:
         new = path.with_name(path.name + ".new")
         new.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         os.replace(new, path)
+    try:
+        skill(agent, on)
+    except OSError as exc:
+        return f"{title}: {'guarded' if on else 'not guarded'}  ({path}), but the skill for writing rules could not be {'put in' if on else 'taken out'}: {exc}"
     return f"{title}: {'guarded' if on else 'not guarded'}  ({path})" + ("\n  Codex runs new hooks only once you trust them: start codex, type /hooks, and trust the ones of HX." if on and agent == "codex" else "")
 
 

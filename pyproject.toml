@@ -38,4 +38,4 @@ packages = ["hx"]
 version = { attr = "hx.__version__" }
 
 [tool.setuptools.package-data]
-hx = ["texts/*.md", "packs/*.json"]
+hx = ["texts/*.md", "packs/*.json", "skills/*/*.md"]

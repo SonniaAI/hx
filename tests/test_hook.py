@@ -172,6 +172,31 @@ class Hooks(Case):
         t.join()
 
 
+class Skill(Case):
+    """hx guard on also teaches the agents how rules are written"""
+
+    def test_it_comes_and_goes_with_the_guard(self):
+        from hx import hook
+        for agent, (_, path, _) in hook.places().items():
+            at = path.parent / "skills" / "hx-rules" / "SKILL.md"
+            hook.switch(agent, True)
+            self.assertTrue(at.read_text(encoding="utf-8").startswith("---\nname: hx-rules\ndescription: "), agent)
+            at.write_text(at.read_text(encoding="utf-8") + "older", encoding="utf-8")
+            hook.switch(agent, True)
+            self.assertFalse(at.read_text(encoding="utf-8").endswith("older"), "a newer HX brings its own")
+            hook.switch(agent, False)
+            self.assertFalse(at.parent.exists(), agent)
+
+    def test_a_skill_of_somebody_else_stays(self):
+        from hx import hook
+        at = hook.places()["claude"][1].parent / "skills" / "hx-rules"
+        at.mkdir(parents=True)
+        (at / "SKILL.md").write_text("mine", encoding="utf-8")
+        hook.switch("claude", True)
+        hook.switch("claude", False)
+        self.assertEqual((at / "SKILL.md").read_text(encoding="utf-8"), "mine")
+
+
 class Pack(unittest.TestCase):
     def test_every_rule_can_be_read(self):
         for name, p in coding()["packs"].items():
