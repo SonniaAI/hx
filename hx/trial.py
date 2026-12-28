@@ -109,14 +109,14 @@ def codex_price(model: str, used: Used) -> Used:
 
 def price_known(spec: Spec) -> bool:
     """Can HX count what this model costs?"""
-    return spec.engine == "claude" or spec.engine in ("freehand", "codex") and freehand_price(spec.model) is not None or any(spec.model.startswith(p) for p in PRICES)
+    return spec.engine == "claude" or spec.engine in ("builtin", "codex") and freehand_price(spec.model) is not None or any(spec.model.startswith(p) for p in PRICES)
 
 
 def capped(spec: Spec, money: float | None) -> Spec:
     """the same model, which stops by itself once this money is spent, where its program can do that"""
     if money is None or not price_known(spec):
         return spec
-    if spec.engine == "freehand":
+    if spec.engine == "builtin":
         return replace(spec, options=spec.options | {"max_cost_usd": round(money, 4)})
     if spec.engine == "claude":
         return replace(spec, options=spec.options | {"args": [*(spec.options.get("args") or []), "--max-budget-usd", f"{money:.2f}"]})
@@ -389,7 +389,7 @@ class Trial:
         """Lets an arm work in the folder. What it leaves there counts, also if its time was up. A breakdown is something else: then the model or its service gave up."""
         assert self.setup is not None
         spec, name, commands, seen = capped(self.spec(arm), self.most - self.now), arm.partition("/")[0], [], []
-        more = lambda s: replace(s, options=s.options | {"project_instructions": self.trusted}) if s.engine == "freehand" else s  # noqa: E731
+        more = lambda s: replace(s, options=s.options | {"project_instructions": self.trusted}) if s.engine == "builtin" else s  # noqa: E731
         watch, began, used, why = lambda _, command: commands.append(command), time.time(), dict(NOTHING), ""
         work.mkdir(parents=True, exist_ok=True)
         with history.around(folder):

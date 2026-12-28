@@ -32,13 +32,13 @@ META = {"provider": "openai-chat", "api_base": "https://api.meta.ai/v1", "api_ke
 OPENAI = {"provider": "openai-responses", "auth": "api_key", "api_key_env": "OPENAI_API_KEY"}
 ANTHROPIC = {"provider": "anthropic", "api_key_env": "ANTHROPIC_API_KEY"}
 OFFERS = {o.key: o for o in (
-    Offer("chatgpt", "Your ChatGPT plan, in FreeHand", Spec("freehand", "gpt-6.2-sol", "low", {"provider": "openai-responses", "auth": "chatgpt"}), Spec("freehand", "gpt-6.3-astra", "medium", {"provider": "openai-responses", "auth": "chatgpt"}), "hx login chatgpt"),
+    Offer("chatgpt", "Your ChatGPT plan, built in", Spec("builtin", "gpt-6.2-sol", "low", {"provider": "openai-responses", "auth": "chatgpt"}), Spec("builtin", "gpt-6.3-astra", "medium", {"provider": "openai-responses", "auth": "chatgpt"}), "hx login chatgpt"),
     Offer("claude", "Your Claude plan, in Claude Code", Spec("claude", "claude-sonnet-5-5", "medium"), Spec("claude", "claude-opus-5-6", "medium"), "claude auth login"),
     Offer("antigravity", "Your Google account, in Antigravity", Spec("antigravity", "gemini-helium", "medium"), Spec("antigravity", "gemini-4-neon", "high"), "agy login"),
     Offer("muse", "Your Meta account, in Muse Code", Spec("muse", "muse-ember-1.1", "max"), None, "muse login"),
-    Offer("openai", "An OpenAI key, in FreeHand", Spec("freehand", "gpt-6.2-sol", "low", OPENAI), Spec("freehand", "gpt-6.3-astra", "medium", OPENAI), "hx login openai"),
-    Offer("anthropic", "An Anthropic key, in FreeHand", Spec("freehand", "claude-sonnet-5-5", "medium", ANTHROPIC), Spec("freehand", "claude-opus-5-6", "medium", ANTHROPIC), "hx login anthropic"),
-    Offer("meta", "A Meta key, in FreeHand", Spec("freehand", "muse-ember-1.1", "max", META), None, "export META_API_KEY=..."),
+    Offer("openai", "An OpenAI key, built in", Spec("builtin", "gpt-6.2-sol", "low", OPENAI), Spec("builtin", "gpt-6.3-astra", "medium", OPENAI), "hx login openai"),
+    Offer("anthropic", "An Anthropic key, built in", Spec("builtin", "claude-sonnet-5-5", "medium", ANTHROPIC), Spec("builtin", "claude-opus-5-6", "medium", ANTHROPIC), "hx login anthropic"),
+    Offer("meta", "A Meta key, built in", Spec("builtin", "muse-ember-1.1", "max", META), None, "export META_API_KEY=..."),
 )}
 
 
@@ -46,7 +46,7 @@ def ready(key: str) -> bool:
     """is this way open on this machine? For another maker's program only whether it is installed: whether it is signed in shows at the first request"""
     if key in ("claude", "antigravity", "muse"):
         return ENGINES[key].there()
-    if not ENGINES["freehand"].there():
+    if not ENGINES["builtin"].there():
         return False
     from freehand.runtime import auth, providers
 
@@ -64,11 +64,11 @@ def spec_of(words: str, part: str) -> Spec:
             raise SetupError(f"{OFFERS[words].title} has no model that HX would take as a reviewer. Name one: ENGINE/MODEL:EFFORT")
         return spec
     m = re.fullmatch(r"(?:([a-z]+)/)?([A-Za-z0-9](?:[\w./@-]*[\w@-])?)(?::([a-z]+))?", words)
-    if m and m[1] and m[1] not in ENGINES:  # openai/gpt-oss-120b is the name of a model
+    if m and m[1] and m[1] not in (*ENGINES, "freehand"):  # openai/gpt-oss-120b is the name of a model
         m = re.fullmatch(r"()([\w./@-]+?)(?::([a-z]+))?", words) if len(words) > 3 else None
     if not m:
         raise SetupError(f"HX does not know {words!r}. Write one of {', '.join(OFFERS)}, or ENGINE/MODEL:EFFORT with one of {', '.join(ENGINES)}, for example claude/claude-opus-5-6:medium")
-    return Spec(m[1] or "freehand", m[2], m[3] or "")
+    return Spec(m[1] or "builtin", m[2], m[3] or "")
 
 
 @dataclass
@@ -82,7 +82,7 @@ class Setup:
 
     @staticmethod
     def _spec(x: Any, part: str) -> Spec:
-        if not isinstance(x, dict) or x.get("engine") not in ENGINES or not isinstance(x.get("model"), str) or not isinstance(x.get("options", {}), dict):
+        if not isinstance(x, dict) or x.get("engine") not in (*ENGINES, "freehand") or not isinstance(x.get("model"), str) or not isinstance(x.get("options", {}), dict):
             raise SetupError(f'"{part}" in {place.home() / "setup.json"} needs "engine" (one of {", ".join(ENGINES)}) and "model"')
         for key, value in x.get("options", {}).items():
             if key.endswith("key_env") and value and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,60}", str(value)):

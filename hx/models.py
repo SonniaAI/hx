@@ -1,6 +1,6 @@
 """The programs that run the models. HX has no connection to a model of its own.
 
-    freehand      FreeHand (github.com/microsoft/FreeHand). It is installed with HX and runs your ChatGPT plan, your API keys and any compatible service
+    builtin       the engine that is installed with HX (see NOTICE). It runs your ChatGPT plan, your API keys and any compatible service
     claude        Claude Code, with your Claude plan or your key
     antigravity   Google Antigravity, with your Google account
     muse          Muse Code, with your Meta account
@@ -27,6 +27,7 @@ from typing import Any, Callable
 import uuid
 
 from .guard import Guard
+from .voice import ours
 
 Used = dict[str, Any]  # tokens "in", "cached" and "out", and "dollars": what they cost at list prices, None if the price is not known
 # dollars for a million tokens: input, input from the cache, output. Only for programs that do not say themselves what a run costs
@@ -55,10 +56,14 @@ class Spec:
     engine: str
     model: str
     effort: str = ""
-    options: dict[str, Any] = field(default_factory=dict)  # freehand: provider, api_base, api_key_env, ... The others: {"args": [more words for the command line]}
+    options: dict[str, Any] = field(default_factory=dict)  # builtin: provider, api_base, api_key_env, ... The others: {"args": [more words for the command line]}
+
+    def __post_init__(self) -> None:
+        if self.engine == "freehand":  # its name in the setup of earlier versions
+            object.__setattr__(self, "engine", "builtin")
 
     def __str__(self) -> str:
-        return f"{self.model}{f' ({self.effort})' if self.effort else ''} in {ENGINES[self.engine].title}"
+        return f"{self.model}{f' ({self.effort})' if self.effort else ''}{', ' if self.engine == 'builtin' else ' in '}{ENGINES[self.engine].title}"
 
 
 @dataclass
@@ -208,7 +213,7 @@ def _worker() -> Any:
 
 
 class FreeHand(Engine):
-    title, program = "FreeHand", "freehand"
+    title, program = "built in", "builtin"
 
     @classmethod
     def there(cls) -> bool:
@@ -229,9 +234,9 @@ class FreeHand(Engine):
             agent.observer = self._heard
             agent.start()
         except Exception as exc:  # noqa: BLE001
-            raise Trouble(f"FreeHand could not start: {exc}", final=True) from None
+            raise Trouble(f"The built-in engine could not start: {ours(str(exc))}", final=True) from None
         if problem := session.credentials_problem(agent.cfg):
-            raise Trouble(" ".join(problem.split()), final=True)
+            raise Trouble(ours(" ".join(problem.split())), final=True)
         if effort:
             self._think(agent, effort)
         return agent
@@ -254,7 +259,7 @@ class FreeHand(Engine):
 
     def _heard(self, kind: str, data: dict[str, Any]) -> None:
         if kind == "retry" and float(data.get("wait_s") or 0) >= 5:
-            self.tell(f"{self.name}: {data.get('reason')}. Trying again in {float(data['wait_s']):.0f} s.")
+            self.tell(f"{self.name}: {ours(str(data.get('reason')))}. Trying again in {float(data['wait_s']):.0f} s.")
 
     def _spent(self, agent: Any, before: dict[str, Any]) -> Used:
         m = agent.meta
@@ -290,7 +295,7 @@ class FreeHand(Engine):
                 self.running.discard(agent)
         used = self._spent(agent, before)
         if status not in ("replied", "done"):
-            raise Trouble(" ".join(str(reply).split()) or status, used, final=status in ("stopped_usage_limit", "stopped_refusal"))
+            raise Trouble(ours(" ".join(str(reply).split())) or status, used, final=status in ("stopped_usage_limit", "stopped_refusal"))
         return str(reply or ""), used
 
     def _answer(self, system: str, question: str, effort: str, seconds: int) -> tuple[str, Used]:
@@ -309,7 +314,7 @@ class FreeHand(Engine):
 
         at = session.create(self.folder, interactive=False, overrides=self._config(self.effort))
         agent = self._agent(at, job.system, "", job)
-        (job.home / "session.txt").write_text(f"{at.name}\nTo look at it or go on with it in FreeHand: freehand --resume {at.name}\n", encoding="utf-8")
+        (job.home / "session.txt").write_text(f"{at.name}\nEvery request and answer of it: hx engine trace {at.name}\n", encoding="utf-8")
         asked = [self.effort]
         first = [session.context_block(self.folder, project=agent.cfg.get("project_instructions") is True)]
 
@@ -548,7 +553,7 @@ class Muse(Program):
         return say
 
 
-ENGINES: dict[str, type[Engine]] = {"freehand": FreeHand, "claude": Claude, "antigravity": Antigravity, "muse": Muse}
+ENGINES: dict[str, type[Engine]] = {"builtin": FreeHand, "claude": Claude, "antigravity": Antigravity, "muse": Muse}
 
 
 def engine(spec: Spec, folder: Path, tell: Callable[[str], None] | None = None) -> Engine:

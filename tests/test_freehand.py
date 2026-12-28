@@ -84,7 +84,7 @@ class WithFreeHand(Case):
         self.assertEqual((self.project / "a.py").read_text(), "x = 2\n")
         self.assertEqual(used["in"], 5000)
         self.assertEqual(self.model.asked[-1]["messages"][-1]["content"], "Go on.")
-        self.assertIn("freehand --resume", (self.root / "request" / "work" / "session.txt").read_text())
+        self.assertIn("hx engine trace", (self.root / "request" / "work" / "session.txt").read_text())
 
     def test_a_model_that_is_not_there(self):
         with self.assertRaises(Trouble):

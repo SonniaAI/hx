@@ -330,7 +330,7 @@ class Around(Interface):
         small.sees_commands = False
         self.open(small=small)
         self.assertIn("First reply.", self.say("Please say something about the file a.py"))
-        self.app.kept["outside"]["freehand"] = "abc"
+        self.app.kept["outside"]["builtin"] = "abc"
         self.assertIn("Second reply.", self.say("Thanks!"))
         self.assertEqual(small.jobs[-1].session, "abc", "its own conversation goes on")
 

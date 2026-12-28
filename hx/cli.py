@@ -32,7 +32,7 @@ import sys
 import threading
 from typing import Any
 
-from . import __version__, account, gateway_cli, hook, place, session
+from . import __version__, account, engine_cli, gateway_cli, hook, place, session
 from .models import ENGINES, Spec, Stopped, Trouble, engine
 from .rules import coding, painted, questions, safety_question
 from .setup import OFFERS, Setup, SetupError, bash, ready, spec_of, suggestion
@@ -119,7 +119,7 @@ def spec_from(a: argparse.Namespace, part: str, old: Spec | None) -> Spec | None
         return None
     spec = spec_of(words, part) if words else old
     if spec and more:
-        spec = Spec("freehand", spec.model, spec.effort, more)
+        spec = Spec("builtin", spec.model, spec.effort, more)
     return spec
 
 
@@ -178,7 +178,7 @@ def cmd_setup(a: argparse.Namespace) -> int:
 # ---------------------------------------------------------------------------------------------------------------------------------------- requests
 def trusted(folder: Path) -> None:
     """The question that FreeHand asks as well; the answer holds for both."""
-    if not ENGINES["freehand"].there():
+    if not ENGINES["builtin"].there():
         return
     from freehand import session as fh
 
@@ -253,7 +253,7 @@ def cmd_request(a: argparse.Namespace) -> int:
             waiting[-1].start()
 
     watch = (lambda step, command: tell(f"    {step:8} $ {session.short(command, 110)}")) if a.show or someone_there() else None
-    plan = "in your plan" if s and all(m is None or m.engine != "freehand" or m.options.get("auth") == "chatgpt" for m in (s.small, s.reviewer)) else ""
+    plan = "in your plan" if s and all(m is None or m.engine != "builtin" or m.options.get("auth") == "chatgpt" for m in (s.small, s.reviewer)) else ""
     talk = session.Session(here, small, reviewer, packs=account.packs(s.allow, s.safety) if s else {}, note="\n".join(x for x in (s.note if s else "", a.note) if x), hours=a.hours or (s.hours if s else 2.5),  # type: ignore[arg-type]
                            tell=lambda line: tell(f"  {line}"), watch=watch, ask=question if someone_there() else None, over=over)
     with only_one(here / ".hx"):
@@ -578,7 +578,7 @@ def agreed(what: str) -> bool:
 
 def trusts(folder: Path) -> bool:
     """have you said that you trust this project?"""
-    if not ENGINES["freehand"].there():
+    if not ENGINES["builtin"].there():
         return False
     from freehand import session as fh
 
@@ -607,7 +607,7 @@ def cmd_learn(a: argparse.Namespace) -> int:
 
 # ---------------------------------------------------------------------------------------------------------------------------------------- account
 def freehand(*words: str) -> int:
-    return subprocess.call([sys.executable, "-I", "-m", "freehand", *words])
+    return engine_cli.main(list(words))
 
 
 def cmd_login(a: argparse.Namespace) -> int:
@@ -723,8 +723,8 @@ def main(argv: list[str] | None = None) -> int:
         return hook.main(argv[1])
     if argv[:1] == ["gateway"] and (len(argv) == 1 or argv[1] in gateway_cli.WHAT or argv[1][:1] == "-"):  # "gateway timeout in the proxy" is a request
         return gateway_cli.main(argv[1:])
-    if argv[:1] == ["freehand"]:
-        return freehand(*argv[1:])
+    if argv[:1] == ["freehand"] or argv[:1] == ["engine"] and (len(argv) == 1 or argv[1] in engine_cli.WHAT or argv[1][:1] == "-"):  # "engine" may begin a request
+        return engine_cli.main(argv[1:])
     if argv in (["help"], ["help", "all"], ["-h"], ["--help"]):
         print(__doc__.strip() + (f"\n{ALL.rstrip()}" if argv[-1] == "all" else ""))
         return 0

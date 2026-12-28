@@ -30,6 +30,7 @@ from .models import ENGINES, Engine, FreeHand, Job, Spec, Stopped, Trouble, Used
 from .rules import coding, painted
 from .session import Past, Session, dollars, short
 from .setup import OFFERS, Setup, SetupError, ready, spec_of, suggestion
+from .voice import dress, of_library, ours, ours_in
 
 COMMANDS = {
     "/rules": "the rules that hold here: look through them, open one (/rules push searches)",
@@ -62,7 +63,7 @@ NEEDS: list[tuple[Any, str, str]] = [
     (ui.Renderer, "info", "renderable"), (ui.Renderer, "reply", "text"), (ui.Renderer, "command", "text"), (ui.Renderer, "user", "text"), (ui.Renderer, "__call__", "kind data"), (ui.Md, "__init__", "text"),
     (ui.questions.Questions, "__call__", "args check_cancel"), (Agent, "submit", "text images clear_cancel on_cancel"), (Agent, "load_prompt", ""), (Agent, "take_inbox", ""), (Agent, "take_pending", "limit"), (Agent, "steered", "texts"), (Agent, "save_transcript", ""),
     (Agent, "_append_user", "text"), (Agent, "journal", "kind"), (Agent, "_check_cancel", ""), (Agent, "tool_bash", "args k"), (fh, "create", "cwd interactive overrides"), (fh, "for_cwd", "cwd"), (fh, "find", "prefix"),
-    (fh, "context_block", "cwd"), (fh, "set_title", "d title"), (ui, "said_item", "provider text"), (ui, "short_path", "p")]
+    (fh, "context_block", "cwd"), (fh, "set_title", "d title"), (ui, "said_item", "provider text"), (ui, "short_path", "p"), (ui.Interactive, "secret", "title subtitle"), (ui.Interactive, "ask", "title subtitle default"), (ui.Interactive, "notify", "elapsed status"), (fh, "export_markdown", "d")]
 FIELDS = ("agent", "renderer", "questions", "queued", "queue_lock", "fresh", "busy", "stopping", "cwd", "dir", "overrides", "resumed", "c")
 
 
@@ -254,6 +255,9 @@ class Terminal(ui.Interactive):
             r.of_freehand = (r.replay, r.doing)
             r.replay = self.replayed
             r.doing = lambda: self.now or r.of_freehand[1]()
+            info, notice = r.info, r.notice
+            r.info = lambda x, *a, **k: info(ours_in(x) if of_library() else x, *a, **k)
+            r.notice = lambda text, *a, **k: notice(ours(text) if of_library() else text, *a, **k)
 
     def keep(self) -> None:
         s = self.setup
@@ -557,10 +561,52 @@ class Terminal(ui.Interactive):
                 return
             time.sleep(0.05)
 
+    # what the library says and asks, in the words of HX. What HX itself passes on (your titles, your rules) stays as it is
+
+    def select(self, title: str, rows: list[tuple[str, str]], initial: int = 0, subtitle: str = "", filterable: bool = True, **more: Any) -> Any:
+        if of_library():
+            title, rows, subtitle = ours(title), ours_in(rows), ours(subtitle)
+        return super().select(title, rows, initial, subtitle, filterable, **more)
+
+    def secret(self, title: str, subtitle: str = "") -> str | None:
+        return super().secret(ours(title), ours(subtitle))
+
+    def wait(self, label: str, work: Any, tail: Any = None) -> tuple[bool, Any]:
+        return super().wait(ours(label), work, tail and (lambda: ours_in(tail())))
+
+    def ask(self, title: str, subtitle: str = "", default: str = "") -> str | None:
+        return super().ask(ours(title), ours(subtitle), default)
+
+    def say(self, text: str, style_: str = "") -> None:
+        super().say(ours(text) if of_library() else text, style_)
+
+    def notify(self, elapsed: float, status: str) -> None:
+        if sys.platform == "darwin" and str(fh.load_settings().get("notify", "bell")) == "system":
+            if elapsed >= 30:
+                message = "Turn finished" if status in ("replied", "done") else f"Turn ended: {status}"
+                subprocess.run(["osascript", "-e", f'display notification "{message}" with title "HX"'], capture_output=True, timeout=5)
+            return
+        super().notify(elapsed, status)
+
+    def export(self, arg: str) -> None:
+        """/export: the conversation as a page or as Markdown"""
+        from freehand import export
+
+        target = Path(arg).expanduser() if arg else self.cwd / f"hx-{self.dir.name}.html"
+        markdown = target.suffix.lower() in (".md", ".markdown")
+        text = fh.export_markdown(self.dir) if markdown else export.export_html(self.dir)
+        lines = text.split("\n")
+        for i, line in enumerate(lines):  # the title and the line about the session; the conversation stays word for word
+            if f"`{self.dir.name}`" in line or "<title>" in line:
+                head, end, rest = line.partition("</title>")
+                lines[i] = ours(head) + end + rest
+        target.write_text("\n".join(lines), encoding="utf-8")
+        self.say(f"Saved {ui.short_path(target)}")
+
     # what stands around the conversation
 
     def menu_commands(self, skills: list[str] | None = None) -> dict[str, str]:
-        return {**COMMANDS, **super().menu_commands(skills)}
+        return {**COMMANDS, **{name: ours(about) for name, about in super().menu_commands(skills).items()}}
 
     def cost(self) -> float:
         done = sum(p["dollars"] or 0 for p in map(Past, self.talk.here))
@@ -613,6 +659,9 @@ class Terminal(ui.Interactive):
         if word == "/model":
             self.pick_small(arg.strip())
             return None
+        if word == "/export":
+            self.export(arg.strip())
+            return None
         return super().command(text)
 
     def set_config(self, key: str, value: Any) -> None:
@@ -622,8 +671,8 @@ class Terminal(ui.Interactive):
 
     def follow(self) -> None:
         cfg, s = self.agent.cfg, self.setup
-        if s and s.small.engine == "freehand":
-            s.small = Spec("freehand", str(cfg["model"]), str(cfg.get("reasoning_effort") or ""), s.small.options | {k: cfg[k] for k in ("provider", "auth", "api_base", "api_key_env") if cfg.get(k)})
+        if s and s.small.engine == "builtin":
+            s.small = Spec("builtin", str(cfg["model"]), str(cfg.get("reasoning_effort") or ""), s.small.options | {k: cfg[k] for k in ("provider", "auth", "api_base", "api_key_env") if cfg.get(k)})
             self.save()
 
     def save(self) -> None:
@@ -644,8 +693,8 @@ class Terminal(ui.Interactive):
         return None if n is None else getattr(OFFERS[there[n]], part) if n < len(there) else n - len(there)
 
     def pick_small(self, arg: str) -> None:
-        free = bool(self.setup and self.setup.small.engine == "freehand")
-        got = self.pick("small", arg, [("Another model", "of the service in use, from FreeHand's list")] if free else [])
+        free = bool(self.setup and self.setup.small.engine == "builtin")
+        got = self.pick("small", arg, [("Another model", "of the service in use")] if free else [])
         if got == 0:
             super().command("/model")
             self.follow()
@@ -670,7 +719,7 @@ class Terminal(ui.Interactive):
         done = super().login()
         if done and not self.chosen:
             cfg = self.agent.cfg
-            self.setup = first_setup() or Setup(Spec("freehand", str(cfg["model"]), str(cfg.get("reasoning_effort") or ""), {k: cfg[k] for k in ("provider", "auth", "api_base", "api_key_env") if cfg.get(k)}), None)
+            self.setup = first_setup() or Setup(Spec("builtin", str(cfg["model"]), str(cfg.get("reasoning_effort") or ""), {k: cfg[k] for k in ("provider", "auth", "api_base", "api_key_env") if cfg.get(k)}), None)
             if self.setup:
                 self.setup.write()
                 self.chosen, self.overrides = True, config(self.setup.small)
@@ -799,7 +848,7 @@ def section(pack: dict[str, Any], name: str) -> str:
 
 def config(spec: Spec) -> dict[str, Any]:
     """what the session of the open conversation is made with: the same as every run of HX"""
-    if spec.engine == "freehand":
+    if spec.engine == "builtin":
         return FreeHand(spec, Path("."))._config(spec.effort) | {"request_user_input": False}
     return {"model": spec.model, "provider": "openai-chat", "auth": "none", "api_base": "http://127.0.0.1:9/v1", "request_user_input": False}  # the program of its maker runs it
 
@@ -822,7 +871,13 @@ def conversations(here: Path) -> list[dict[str, Any]]:
 
 def start(here: Path, first: str = "", go_on: bool = False, which: str | None = None, choose: bool = False) -> int:
     """opens the interface. go_on: with the last conversation here. which: with this one. choose: with one from the list"""
-    from freehand.cli import ask_trust
+    from freehand import cli as library
+
+    from . import engine_cli
+
+    engine_cli.variables()
+    dress(library)
+    ask_trust = library.ask_trust
 
     note, at = "", None
     if which:
