@@ -85,7 +85,7 @@ def comparison(about: About, rows: list[Row], other: str) -> str:
     a, b = sum(x and not y for x, y in zip(hx, its)), sum(y and not x for x, y in zip(hx, its))
     word = "better than" if a > b else "worse than" if b > a else "as well as"
     out = f"On the {many(len(both), 'change')} that both have finished, HX did {word} {name}: {sum(hx)} passed with HX and {sum(its)} with {name}. "
-    out += f"{a} passed only with HX, {b} only with {name}. " if a or b else "They passed and failed on the same ones. "
+    out += f"{a} passed only with HX, {b} only with {name}. " if a or b else "" if sum(hx) in (0, len(both)) else "They passed and failed on the same ones. "
     if a != b:
         p = by_chance(a, b)
         out += f"Chance alone would make a difference like this in {p:.0%} of such trials, so " + ("it probably is one." if p < CHANCE else "it may be none.")

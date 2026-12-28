@@ -62,6 +62,8 @@ We measured the small model alone and with HX on tasks that nobody had tuned HX 
 
 So look at every change before you merge it. These are our own tests and no official scores. The small model was GPT-6.1 Terra, GPT-6.2 Sol (low) or Muse Ember 1.1, the reviewer Claude Opus 5.6. They were made with the loop that HX used before it ran in FreeHand. On 58 practice changes the small model did at least as well in FreeHand: 79% passed their tests instead of 74%. More on [hx.sonnia.ai](https://hx.sonnia.ai).
 
+Do not take our word for it. `hx trial` lets the small model alone and HX make past changes of your own project once more, and the tests that came with these changes decide. [How that works](docs/trial.md)
+
 ## The same rules in your other agents
 
 ```bash

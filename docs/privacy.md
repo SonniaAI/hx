@@ -4,6 +4,8 @@
 
 Nothing goes to us. HX sends your requests and the parts of your code that a model asks for to the model services that you have set up, through their own programs. The rules are applied on your machine.
 
+`hx trial` asks the server of your repository, for example github.com, once and without a sign-in whether anybody can read the project. The report has to say that.
+
 What HX keeps lies in the folder of the project under `.hx/requests` and in `~/.hx`. Delete it whenever you like.
 
 ## With an account

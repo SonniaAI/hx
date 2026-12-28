@@ -408,6 +408,23 @@ class Running(Models):
             t.run()
         self.assertEqual(self.status(), {})
 
+    def test_a_run_that_you_stop_begins_anew(self):
+        self.how = {("hx", "five"): [KeyboardInterrupt()]}
+        t = self.begun()
+        t.look(), t.requests()
+        with self.assertRaises(KeyboardInterrupt):
+            t.run()
+        self.assertEqual(list(self.status()), [(self.five[:12], "small")])
+        self.runs.clear()
+        self.whole()
+        self.assertEqual(self.runs, [("hx", "five"), ("small", "quad"), ("hx", "quad")])
+
+    def test_names_that_say_nothing_are_left_out(self):
+        self.wordings = {"five": '{"request": "Add five.", "names": ["-", "", "five(x)"], "unfit": ""}'}
+        t = self.begun(changes=1)
+        t.look()
+        self.assertEqual(t.requests()[self.five], "Add five.\n\nThese have to be exactly so:\n- five(x)")
+
     def test_time_that_is_up_is_a_result(self):
         self.how = {("small", "five"): Trouble("the time is up", final=True)}
         t = self.whole(changes=1, minutes=0.1)
@@ -505,7 +522,8 @@ class Report(unittest.TestCase):
     def test_it_says_so_if_hx_is_worse(self):
         self.assertIn("HX did worse than the small model alone: 1 passed with HX and 3 with the small model alone", proof.comparison(self.about(), self.rows("+++-", "+---"), "small"))
         self.assertIn("in 3% of such trials, so it probably is none".replace("none", "one"), proof.comparison(self.about(), self.rows("++++++", "------"), "small"))
-        self.assertIn("as well as", proof.comparison(self.about(), self.rows("+-", "+-"), "small"))
+        self.assertIn("They passed and failed on the same ones", proof.comparison(self.about(), self.rows("+-", "+-"), "small"))
+        self.assertNotIn("same ones", proof.comparison(self.about(), self.rows("++", "++"), "small"))
 
     def test_what_so_many_changes_can_show(self):
         self.assertIn("not which arm is better", proof.can_show(3))

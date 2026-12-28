@@ -273,7 +273,7 @@ class Trial:
             if got.get("unfit"):
                 return "", short(got["unfit"], 200)
             if isinstance(got.get("request"), str) and got["request"].strip():
-                names = [str(n).strip() for n in got.get("names") or [] if str(n).strip()] if isinstance(got.get("names"), list) else []
+                names = [str(n).strip() for n in got.get("names") or [] if re.search(r"\w", str(n))] if isinstance(got.get("names"), list) else []
                 return got["request"].strip() + ("\n\nThese have to be exactly so:\n" + "\n".join(f"- {n}" for n in names) if names else ""), ""
         raise Pause(f"{small.name} has written no usable request for {c.commit[:8]}. {small.trouble}")
 
