@@ -220,7 +220,7 @@ def cmd_interface(a: argparse.Namespace) -> int:
     except (ImportError, AttributeError) as exc:
         why = str(exc)
     if why:
-        tell(f"The interface cannot start with the installed version of the built-in engine ({ours(why)}). Falling back to the plain conversation; `uv tool upgrade sonnia-hx` installs matching versions.")
+        tell(f"The interface cannot start with the installed version of the built-in engine ({ours(why)}). Falling back to the plain conversation; `uv tool upgrade hx` installs matching versions.")
         return cmd_request(a)
     account.fresh(tell)
     return terminal.start(here, " ".join(a.words).strip(), a.go_on, a.resume or None, a.resume == "")

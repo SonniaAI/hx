@@ -3,10 +3,10 @@
 #
 #   curl -LsSf https://hx.sonnia.ai/install.sh | sh
 #
-# To remove it: uv tool uninstall sonnia-hx, and rm -r ~/.hx for your setup.
+# To remove it: uv tool uninstall hx, and rm -r ~/.hx for your setup.
 set -eu
 
-spec="${HX_INSTALL_SPEC:-git+https://github.com/arthur-drozdov/sonnia-hx}"
+spec="${HX_INSTALL_SPEC:-git+https://github.com/SonniaAI/hx}"
 
 for need in git bash; do
     if ! command -v "$need" >/dev/null 2>&1; then
@@ -38,6 +38,10 @@ if [ -n "$other" ] && ! "$other" --version 2>/dev/null | grep -q '^hx '; then
         export UV_TOOL_BIN_DIR
         mkdir -p "$UV_TOOL_BIN_DIR"
     fi
+fi
+if uv tool list 2>/dev/null | grep -q '^sonnia-hx '; then      # the name of the package up to 0.7.1; uv does not replace the commands of another package
+    uv tool run --python 3.12 --from "$spec" hx --version >/dev/null        # so the old one goes, once the new one is known to start
+    uv tool uninstall sonnia-hx
 fi
 uv tool install --upgrade --python 3.12 "$spec"
 if [ -n "${UV_TOOL_BIN_DIR:-}" ] && [ "$UV_TOOL_BIN_DIR" = "$HOME/.hx/bin" ]; then

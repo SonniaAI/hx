@@ -17,7 +17,7 @@ curl -LsSf https://hx.sonnia.ai/install.sh | sh
 Or with [uv](https://docs.astral.sh/uv/):
 
 ```bash
-uv tool install --python 3.12 git+https://github.com/arthur-drozdov/sonnia-hx
+uv tool install --python 3.12 git+https://github.com/SonniaAI/hx
 ```
 
 The Helix editor also installs a command named `hx`. If you use both, start this one as `sonnia-hx`.
@@ -111,9 +111,9 @@ The agent, the coding rules and the safety rules are free, run locally and need 
 ## Development
 
 ```bash
-git clone https://github.com/arthur-drozdov/sonnia-hx && cd sonnia-hx
+git clone https://github.com/SonniaAI/hx && cd hx
 uv venv && uv pip install -e .
 cd tests && ../.venv/bin/python -m unittest
 ```
 
-Apache License 2.0. Report bugs in the [issue tracker](https://github.com/arthur-drozdov/sonnia-hx/issues) and security problems to sonnia@sonnia.ai.
+Apache License 2.0. Report bugs in the [issue tracker](https://github.com/SonniaAI/hx/issues) and security problems to sonnia@sonnia.ai.
