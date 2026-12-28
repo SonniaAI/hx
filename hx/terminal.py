@@ -40,9 +40,9 @@ COMMANDS = {
     "/good": "the last request turned out well",
     "/bad": "it did not: /bad WHY. The reason goes along with every further request here",
     "/trial": "does the small model with HX do as well as what you use today?",
-    "/guard": "the same rules in your other agents: Claude Code, Codex, Antigravity, FreeHand",
     "/account": "rules of your own and of your team, and who is connected",
 }
+QUIET = {"/hooks", "/guard"}  # they work, and the menu does not show them
 WHILE_BUSY = {"/rules", "/why", "/all", "/account"}
 FRONT = ("work", "explain", "complete", "stay")  # the steps that run in the open conversation
 LONG = 25  # words: a message as long as this is a request of its own, also in an open conversation
@@ -231,7 +231,7 @@ class Terminal(ui.Interactive):
         before, after = a.pre_bash_hook, a.post_bash_hook
 
         def look(command: str) -> str | None:
-            os.environ["HX_HERE"] = "1"  # `hx guard on` stands in FreeHand as well, and would ask you a second time
+            os.environ["HX_HERE"] = "1"  # `hx hooks on freehand` stands in its settings as well, and would ask you a second time
             try:
                 return before(command) if before else None
             finally:
@@ -597,9 +597,8 @@ class Terminal(ui.Interactive):
         text = fh.export_markdown(self.dir) if markdown else export.export_html(self.dir)
         lines = text.split("\n")
         for i, line in enumerate(lines):  # the title and the line about the session; the conversation stays word for word
-            if f"`{self.dir.name}`" in line or "<title>" in line:
-                head, end, rest = line.partition("</title>")
-                lines[i] = ours(head) + end + rest
+            if f"`{self.dir.name}`" in line or "<title>" in line or "<footer>" in line:
+                lines[i] = re.sub(r"<title>.*?</title>|<footer>.*", lambda m: ours(m[0]), line) if "<" in line else ours(line)
         target.write_text("\n".join(lines), encoding="utf-8")
         self.say(f"Saved {ui.short_path(target)}")
 
@@ -641,7 +640,7 @@ class Terminal(ui.Interactive):
 
     def handle(self, text: str) -> str | None:
         word, _, rest = text.strip().partition(" ")
-        if word not in COMMANDS or text[:1].isspace():
+        if word not in COMMANDS and word not in QUIET or text[:1].isspace():
             return super().handle(text)
         self.renderer.command(text.strip())
         if self.busy and word not in WHILE_BUSY:
@@ -817,13 +816,15 @@ class Terminal(ui.Interactive):
                 self.say((got.stdout + "\n" + got.stderr).strip()[-3000:])
         self.say("The trial itself runs outside this conversation. Type in a terminal here: hx trial", "dim")
 
-    def hx_guard(self, arg: str) -> None:
-        for agent, (title, _, _) in hook.places().items():
-            self.say(f"{title:12} " + ("guarded" if hook.guarded(agent) else "not guarded" if hook.used(agent) else "not on this machine"))
-        n = {"on": 0, "off": 1}.get(arg) if arg else self.select("The same rules in these agents?", [("Switch on", "they ask HX before a command runs or a file is changed"), ("Switch off", ""), ("Leave it", "")], filterable=False)
-        for agent in hook.places() if n in (0, 1) else ():
+    def hx_hooks(self, arg: str) -> None:
+        for agent in hook.SHOWN:
+            self.say(hook.state(agent))
+        n = {"on": 0, "off": 1}.get(arg) if arg else self.select("Enforce your rules in these agents as well?", [("Install the hooks", "each agent calls HX before it runs a command or changes a file"), ("Remove the hooks", ""), ("Leave them as they are", "")], filterable=False)
+        for agent in hook.SHOWN if n in (0, 1) else ():
             if n == 1 or hook.used(agent):
                 self.say(hook.switch(agent, n == 0))
+
+    hx_guard = hx_hooks
 
     def hx_account(self, arg: str) -> None:
         if not account.mine().get("key"):

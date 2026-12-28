@@ -193,19 +193,27 @@ class Hooks(Case):
 
 
 class Skill(Case):
-    """hx guard on also teaches the agents how rules are written"""
+    """HX 0.6 put its skill for writing rules into other agents, HX 0.7 takes it out again"""
 
-    def test_it_comes_and_goes_with_the_guard(self):
+    def test_it_is_not_installed_and_an_old_one_goes(self):
         from hx import hook
-        for agent, (_, path, _) in hook.places().items():
-            at = path.parent / "skills" / "hx-rules" / "SKILL.md"
-            hook.switch(agent, True)
-            self.assertTrue(at.read_text(encoding="utf-8").startswith("---\nname: hx-rules\ndescription: "), agent)
-            at.write_text(at.read_text(encoding="utf-8") + "older", encoding="utf-8")
-            hook.switch(agent, True)
-            self.assertFalse(at.read_text(encoding="utf-8").endswith("older"), "a newer HX brings its own")
-            hook.switch(agent, False)
-            self.assertFalse(at.parent.exists(), agent)
+        for on in (True, False):
+            for agent, (_, path, _) in hook.places().items():
+                at = path.parent / "skills" / "hx-rules" / "SKILL.md"
+                at.parent.mkdir(parents=True, exist_ok=True)
+                at.write_text("---\nname: hx-rules\ndescription: of 0.6\n---\n", encoding="utf-8")
+                hook.switch(agent, on)
+                self.assertFalse(at.parent.exists(), agent)
+
+    def test_the_fourth_agent_is_not_named(self):
+        from hx.cli import main
+        import contextlib
+        import io
+        for command in (["hooks", "status"], ["guard", "status"], ["hooks", "on"], ["guard", "off"]):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(main(command), 0)
+            self.assertNotIn("built in", out.getvalue().lower())
 
     def test_a_skill_of_somebody_else_stays(self):
         from hx import hook

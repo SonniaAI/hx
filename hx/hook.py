@@ -1,12 +1,13 @@
-"""Lets the rules speak in other agents as well. FreeHand, Claude Code, Codex and Antigravity can call a program before a command runs or a file
-is written, Claude Code and Codex also before the work ends; `hx guard on` makes that program HX, so the same rules hold whichever agent you work with.
+"""Enforces the rules in other agents. Claude Code, Codex and Antigravity (and the command line of the library behind the built-in engine) can call a
+program before a command runs or a file is written, Claude Code and Codex also before the work ends; `hx hooks on` makes that program HX.
 
     hx hook freehand | claude | codex | antigravity       is what they call: an event as JSON comes in, the decision goes out
 
-If HX itself fails here, the command does not run and the reason says so. `hx guard off` takes the calls out again.
+If HX itself fails here, the command does not run and the reason says so. `hx hooks off` takes the calls out again.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -231,7 +232,7 @@ def main(agent: str) -> int:
         print(json.dumps({"claude": claude, "codex": codex, "antigravity": antigravity}[agent](event)))
         return 0
     except Exception as exc:  # noqa: BLE001  a guard that breaks must not open the door
-        why = f"HX could not check this against the rules ({type(exc).__name__}: {str(exc)[:200]}). The user can switch the guard off with: hx guard off"
+        why = f"HX could not check this against the rules ({type(exc).__name__}: {str(exc)[:200]}). The user can remove the hooks with: hx hooks off"
         if agent == "freehand":
             print(why, file=sys.stderr)
             return 1
@@ -284,11 +285,18 @@ def _antigravity(d: dict[str, Any], on: bool) -> None:
 def places() -> dict[str, tuple[str, Path, Callable[[dict[str, Any], bool], None]]]:
     home = Path.home()
     return {
-        "freehand": ("FreeHand", Path(os.environ.get("FREEHAND_HOME") or home / ".freehand") / "config.json", _freehand),
+        "freehand": ("Built in", Path(os.environ.get("FREEHAND_HOME") or home / ".freehand") / "config.json", _freehand),
         "claude": ("Claude Code", Path(os.environ.get("CLAUDE_CONFIG_DIR") or home / ".claude") / "settings.json", _claude),
         "codex": ("Codex", Path(os.environ.get("CODEX_HOME") or home / ".codex") / "hooks.json", _codex),
         "antigravity": ("Antigravity", home / ".gemini" / "config" / "hooks.json", _antigravity),
     }
+
+
+SHOWN = ("claude", "codex", "antigravity")  # the fourth one still works by its name, and `off` takes it out as well
+
+
+def state(agent: str) -> str:
+    return f"{places()[agent][0]:12} " + ("hooks installed" if guarded(agent) else "no hooks" if used(agent) else "not found on this machine")
 
 
 def used(agent: str) -> bool:
@@ -296,19 +304,16 @@ def used(agent: str) -> bool:
     return places()[agent][1].parent.is_dir() or shutil.which({"antigravity": "agy"}.get(agent, agent)) is not None
 
 
-SKILL = "hx-rules"  # teaches an agent to write rules in the grammar that HX reads
+SKILL = "hx-rules"
 
 
-def skill(agent: str, on: bool) -> None:
-    """Puts the skill into the folder where this agent looks for skills, or takes it out. A folder of the same name that is not ours stays as it is."""
+def without_skill(agent: str) -> None:
+    """HX 0.6 put its skill for writing rules into other agents. It is taken out again. A folder of the same name that is not ours stays as it is."""
     at = places()[agent][1].parent / "skills" / SKILL
     old = (at / "SKILL.md").read_text(encoding="utf-8", errors="replace") if (at / "SKILL.md").is_file() else ""
     if at.exists() and not old.startswith(f"---\nname: {SKILL}\n"):
         return
-    if on:
-        at.mkdir(parents=True, exist_ok=True)
-        (at / "SKILL.md").write_text((Path(__file__).with_name("skills") / SKILL / "SKILL.md").read_text(encoding="utf-8"), encoding="utf-8")
-    elif old:
+    if old:
         (at / "SKILL.md").unlink()
         if not any(at.iterdir()):
             at.rmdir()
@@ -333,11 +338,9 @@ def switch(agent: str, on: bool) -> str:
         new = path.with_name(path.name + ".new")
         new.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         os.replace(new, path)
-    try:
-        skill(agent, on)
-    except OSError as exc:
-        return f"{title}: {'guarded' if on else 'not guarded'}  ({path}), but the skill for writing rules could not be {'put in' if on else 'taken out'}: {exc}"
-    return f"{title}: {'guarded' if on else 'not guarded'}  ({path})" + ("\n  Codex runs new hooks only once you trust them: start codex, type /hooks, and trust the ones of HX." if on and agent == "codex" else "")
+    with contextlib.suppress(OSError):
+        without_skill(agent)
+    return f"{title}: hooks {'installed' if on else 'removed'} ({path})" + ("\n  Codex runs new hooks only once you trust them: start codex, type /hooks, and trust the ones of HX." if on and agent == "codex" else "")
 
 
 def guarded(agent: str) -> bool:

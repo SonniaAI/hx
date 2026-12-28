@@ -37,7 +37,7 @@ from .models import ENGINES, Spec, Stopped, Trouble, engine
 from .rules import coding, painted, questions, safety_question
 from .setup import OFFERS, Setup, SetupError, bash, ready, spec_of, suggestion
 
-COMMANDS = ("setup", "rules", "guard", "check", "trial", "learn", "login", "logout", "account", "hook", "freehand", "help")
+COMMANDS = ("setup", "rules", "hooks", "check", "trial", "learn", "login", "logout", "account", "hook", "freehand", "help")
 
 
 ALL = """
@@ -440,19 +440,18 @@ def fail(text: str) -> int:
     return 1
 
 
-def cmd_guard(a: argparse.Namespace) -> int:
+def cmd_hooks(a: argparse.Namespace) -> int:
     what, wanted = (a.words[0] if a.words else "status"), a.words[1:]
     known = list(hook.places())
     if what not in ("on", "off", "status") or any(w not in known for w in wanted):
-        return fail(f"hx guard on | off | status, and if you like one of: {', '.join(known)}")
-    for agent in wanted or known:
-        title, path, _ = hook.places()[agent]
+        return fail(f"hx hooks on | off | status [{' | '.join(hook.SHOWN)}]")
+    for agent in wanted or [k for k in known if k in hook.SHOWN or hook.guarded(k) and what == "off"]:
         if what == "status":
-            print(f"{title:12} " + ("guarded" if hook.guarded(agent) else "not guarded" if hook.used(agent) else "not on this machine"))
+            print(hook.state(agent))
         elif wanted or what == "off" or hook.used(agent):
             print(hook.switch(agent, what == "on"))
     if what == "on":
-        print("The safety pack and your own rules hold there now as well: hx rules show\nThese agents also know how rules are written. Ask one of them, for example: turn the conventions in our AGENTS.md into HX rules.")
+        print("The safety pack and your own rules are now enforced there as well. `hx rules` prints them.")
     return 0
 
 
@@ -688,7 +687,7 @@ def parser() -> argparse.ArgumentParser:
     q.add_argument("--note", help="something that goes along with every request")
     q = command("rules", cmd_rules, "show, check FILE, edit, add \"SENTENCE\", from AGENTS.md, push FILE, sync", "WHAT")
     q.add_argument("--yes", action="store_true", help="do not ask")
-    command("guard", cmd_guard, "on, off or status: the same rules in FreeHand, Claude Code, Codex and Antigravity", "WHAT")
+    command("hooks", cmd_hooks, "on, off or status: enforce your rules in Claude Code, Codex and Antigravity as well", "WHAT")
     command("check", cmd_check, "do the changes of this branch keep to the rules?").add_argument("--base", help="the branch to compare with (origin/main)")
     q = command("trial", cmd_trial, "does a small model with HX do as well as what you use today? On past changes of this project")
     q.add_argument("--changes", type=int, metavar="N", help="so many past changes (10)")
@@ -712,7 +711,7 @@ def words_of(argv: list[str]) -> list[str]:
     """`hx fix the import` and `hx --undo` are requests, `hx setup` is a command. A sentence that begins with such a word is a request."""
     if argv[:1] in (["--version"], ["-h"], ["--help"]):
         return argv
-    if argv and argv[0] in COMMANDS and not (argv[0] not in ("rules", "login", "logout", "guard") and len(argv) > 1 and not argv[1].startswith("-")):
+    if argv and argv[0] in COMMANDS and not (argv[0] not in ("rules", "login", "logout", "hooks") and len(argv) > 1 and not argv[1].startswith("-")):
         return argv
     return ["request", *argv]
 
@@ -725,6 +724,8 @@ def main(argv: list[str] | None = None) -> int:
         return gateway_cli.main(argv[1:])
     if argv[:1] == ["freehand"] or argv[:1] == ["engine"] and (len(argv) == 1 or argv[1] in engine_cli.WHAT or argv[1][:1] == "-"):  # "engine" may begin a request
         return engine_cli.main(argv[1:])
+    if argv[:1] == ["guard"] and (len(argv) == 1 or argv[1] in ("on", "off", "status")):  # its name up to 0.6
+        argv = ["hooks", *argv[1:]]
     if argv in (["help"], ["help", "all"], ["-h"], ["--help"]):
         print(__doc__.strip() + (f"\n{ALL.rstrip()}" if argv[-1] == "all" else ""))
         return 0
