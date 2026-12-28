@@ -84,7 +84,7 @@ We compared the small model alone with the same model inside HX on held-out task
 
 Most changes still need work before they can be merged, so review each one. These are our own measurements, not official benchmark scores. The small model was GPT-6.1 Terra, GPT-6.2 Sol (low) or Muse Ember 1.1, and the reviewer was Claude Opus 5.6. The figures were obtained with an earlier version of the execution engine. On 58 development tasks the small model passed the tests in 79% of the cases with the current engine and in 74% with the earlier one. Details are on [hx.sonnia.ai](https://hx.sonnia.ai).
 
-`hx trial` runs the same comparison on your repository: the small model alone and HX reimplement past commits, and the tests from those commits decide. See [Trial](docs/trial.md).
+`hx trial` runs the same comparison on your repository: the small model alone and HX reimplement past commits. The tests from those commits decide whether an attempt works, and a strong model that did not take part checks whether it is complete enough to merge. See [Trial](docs/trial.md).
 
 ## Rules for MCP tools
 

@@ -263,7 +263,7 @@ class Models(Past):
 
     def setUp(self) -> None:
         super().setUp()
-        self.runs, self.calls, self.how, self.wordings, self.dead, self.told = [], [], {}, {}, False, []
+        self.runs, self.calls, self.how, self.wordings, self.dead, self.told, self.usual = [], [], {}, {}, False, [], None
         patch = mock.patch.object(history, "public", lambda names: "")
         patch.start()
         self.addCleanup(patch.stop)
@@ -271,7 +271,7 @@ class Models(Past):
     def begun(self, setup=None, **more) -> trial.Trial:
         setup = setup or Setup(Spec("freehand", "small"), Spec("claude", "strong"))
         t = trial.Trial(self.project, setup, tell=self.told.append, packs=cli.account.packs([], True), make=self.make)
-        t.begin(**{"changes": 2, "test": TEST} | more)
+        t.begin(**{"changes": 2, "test": TEST, "examiner": "none"} | more)
         return t
 
     def whole(self, **more) -> trial.Trial:
@@ -298,7 +298,7 @@ class Running(Models):
         page = t.report()
         self.assertIn("| The small model alone (small) | 1 of 2 |", page)
         self.assertIn("| HX (small, reviewed by strong) | 2 of 2 |", page)
-        self.assertIn("1 passed only with HX, 0 only with the small model alone. Chance alone would make a difference like this in 100% of such trials, so it may be none.", page)
+        self.assertIn("1 passed only with HX, 0 only with the small model alone. Chance alone would produce a difference like this in 100% of such trials, so it may be due to chance.", page)
         self.assertEqual((self.project / ".hx/.gitignore").read_text(), "*\n")
         self.assertEqual(git(self.project, "status", "--porcelain"), "")
 
@@ -320,7 +320,7 @@ class Running(Models):
         self.assertEqual({n for _, n in self.runs}, {"quad"}, "a request that has changed is asked again")
         with self.assertRaisesRegex(history.NoTrial, "a different test command"):
             self.begun(test="make test")
-        with self.assertRaisesRegex(history.NoTrial, "another setup"):
+        with self.assertRaisesRegex(history.NoTrial, "a different configuration"):
             self.begun(Setup(Spec("freehand", "other"), Spec("claude", "strong"))).ready()
 
     def test_before_the_first_result_everything_can_be_said_differently(self):
@@ -353,7 +353,7 @@ class Running(Models):
         self.assertIn("1: no request can be made of it", self.begun().report())
 
     def test_a_run_that_breaks_down_is_made_once_more(self):
-        self.how = {("small", "five"): [Trouble("cut off")], ("hx", "five"): Trouble("cut off")}
+        self.how = {("small", "five"): [Trouble("interrupted a run")], ("hx", "five"): Trouble("interrupted a run")}
         t = self.whole(changes=1)
         self.assertEqual(self.runs, [("small", "five")] * 2 + [("hx", "five")] * 2)
         self.assertEqual(self.status(), {(self.five[:12], "small"): "passed", (self.five[:12], "hx"): "broken down"})
@@ -379,7 +379,7 @@ class Running(Models):
         self.how, self.dead = {("small", "five"): [Trouble("usage limit", final=True)]}, True
         t = self.begun()
         t.look(), t.requests()
-        with self.assertRaisesRegex(trial.Pause, "small does not answer: no sign-in"):
+        with self.assertRaisesRegex(trial.Pause, "small did not respond: no sign-in"):
             t.run()
         self.assertEqual(self.status(), {})
         self.dead = False
@@ -397,7 +397,7 @@ class Running(Models):
         t = self.begun(changes=1)
         t.make = make
         t.look(), t.requests()
-        with self.assertRaisesRegex(trial.Pause, "strong does not answer"):
+        with self.assertRaisesRegex(trial.Pause, "strong did not respond"):
             t.run()
         self.assertEqual(list(self.status()), [(self.five[:12], "small")])
 
@@ -416,7 +416,7 @@ class Running(Models):
         self.how = {("small", "five"): [Trouble("max_cost_usd=0.1 reached", {"dollars": 0.1}, final=True)]}
         t = self.begun()
         t.look(), t.requests()
-        with self.assertRaisesRegex(trial.Pause, "cut off"):
+        with self.assertRaisesRegex(trial.Pause, "interrupted a run"):
             t.run()
         self.assertEqual(self.status(), {})
 
@@ -441,7 +441,7 @@ class Running(Models):
         self.how = {("small", "five"): Trouble("the at the time limit", final=True)}
         t = self.whole(changes=1, minutes=0.1)
         self.assertEqual(self.status()[self.five[:12], "small"], "failed")
-        self.assertIn("1 run did not finish in time", t.report())
+        self.assertIn("1 run reached the time limit", t.report())
 
     def test_ways_out_stand_in_the_report(self):
         git(self.project, "remote", "add", "origin", "https://github.com/acme/calc")
@@ -468,7 +468,7 @@ class Running(Models):
         self.assertEqual(trial.capped(own, 1.5), own, "FreeHand would refuse to work without a price")
         t = self.begun(Setup(own, opus), arms=["claude", "codex/gpt-6.2-sol"])
         t.look()
-        self.assertIn("HX does not know what this costs", t.plan())
+        self.assertIn("No list price is known for", t.plan())
         self.assertAlmostEqual(trial.codex_price("gpt-6.2-sol", {"in": 1_000_000, "cached": 500_000, "out": 100_000})["dollars"], 2.05)
         self.assertIsNone(trial.codex_price("", {"in": 1, "cached": 0, "out": 1})["dollars"])
 
@@ -533,13 +533,13 @@ class Report(unittest.TestCase):
 
     def test_it_says_so_if_hx_is_worse(self):
         self.assertIn("HX did worse than the small model alone: 1 passed with HX and 3 with the small model alone", proof.comparison(self.about(), self.rows("+++-", "+---"), "small"))
-        self.assertIn("in 3% of such trials, so it probably is none".replace("none", "one"), proof.comparison(self.about(), self.rows("++++++", "------"), "small"))
+        self.assertIn("in 3% of such trials, so it is probably real", proof.comparison(self.about(), self.rows("++++++", "------"), "small"))
         self.assertIn("Both passed and failed on the same changes", proof.comparison(self.about(), self.rows("+-", "+-"), "small"))
         self.assertNotIn("same ones", proof.comparison(self.about(), self.rows("++", "++"), "small"))
 
     def test_what_so_many_changes_can_show(self):
         self.assertIn("not which arm is better", proof.can_show(3))
-        self.assertIn("they cannot show a small one", proof.can_show(10))
+        self.assertIn("They cannot reveal a small one", proof.can_show(10))
 
     def test_an_unknown_price_is_not_nothing(self):
         page = proof.markdown(self.about(unknown=True), self.rows("+", "+", None))
@@ -561,13 +561,13 @@ class Line(Models):
 
     def call(self, *words: str):
         Setup(Spec("freehand", "small"), Spec("claude", "strong")).write()
-        with mock.patch.object(trial, "maker", self.make), mock.patch.object(trial, "price_known", lambda spec: True), mock.patch.object(trial.Trial, "ready", lambda t: t.state["models"].update(t.titles())), mock.patch.object(cli.account, "fresh", lambda tell: None):
+        with mock.patch.object(trial, "maker", self.make), mock.patch.object(trial, "price_known", lambda spec: True), mock.patch.object(trial.Trial, "ready", lambda t: t.state["models"].update(t.titles())), mock.patch.object(trial, "usual_examiner", lambda setup: self.usual), mock.patch.object(cli.account, "fresh", lambda tell: None):
             return self.hx("trial", "--folder", str(self.project), *words)
 
     def test_the_whole_way(self):
         code, out, err = self.call("--changes", "2", "--test", TEST, "--yes")
         self.assertEqual(code, 0, err)
-        self.assertIn("2 changes, 4 runs still to be made, executed sequentially", err)
+        self.assertIn("2 changes, 4 runs remaining, executed sequentially", err)
         self.assertIn("about $0.70", err)
         self.assertIn("exceeds what is left of $10", err)
         self.assertIn("| HX (small, reviewed by strong) | 2 of 2 |", out)
@@ -602,7 +602,7 @@ class Line(Models):
         self.how, self.dead = {("small", "five"): [Trouble("limit", final=True)]}, True
         code, _, err = self.call("--changes", "1", "--test", TEST, "--yes")
         self.assertEqual(code, 1)
-        self.assertIn("The trial has stopped. small does not answer", err)
+        self.assertIn("The trial has stopped. small did not respond", err)
         self.assertEqual(cli.words_of(["trial", "the", "new", "importer"])[0], "request")
 
 

@@ -17,7 +17,7 @@ from test_terminal import Interface
 
 HERE = Path(__file__).resolve().parent.parent
 NAME = re.compile(r"free[\s_-]?hand", re.I)
-KEYS = {"freehand", ".freehand", "FREEHAND_", "FREEHAND_HOME", "FREEHAND_NO_UPDATE_CHECK", "of_freehand"}  # names in programs and settings, never shown
+KEYS = {"freehand", ".freehand", "FREEHAND_", "FREEHAND_HOME", "FREEHAND_NO_UPDATE_CHECK", "of_freehand", r"(^|/)\.(hx|claude|codex|freehand|gemini|agents?|muse)(/|$)"}  # names in programs and settings, never shown
 
 
 def literals(path):
