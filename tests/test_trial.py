@@ -557,7 +557,7 @@ class Line(Models):
         self.assertEqual(code, 0, err)
         self.assertIn("2 changes, 4 runs still to be made, one after the other", err)
         self.assertIn("about $0.70", err)
-        self.assertIn("It ends at $10 at the latest", err)
+        self.assertIn("more than what is left of $10", err)
         self.assertIn("| HX (small, reviewed by strong) | 2 of 2 |", out)
         self.assertTrue((self.project / ".hx/trial/trial.html").is_file())
         self.runs.clear()

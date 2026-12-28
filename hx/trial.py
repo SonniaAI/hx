@@ -33,7 +33,7 @@ from .session import Session, short
 from .setup import Setup
 from .words import text
 
-USUAL = {"small": 0.06, "hx": 0.26, "strong": 0.5, "claude": 0.5, "codex": 0.5}  # dollars a change, as we have measured them on changes to other projects
+USUAL = {"small": 0.06, "hx": 0.26, "strong": 0.5, "claude": 0.5, "codex": 0.5}  # dollars a change until this trial has runs of its own. The first two come from our changes to other projects, the others are guessed
 WRITING = 0.03  # dollars for a request
 HOPELESS = 12  # so many changes that do not fit in a row, with none that does: then something is wrong with the test command
 TOO_DEAR = re.compile(r"max_cost_usd|max_budget")
@@ -340,7 +340,7 @@ class Trial:
         return "\n".join([
             f"{len(chosen)} changes, {runs} runs still to be made, one after the other, each for {self.minutes:g} minutes at most ({runs * self.minutes / 60:.0f} hours if all of them take that long):",
             *(f"  {n:3}  {self.titles()[arm]}" for arm, n in todo.items()),
-            f"At list prices that will be about ${about:.2f}, if the changes here are like those that we have measured. It ends at ${self.most:g} at the latest, and goes on from there when you call it again." if not dark else
+            f"At list prices that will be about ${about:.2f}, if the changes here are like those that we have made in other projects." + (" For what you use today that is only a guess." if len(self.arms) > 2 else "") + f" No run begins that is likely to cost more than what is left of ${self.most:g}; the last one can still go a little beyond. Call it again to go on from there." if not dark else
             f"HX does not know what this costs: {', '.join(dark)}. So it cannot hold it to ${self.most:g}.",
             "The models run commands with your rights, in copies of the project outside of it, and nobody is asked in between. The safety rules of HX hold only where HX itself works.",
         ])

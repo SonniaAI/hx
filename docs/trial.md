@@ -28,7 +28,7 @@ If the trial stops, call `hx trial` again. What is finished is not done again.
 | `--test "npm test"` | what runs the tests, if HX does not find out. With pytest, jest, vitest, go and cargo only the test files of the change run. `{files}` stands for them in any other command |
 | `--prepare "npm ci"` | what a fresh copy needs before its tests can run. Otherwise `node_modules` and `.venv` are copied from your project |
 | `--with claude`, `codex`, `strong` | another arm: Claude Code or Codex with your own settings, or the reviewer of your setup alone. `claude/MODEL` names a model. Can be said more than once |
-| `--most-dollars 10` | no run begins that could cost more than what is left, at list prices |
+| `--most-dollars 10` | no run begins that is likely to cost more than what is left, at list prices. The last one can still go a little beyond |
 | `--minutes 45` | the time for one run |
 | `--again` | a new trial. The old one is kept beside it |
 | `--yes` | do not ask |
