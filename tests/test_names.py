@@ -96,7 +96,7 @@ class Screens(CommandLine):
                     seen.append((command, label))
                     return False, None
                 with mock.patch.object(ui.Interactive, "select", select), mock.patch.object(ui.Interactive, "secret", asked), mock.patch.object(ui.Interactive, "ask", asked), mock.patch.object(ui.Interactive, "wait", wait), \
-                        mock.patch("webbrowser.open"), mock.patch("freehand.tui.copy_to_clipboard"), mock.patch("subprocess.Popen", side_effect=OSError("not in a test")):
+                        mock.patch("webbrowser.open"), mock.patch("freehand.tui.copy_to_clipboard"), mock.patch("freehand.snapshots.Snapshots.checkpoint", return_value=None), mock.patch("subprocess.Popen", side_effect=OSError("not in a test")):
                     try:
                         seen.append((command, self.say(command)))
                     except OSError:

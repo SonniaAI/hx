@@ -104,12 +104,20 @@ class Masks(unittest.TestCase):
             self.assertNotIn("blue-horse", masks.command(text), text)
         self.assertEqual(masks.command("cat > a.py <<'EOF'\nx = 1\nEOF"), "cat > a.py <<'EOF'\nx = 1\nEOF")
 
+    def test_separator_prefilter_keeps_long_keys(self):
+        value = some(64)
+        name = "a" * 60 + "encryption_key" + "z" * 40
+        for text in (f"{name}={value}", f'config["{name}"] := "{value}"',
+                     f"{name}        => '{value}'", f"--{'b'*30}encryption_key{'q'*20} {value}",
+                     f"{'x'*60}authorization{'z'*40}: {value}"):
+            self.assertNotIn(value, masks.mask(text, []))
+
     def test_it_is_fast(self):
         import time
         text = "\n".join(f"+    const value{i} = compute(token, key_{i}, \"{some(12)}\");" for i in range(8000)) + "\n" + "a" * 200_000 + "\n" + "key-" * 30_000 + "\n" + some(100_000)
-        began = time.time()
+        began = time.process_time()
         masks.mask(text, [])
-        self.assertLess(time.time() - began, 10)
+        self.assertLess(time.process_time() - began, 10)  # CPU time, not time waiting for a hosted runner
 
 
 if __name__ == "__main__":

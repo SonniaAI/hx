@@ -34,14 +34,19 @@ _TOKENS = [(re.compile(p), name) for p, name in (
 _URL = re.compile(r"(?i)\b([a-z][a-z0-9+.-]{1,20}://)[^\s/:@\"'`<>]{0,200}:[^\s/\"'`<>]{1,300}@")
 _URL_TOKEN = re.compile(r"(?i)\b(https?://)[^\s/:@\"'`<>]{12,300}@")
 _HEADER = re.compile(r"(?i)\b((?:proxy-)?authorization[\"']?\s*[:=]\s*[\"']?(?:basic|bearer|token|digest)\s+|\bbearer\s+)(?![<${])([\w.~+/=-]{8,})")
-_QUOTED = re.compile(rf"(?i)((?<![A-Za-z0-9])[\w.-]{{0,60}}?(?:{STRONG})[\w-]{{0,40}}[\"']?\]?\s{{0,8}}(?:=>|:=|[:=])\s{{0,8}}[a-zA-Z]{{0,2}})([\"'`])((?:\\.|(?!\2)[^\\\n]){{1,4000}})(\2|$)", re.M)
-_TIGHT = re.compile(rf"(?i)((?<![A-Za-z0-9])[\w.-]{{0,60}}?(?:{STRONG})[\w-]{{0,40}}=)([^\s\"'`&;=][^\s\"'`&;]{{0,4000}})")
+# Check for the separator before trying every split of a long identifier into
+# prefix, key name and suffix. A potential name is at most 60 + 14 + 40
+# characters; the lookahead is deliberately a superset of the real grammar.
+_ASSIGN = r"(?=[\w.-]{1,120}[\"']?\]?\s{0,8}[:=])"
+_DELIMITED = r"(?=[\w.-]{1,120}[\"']?\]?[\s:=>(,])"
+_QUOTED = re.compile(rf"(?i)((?<![A-Za-z0-9]){_ASSIGN}[\w.-]{{0,60}}?(?:{STRONG})[\w-]{{0,40}}[\"']?\]?\s{{0,8}}(?:=>|:=|[:=])\s{{0,8}}[a-zA-Z]{{0,2}})([\"'`])((?:\\.|(?!\2)[^\\\n]){{1,4000}})(\2|$)", re.M)
+_TIGHT = re.compile(rf"(?i)((?<![A-Za-z0-9]){_ASSIGN}[\w.-]{{0,60}}?(?:{STRONG})[\w-]{{0,40}}=)([^\s\"'`&;=][^\s\"'`&;]{{0,4000}})")
 _LOOSE = re.compile(rf"(?i)^([+\- ]?\s*(?:export\s+|set\s+|-\s+)?[\w.-]{{0,60}}?(?:{STRONG})[\w-]{{0,40}}\s{{0,40}}[:=]\s{{0,40}})([^\s\"'`]\S{{0,4000}})(\s*(?:#.*)?)$", re.M)
-_FLAG = re.compile(rf"(?i)(--?[\w-]{{0,30}}(?:{STRONG})[\w-]{{0,20}}\s+)(?!-)(\"[^\"\n]*\"|'[^'\n]*'|[^\s\"'`|&;]+)")
+_FLAG = re.compile(rf"(?i)(--?(?=[\w-]{{1,70}}\s)[\w-]{{0,30}}(?:{STRONG})[\w-]{{0,20}}\s+)(?!-)(\"[^\"\n]*\"|'[^'\n]*'|[^\s\"'`|&;]+)")
 _USER = re.compile(r"(\bcurl\b[^\n]{0,2000}?\s(?:-u|--user)[ =]?[\"']?[^\s:\"']{1,100}:)([^\s\"']+)")
 _MYSQL = re.compile(r"(\b(?:mysql|mysqldump|mysqladmin|mariadb|sshpass)\b[^\n|;&]{0,500}?\s-p)([^\s\"']+|\"[^\"\n]*\"|'[^'\n]*')")
 _PROSE = re.compile(r"(?i)(\b(?:password|passwort|passphrase|pin|passcode)\s+(?:is|ist|lautet|was|to)\s+[\"'`]?)(?=\S*[\d!@#$%^&*])([^\s\"'`]{4,})")
-_ENTROPY = re.compile(rf"(?i)((?<![A-Za-z0-9])[\w.-]{{0,60}}?(?:{WEAK})[\w-]{{0,40}}[\"']?\]?[\s:=>(,]{{1,8}}[\"'`]?)([\w+/=.~-]{{16,4000}})")
+_ENTROPY = re.compile(rf"(?i)((?<![A-Za-z0-9]){_DELIMITED}[\w.-]{{0,60}}?(?:{WEAK})[\w-]{{0,40}}[\"']?\]?[\s:=>(,]{{1,8}}[\"'`]?)([\w+/=.~-]{{16,4000}})")
 _BASE64 = re.compile(r"^([+\- ]?\s*[\"']?)([A-Za-z0-9+/]{60,}={0,2})(?=[\"'\\,;]*\s*$)", re.M)
 _EMAIL = re.compile(r"(?<![\w.+-])(?!git@)[\w.+%-]{1,64}@(?:[A-Za-z0-9-]{1,63}\.){1,8}[A-Za-z]{2,24}\b(?![(/])")
 _HOMES = re.compile(r"(/home/|/Users/|[A-Za-z]:\\{1,2}Users\\{1,2})(?!Shared\b|<)([^\s/\\\"'`:<>|]+)")
