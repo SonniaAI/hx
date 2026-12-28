@@ -28,7 +28,7 @@ from .words import text
 if TYPE_CHECKING:
     from .trial import Trial
 
-USUAL = {"list": 0.06, "verdict": 0.06}  # dollars, until this trial has some of its own
+USUAL = {"list": 0.06, "verdict": 0.06}  # dollars, until this trial has some of its own. With GPT-6.2 Sol (medium) it was 0.03 for each; stronger models cost at least twice as much
 MOST = 12  # must-haves for one change
 LONGEST = {"code": 60_000, "tests": 20_000}  # characters of a difference
 OF_AGENTS = re.compile(r"(^|/)\.(hx|claude|codex|freehand|gemini|agents?|muse)(/|$)")  # what a program leaves behind would tell who it was
@@ -223,9 +223,10 @@ class Examiner:
         return got if points and (got.get("points"), got.get("request"), got.get("examiner")) == (points, request, self.name) else {}
 
     def open(self, asked: dict[str, str]) -> list[tuple[Change, str]]:
-        """the results that lie there and are still to be judged"""
+        """The results that lie there and are still to be judged, also those whose list is still to be written."""
+        due = {c.commit for c in self.due(asked)}
         done = lambda c, arm: self.trial.result(c, arm, asked[c.commit]).get("status") in ("passed", "failed")  # noqa: E731
-        return [(c, arm) for c in self.trial.chosen() if c.commit in asked and self.points(c)[0] for arm in self.trial.arms if done(c, arm) and not self.verdict(c, arm, asked[c.commit])]
+        return [(c, arm) for c in self.trial.chosen() if c.commit in asked and (c.commit in due or self.points(c)[0]) for arm in self.trial.arms if done(c, arm) and (c.commit in due or not self.verdict(c, arm, asked[c.commit]))]
 
     def judge(self, c: Change, request: str) -> None:
         """Judges what the arms have made of one change, in an order that says nothing."""

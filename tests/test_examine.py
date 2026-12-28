@@ -210,6 +210,13 @@ class GoingOn(Examining):
         self.assertNotIn("Could be merged", t.report())
         self.assertIsNone(self.begun(changes=1, examiner=None).examiner)
 
+    def test_the_plan_counts_what_has_to_be_judged_again_with_a_new_list(self):
+        t = self.whole()
+        (t.home / "must-haves.md").unlink()
+        self.assertEqual(t.unexamined(), 2 + 4)
+        self.assertIn("writes 2 lists of must-haves before the runs, and judges 4 results", t.plan())
+        self.assertEqual(self.whole().unexamined(), 0)
+
     def test_a_run_that_is_made_again_is_judged_again(self):
         t = self.whole(changes=1)
         c, = t.chosen()
