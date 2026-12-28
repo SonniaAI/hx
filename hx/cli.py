@@ -47,7 +47,7 @@ Conversations and single requests:
     hx --undo             revert the files of the last change; --force also reverts
                           files edited since
     hx --list             requests made in this folder
-    hx --good, --bad WHY  rate the last result; WHY is added to later requests here
+    hx --good, --bad WHY  rate the last result; later requests are told WHY
     hx request --help     further options: --kind, --full, --show, --alone, --hours,
                           --note, --file
 

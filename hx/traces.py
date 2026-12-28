@@ -445,6 +445,7 @@ def delete() -> str:
             raise account.AccountError("The server did not confirm the deletion (" + (f"HTTP {status}" if status else "no connection") + "). Nothing was changed; run `hx privacy delete` again later.")
         for name in ("install", "salt"):
             (place.home() / name).unlink(missing_ok=True)
+        install()
         shutil.rmtree(place.home() / "sent", ignore_errors=True)
         _set(since=time.time() + 1)  # earlier requests do not come back when something becomes of them
     return "Deleted: every trace that this machine has sent. It has a new install ID now." + ("" if settings().get("sharing") is False else " Sharing of new requests stays on; `hx privacy off` stops it.")
