@@ -96,6 +96,7 @@ class Coder:
         self.folder, self.small, self.reviewer, self.home, self.guard, self.note, self.before, self.hours = Path(folder), small, reviewer, Path(home), guard, note, before, hours
         self.tell, self.watch, self.stopped = tell or (lambda _: None), watch or (lambda *_: None), threading.Event()
         self.marks, self.spent, self.lock = Marks(self.folder, self.home), {}, threading.Lock()
+        self.local = threading.local()  # what the step of this thread has used
 
     # what comes next
 
@@ -176,8 +177,17 @@ class Coder:
                 pass
 
     def _timed(self, step: tuple[str, ...]) -> dict[str, Any]:
-        began = time.time()
-        return (getattr(self, f"_{step[0]}")(*step[1:]) or {}) | {"s": round(time.time() - began, 1)}
+        began, self.local.used = time.time(), {}
+        told = getattr(self, f"_{step[0]}")(*step[1:]) or {}
+        return told | {"s": round(time.time() - began, 1), "used": self.local.used}
+
+    def _ran(self, step: str, tool: str, given: str, ok: bool | None, seconds: float | None) -> None:
+        """a tool call, for the trace of this request"""
+        try:
+            with self.lock, open(self.home / "calls.jsonl", "a", encoding="utf-8", errors="replace") as out:
+                out.write(json.dumps({"step": step, "tool": tool, "input": given[:100_000], "ok": ok, "seconds": seconds}, ensure_ascii=False) + "\n")
+        except OSError:
+            pass
 
     def _versioned(self) -> bool:
         """Is the folder under version control? Code that somebody maintains is."""
@@ -187,9 +197,9 @@ class Coder:
 
     def _count(self, engine: Engine, used: Used) -> None:
         with self.lock:
-            s = self.spent.setdefault(engine.name, {})
-            for k, n in (used | {"runs": 1}).items():
-                s[k] = None if n is None or s.get(k, 0) is None else s.get(k, 0) + n  # None: the price is not known
+            for s in (self.spent.setdefault(engine.name, {}), getattr(self.local, "used", {})):
+                for k, n in (used | {"runs": 1}).items():
+                    s[k] = None if n is None or s.get(k, 0) is None else s.get(k, 0) + n  # None: the price is not known
 
     def _ask(self, engine: Engine, system: str, question: str, effort: str | None = None, seconds: int = 1500) -> dict[str, Any] | None:
         """one question without tools, answered with a JSON object"""
@@ -216,7 +226,7 @@ class Coder:
     def _work_on(self, step: str, system: str, question: str, on_reply: Callable[[str], str | None] | None = None) -> str:
         """the small model works with the shell until it is done"""
         try:
-            reply, used = self.small.work(Job(step, system, question, self.home / step, on_reply, self.guard, self.watch, self.left))
+            reply, used = self.small.work(Job(step, system, question, self.home / step, on_reply, self.guard, self.watch, self.left, ran=lambda *x: self._ran(step, *x)))
         except Trouble as exc:
             self._count(self.small, exc.used)
             raise
@@ -285,14 +295,16 @@ class Coder:
         files = self.marks.diff(self.start, self.marks.take())[:LONGEST_DIFF]
         reply = self._ask(self.reviewer, text("job_reader"), f"# The task\n{self.request}\n\n# The files as they are\n{files}\n\n# The form\n{form}")
         self.points = [p for p in (reply or {}).get("points") or [] if isinstance(p, dict) and p.get("point")][:8]
-        return [f"{p['point']}\n   Do: {p.get('do', '')}" for p in remarks.sort(self.points, job=True)]
+        self.counted = remarks.sort(self.points, job=True)
+        return [f"{p['point']}\n   Do: {p.get('do', '')}" for p in self.counted]
 
     def _stay(self) -> dict[str, Any]:
         self.points: list[dict[str, Any]] = []
+        self.counted: list[dict[str, Any]] = []
         keeper = self.keeper = stay.Keeper(lambda command, seconds: shell(self.folder, command, seconds), self.left, self._review_job if self.reviewer else None, self.small.harder)
         self._work_on("stay", self._with_note(text("job")) + (f"\n\n{self.note}" if self.note else ""), self._asked(), keeper.reply)
         proof = keeper.proof()
         self.answer = keeper.said + (f"\n\nChecked by HX:\n{proof}" if proof else "")
         if self.marks.take() != self.start:
             self.facts.add(("files.changed",))
-        return {"accepted": keeper.accepted, "hands": keeper.log, "points": self.points}
+        return {"accepted": keeper.accepted, "hands": keeper.log, "points": self.points, "kept": [i for i, p in enumerate(self.points) if any(p is c for c in self.counted)]}

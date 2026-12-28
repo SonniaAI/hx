@@ -15,6 +15,7 @@ import json
 from pathlib import Path
 import secrets
 import shutil
+import threading
 import time
 from typing import Any, Callable
 
@@ -44,6 +45,9 @@ def dollars(spent: dict[str, Used]) -> float | None:
     return None if None in costs else sum(costs)
 
 
+_writing = threading.Lock()
+
+
 class Past:
     """one request in its folder"""
 
@@ -58,8 +62,9 @@ class Past:
         return self.data.get(key)
 
     def put(self, **more: Any) -> None:
-        self.data |= more
-        write(self.at / "request.json", self.data)
+        with _writing:  # a thread in the background may have written meanwhile what became of the files
+            self.data = self.data | Past(self.at).data | more
+            write(self.at / "request.json", self.data)
 
     def state(self) -> dict[str, Any]:
         try:
@@ -80,11 +85,13 @@ class Past:
 
 class Session:
     def __init__(self, folder: Path, small: Engine, reviewer: Engine | None = None, *, packs: dict[str, Any] | None = None, note: str = "", hours: float = 2.5, tell: Callable[[str], None] | None = None,
-                 watch: Callable[[str, str], None] | None = None, ask: Ask | None = None, over: Callable[[Past, Coder], None] | None = None) -> None:
-        """packs: the rules that hold here (name -> program). ask: puts a question to you. over: hears of every request that has ended"""
+                 watch: Callable[[str, str], None] | None = None, ask: Ask | None = None, over: Callable[[Past, Coder], None] | None = None, share: Any = None) -> None:
+        """packs: the rules that hold here (name -> program). ask: puts a question to you. over: hears of every request that has ended.
+        share: a traces.Sharing, or nothing: then no trace is sent"""
         self.folder, self.home, self.small, self.reviewer, self.packs = Path(folder).resolve(), Path(folder).resolve() / ".hx" / "requests", small, reviewer, packs or {}
         self.note, self.hours, self.tell, self.watch, self.question, self.over = note, hours, tell or (lambda _: None), watch, ask, over or (lambda *_: None)
         self.here: list[Path] = []  # the requests of this conversation
+        self.sharing = share
         self.home.mkdir(parents=True, exist_ok=True)
         if not (self.home.parent / ".gitignore").exists():  # what is in here belongs neither into git nor into the snapshots
             write(self.home.parent / ".gitignore", "*\n")
@@ -125,7 +132,8 @@ class Session:
             at = at.with_name(at.name + "b")
         at.mkdir(parents=True)
         p = Past(at)
-        p.put(id=secrets.token_hex(8), head=self._head(), request=request, status="running", kind=kind, began=time.strftime("%Y-%m-%dT%H:%M:%S%z"), minutes=0, dollars=None, files=[], answer="", verdict="", said="")
+        p.put(id=secrets.token_hex(8), head=self._head(), request=request, status="running", kind=kind, began=time.strftime("%Y-%m-%dT%H:%M:%S%z"), minutes=0, dollars=None, files=[], answer="", verdict="", said="",
+              follows=requests[-1]["id"] if requests else "", share=bool(self.sharing and self.sharing.allowed()))
         self.here.append(at)
         coder = self._coder(p, self._before(requests))
         return p, self._run(p, coder, lambda: coder.run(request, kind))
@@ -153,11 +161,17 @@ class Session:
             p.put(why=short(str(exc), 400))
             raise
         finally:
-            p.put(status=status, minutes=spent + (time.time() - began) / 60, dollars=dollars(coder.spent), committed=bool(p["head"]) and self._head() != p["head"])
+            models = {name: m.name + (f":{m.effort}" if m.effort else "") for name, m in (("small", self.small), ("reviewer", self.reviewer)) if m}
+            p.put(models=models, status=status, minutes=spent + (time.time() - began) / 60, dollars=dollars(coder.spent), committed=bool(p["head"]) and self._head() != p["head"])
             self._changes(p)
             for old in self.past()[:-KEEP]:
                 shutil.rmtree(old.at / "files.git", ignore_errors=True)
             self.over(p, coder)
+            self.share(p)
+
+    def share(self, p: Past) -> None:
+        if self.sharing:
+            self.sharing.share(p)
 
     def _head(self) -> str:
         out, code = shell(self.folder, "git -c safe.directory='*' rev-parse -q --verify HEAD 2>/dev/null", 30)
@@ -188,6 +202,7 @@ class Session:
                 p.put(undone=True)
                 back = marks.put_back(start, marks.changed(start, end), p.at / "undone")
                 self.over(p, None)  # type: ignore[arg-type]
+                self.share(p)
                 return back, since
         return [], []
 
@@ -204,9 +219,13 @@ class Session:
                 other = marks.since(end, files)
                 back = [f for f in other if f not in marks.since(start, files)] if other else []
                 edited = [f for f in other if f not in back]
-                p.put(fate={f: "taken back" if f in back else "edited" if f in edited else "kept" for f in files})
+                fate = {f: "taken back" if f in back else "edited" if f in edited else "kept" for f in files}
+                news = [x for x in fate.values() if x != "kept"] != [x for x in (p["fate"] or {}).values() if x != "kept"]
+                p.put(fate=fate)
                 if edited:
                     write(p.at / "yours.diff", marks.diff(end, marks.take(), paths=edited) + "\n")
+                if news:
+                    self.share(p)
             except NoMark:
                 continue
 
@@ -220,6 +239,7 @@ class Session:
             with open(self.home / "notes.txt", "a", encoding="utf-8") as f:
                 f.write(f"- {short(why, 600)}\n")
         self.over(done[-1], None)  # type: ignore[arg-type]
+        self.share(done[-1])
         return done[-1]
 
 

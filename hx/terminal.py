@@ -23,7 +23,7 @@ from rich.console import Group
 from rich.table import Table
 from rich.text import Text
 
-from . import __version__, account, hook, place, stay
+from . import __version__, account, hook, place, stay, traces
 from .agent import STEPS, Coder
 from .engine import Fact
 from .models import ENGINES, Engine, FreeHand, Job, Spec, Stopped, Trouble, Used, _worker, engine
@@ -40,10 +40,11 @@ COMMANDS = {
     "/good": "the last request turned out well",
     "/bad": "it did not: /bad WHY. The reason goes along with every further request here",
     "/trial": "does the small model with HX do as well as what you use today?",
+    "/privacy": "what HX shares, the last trace, opting out, deletion",
     "/account": "rules of your own and of your team, and who is connected",
 }
 QUIET = {"/hooks", "/guard"}  # they work, and the menu does not show them
-WHILE_BUSY = {"/rules", "/why", "/all", "/account"}
+WHILE_BUSY = {"/rules", "/why", "/all", "/account", "/privacy"}
 FRONT = ("work", "explain", "complete", "stay")  # the steps that run in the open conversation
 LONG = 25  # words: a message as long as this is a request of its own, also in an open conversation
 GO_ON = {"go on", "continue", "go on please", "please go on", "please continue", "carry on"}
@@ -247,7 +248,7 @@ class Terminal(ui.Interactive):
         self.kept = {"requests": [], "sent": [], "outside": {}} | place.read(self.dir / "hx.json")
         if self.setup and self.kept.get("small"):
             self.setup.small = Setup._spec(self.kept["small"], "small")
-        self.talk = Talk(self.cwd, None, tell=self.told, ask=self.may, watch=self.watched)  # type: ignore[arg-type]
+        self.talk = Talk(self.cwd, None, tell=self.told, ask=self.may, watch=self.watched, share=traces.Sharing(self.cwd))  # type: ignore[arg-type]
         self.talk.screen = self
         self.talk.here = [self.talk.home / n for n in self.kept["requests"] if (self.talk.home / n).is_dir()]
         r = self.renderer
@@ -332,8 +333,6 @@ class Terminal(ui.Interactive):
     def closing(self, p: Past, done: Any) -> None:
         """the lines under an answer"""
         say = self.renderer.notice
-        if self.straight and not p["files"]:
-            p.put(kind="talk")
         if p["files"]:
             say(f"Changed: {', '.join(p['files'][:8])}{' …' if len(p['files']) > 8 else ''}. " + ("It is committed, as you asked." if p["committed"] else "Nothing is committed. /undo takes it back."))
         if any(s.get("step") == "review" and not s.get("answered") for s in done.steps):
@@ -344,9 +343,12 @@ class Terminal(ui.Interactive):
 
     def over(self, p: Past, coder: Any) -> None:
         """tells your account, if there is one, in the background"""
-        if account.mine().get("key"):
+        if account.mine().get("key") and not traces.refused(self.cwd):
             row = account.row(p, coder.spent if coder else {}, self.small.name if self.small else "", self.reviewer.name if self.reviewer else "", self.cwd, bool(account.mine().get("share_names")))
             threading.Thread(target=account.report, args=([row],), daemon=True).start()
+
+        if coder and self.straight and not p["files"]:
+            p.put(kind="talk")
 
     # the steps of HX
 
@@ -826,6 +828,30 @@ class Terminal(ui.Interactive):
 
     hx_guard = hx_hooks
 
+    def hx_privacy(self, arg: str) -> None:
+        words = arg.split()
+        what, project = words[0] if words else "", words[1:] == ["--project"]
+        if what not in ("", *traces.WORDS) or words[1:] and not (project and what in ("on", "off")):
+            return self.say("/privacy, or: /privacy on | off [--project], /privacy last, /privacy delete")
+        last = next(iter(traces.sent()), None)
+        if not what:
+            self.say(traces.state(self.cwd))
+            if self.busy:
+                return None
+            rows = [("Show the last trace", "complete, as it was sent", "last")] * bool(last)
+            rows += [("Turn sharing off", "nothing is sent from this machine", "off"), ("Turn sharing off for this project", str(ui.short_path(self.cwd)), "off --project")] if not traces.refused(self.cwd) else [("Turn sharing on", "for requests that begin from now on", "on --project" if any(str(self.cwd).startswith(str(f)) for f in traces.settings().get("projects") or []) and traces.settings().get("sharing") is not False else "on")]
+            rows += [("Delete what was sent", "every trace of this machine, on the server", "delete"), ("Close", "", "")]
+            n = self.select("Privacy", [(a, b) for a, b, _ in rows], subtitle="Documentation: hx.sonnia.ai/docs/privacy", filterable=False)
+            return self.hx_privacy(rows[n][2]) if n is not None and rows[n][2] else None
+        if what == "last":
+            return self.say(f"{last}\n{traces.shown(last, 2000)}" if last else "No trace has been sent from this machine.")
+        if what == "delete":
+            if self.busy or self.select("Delete every trace that this machine has sent?", [("Keep them", ""), ("Delete them", "the server confirms it")], filterable=False) != 1:
+                return self.say("Nothing was deleted.")
+            ok, got = self.wait("Deleting", traces.delete)
+            return self.say(str(got))
+        self.say(traces.switch(what == "on", self.cwd if project else None))
+
     def hx_account(self, arg: str) -> None:
         if not account.mine().get("key"):
             return self.say("This machine is not connected to an account, and HX works without one. An account adds rules of your own and of your team. To connect it, type in a terminal: hx login")
@@ -891,6 +917,10 @@ def start(here: Path, first: str = "", go_on: bool = False, which: str | None = 
         note = "" if at else "There is no earlier conversation here, so this is a new one."
     if fh.trust(here) is None and ask_trust(here) is None:
         return 0
+    if traces.notice_due(here):
+        n = library.startup_select(traces.TITLE, [("Continue", ""), ("Turn sharing off", "")], filterable=False, subtitle=traces.TEXT.replace("\n", "\n "))
+        if n is not None:  # Esc: nothing is shared, and the next start asks again
+            traces.accept(n == 0)
     s = Setup.read()
     if s is None and (s := first_setup()):
         s.write()
@@ -899,4 +929,5 @@ def start(here: Path, first: str = "", go_on: bool = False, which: str | None = 
         at = fh.create(here, interactive=True, overrides=config(s.small if s else OFFERS["chatgpt"].small))  # type: ignore[arg-type]
     app = Terminal(at, here, s, first="/resume" if choose else first or None, overrides=config(s.small) if s else {})
     app.said_first = note
+    app.talk.sharing.begin(app.talk.fates)
     return app.run()

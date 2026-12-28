@@ -20,7 +20,7 @@ class Package(unittest.TestCase):
     def test_it_starts_and_needs_nothing_for_that(self):
         done = subprocess.run([sys.executable, "-m", "hx", "--help"], capture_output=True, text=True, env=os.environ | {"PYTHONPATH": str(HERE)})
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertIn("hx guard on", done.stdout)
+        self.assertIn("hx privacy", done.stdout)
 
     def test_the_rules_language_in_the_docs_is_the_one_in_the_texts(self):
         self.assertEqual((HERE / "docs" / "rules.md").read_text(encoding="utf-8").strip(), text("rules"))

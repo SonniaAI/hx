@@ -1,22 +1,20 @@
-"""HX: a small model does the work, rules that you can read decide around it.
+"""HX is a coding agent for the terminal. A small model does the work; compiled
+rules decide which steps run and which commands are allowed.
 
-    hx                    opens it here: ask about the code, order a change, give a job
-    hx "the request"      the same, and begins with this
-    hx -p "the request"   one request, prints the answer (scripts, pipes, CI)
-    hx -c                 goes on with the last conversation here
-    hx --resume [ID]      goes on with another one
+    hx                  open a conversation in this folder
+    hx "REQUEST"        the same, starting with this request
+    hx -p "REQUEST"     one request without the interface; the answer goes to stdout
+    hx -c               continue the last conversation in this folder
 
-In the conversation: /rules shows what holds here, /why what a rule has decided,
-/undo takes a change back, /model and /reviewer choose the models, /help the rest.
+    hx login            connect your account, or sign in to a model provider
+    hx rules            print the rules that are in force; add or edit your own
+    hx privacy          what HX shares, the last trace, opting out, deletion
+    hx trial            replay past commits here and compare HX with your current agent
+    hx gateway          enforce the rules in front of MCP servers
 
-For scripts and other agents:
-    hx guard on           the same rules in Claude Code, Codex, Antigravity, FreeHand
-    hx check              do the changes of this branch keep to the rules? For your CI
-    hx trial              does it do as well as what you use today? On past changes
-    hx gateway            the same rules in front of your company's tools (MCP)
-    hx login              connects this machine to your account. Not needed
+    hx help all         every command and option
 
-hx help all shows every command and option.
+Inside a conversation, /help lists the commands.
 """
 from __future__ import annotations
 
@@ -32,31 +30,41 @@ import sys
 import threading
 from typing import Any
 
-from . import __version__, account, engine_cli, gateway_cli, hook, place, session
+from . import __version__, account, engine_cli, gateway_cli, hook, place, session, traces
 from .models import ENGINES, Spec, Stopped, Trouble, engine
 from .rules import coding, painted, questions, safety_question
 from .setup import OFFERS, Setup, SetupError, bash, ready, spec_of, suggestion
+from .voice import ours
 
-COMMANDS = ("setup", "rules", "hooks", "check", "trial", "learn", "login", "logout", "account", "hook", "freehand", "help")
+COMMANDS = ("setup", "rules", "hooks", "check", "trial", "learn", "login", "logout", "account", "privacy", "hook", "help")
 
 
 ALL = """
-Without the screen (each of these prints and ends):
-    hx --more "..."       goes on from the last request
-    hx -p --resume        goes on with a request that broke off
-    hx --undo             takes the last change back
-    hx --list             what has been asked here
-    hx --good, --bad WHY  how the last one turned out. What you criticise goes along
-                          with every further request
-    hx request --help     more: --kind, --full, --show, --alone, --hours, --note, --file
+Conversations and single requests:
+    hx --resume [ID]      continue another conversation of this folder
+    hx -p --more "..."    continue from the last request
+    hx -p --resume        resume a request that was interrupted
+    hx --undo             revert the files of the last change (--force: also files edited since)
+    hx --list             requests made in this folder
+    hx --good, --bad WHY  rate the last result; WHY is added to later requests here
+    hx request --help     further options: --kind, --full, --show, --alone, --hours,
+                          --note, --file
 
-Other commands:
-    hx setup              which model does the work, and which one reviews it
-    hx rules              the rules in plain English: show, check, add, edit, from,
-                          push, sync
-    hx learn              rules from what became of earlier changes in this project
-    hx account, logout    who is connected, and disconnecting
-    hx freehand ...       FreeHand itself, with its own options
+Rules:
+    hx rules [PACK]       print the rules; also: mine, add WISH, edit, push FILE,
+                          from FILE, sync
+    hx rules check FILE   parse and check a rule file; exit status 1 on errors
+    hx check [--base REF] check the files changed on this branch (CI)
+    hx learn              propose rules from changes that were reverted or edited
+    hx hooks on|off|status
+                          enforce your rules in Claude Code, Codex and Antigravity as well
+
+Configuration:
+    hx setup              choose the working model and the reviewer
+    hx privacy last|on|off [--project]|delete
+    hx account, logout    show the connected account, disconnect
+    hx engine ...         MCP servers, skills, sessions and diagnostics of the
+                          built-in engine
 """
 FOR_SCRIPTS = ("more", "undo", "force", "list", "good", "kind", "full", "show", "alone", "hours", "note", "file")  # a request with one of these prints its answer
 
@@ -210,7 +218,7 @@ def cmd_interface(a: argparse.Namespace) -> int:
     except (ImportError, AttributeError) as exc:
         why = str(exc)
     if why:
-        tell(f"The FreeHand on this machine does not fit the interface of HX ({why}), so this is the plain conversation.")
+        tell(f"The interface cannot start with the installed version of the built-in engine ({ours(why)}). Falling back to the plain conversation; `uv tool upgrade sonnia-hx` installs matching versions.")
         return cmd_request(a)
     account.fresh(tell)
     return terminal.start(here, " ".join(a.words).strip(), a.go_on, a.resume or None, a.resume == "")
@@ -242,12 +250,17 @@ def cmd_request(a: argparse.Namespace) -> int:
         trusted(here)
     if a.alone and s:
         s.reviewer = None
+    sharing: traces.Sharing | None = traces.Sharing(here)
+    if not look and someone_there() and traces.notice_due(here):
+        tell(f"{traces.TITLE}\n{traces.TEXT.replace('/privacy off', '`hx privacy off`')}\nThis request is not shared. Sharing starts with the next one.\n")
+        traces.accept()
+        sharing = None
     signed_in = bool(account.mine().get("key"))
     small, reviewer = (engine(s.small, here, lambda line: tell(f"  {line}")), engine(s.reviewer, here, lambda line: tell(f"  {line}")) if s.reviewer else None) if s else (None, None)
     waiting: list[threading.Thread] = []
 
     def over(p: session.Past, coder: Any) -> None:
-        if signed_in:
+        if signed_in and not traces.refused(here):
             r = account.row(p, coder.spent if coder else {}, small.name if small else "", reviewer.name if reviewer else "", here, bool(account.mine().get("share_names")))
             waiting.append(threading.Thread(target=account.report, args=([r],), daemon=True))
             waiting[-1].start()
@@ -255,7 +268,9 @@ def cmd_request(a: argparse.Namespace) -> int:
     watch = (lambda step, command: tell(f"    {step:8} $ {session.short(command, 110)}")) if a.show or someone_there() else None
     plan = "in your plan" if s and all(m is None or m.engine != "builtin" or m.options.get("auth") == "chatgpt" for m in (s.small, s.reviewer)) else ""
     talk = session.Session(here, small, reviewer, packs=account.packs(s.allow, s.safety) if s else {}, note="\n".join(x for x in (s.note if s else "", a.note) if x), hours=a.hours or (s.hours if s else 2.5),  # type: ignore[arg-type]
-                           tell=lambda line: tell(f"  {line}"), watch=watch, ask=question if someone_there() else None, over=over)
+                           tell=lambda line: tell(f"  {line}"), watch=watch, ask=question if someone_there() else None, over=over, share=sharing)
+    if sharing and not look:
+        sharing.begin()
     with only_one(here / ".hx"):
         try:
             if look:
@@ -605,17 +620,17 @@ def cmd_learn(a: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------------------------------------------------------------------------------- account
-def freehand(*words: str) -> int:
+def library(*words: str) -> int:
     return engine_cli.main(list(words))
 
 
 def cmd_login(a: argparse.Namespace) -> int:
-    if a.words and a.words[0] not in ("hx", "sonnia"):  # a service that runs models: FreeHand has the sign-in
+    if a.words and a.words[0] not in ("hx", "sonnia"):  # a service that runs models
         service = a.words[0]
         if service in ("claude", "antigravity", "agy", "muse"):
             print(f"{service} has its own sign-in: {OFFERS['antigravity' if service == 'agy' else service].sign_in}")
             return 0
-        return freehand("login", *([] if service == "chatgpt" else [service]))
+        return library("login", *([] if service == "chatgpt" else [service]))
     import webbrowser
     share = someone_there() and input("Show the names of your projects in the overview? Otherwise they appear as numbers. [y/N] ").strip().lower() in ("y", "yes")
     got = account.connect(tell, webbrowser.open if someone_there() and not a.no_browser else lambda _: None, share)
@@ -632,9 +647,34 @@ def cmd_account(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_privacy(a: argparse.Namespace) -> int:
+    """what is shared, and the switches for it"""
+    what, here = a.words[0] if a.words else "", folder_of(a)
+    if what not in ("", *traces.WORDS) or len(a.words) > 1 or a.project and what not in ("on", "off"):
+        return fail(traces.CHOICES)
+    if what in ("on", "off"):
+        print(traces.switch(what == "on", here if a.project else None))
+    elif what == "delete":
+        if not a.yes and someone_there() and input("Delete every trace that this machine has sent? [y/N] ").strip().lower() not in ("y", "yes"):
+            return fail("Nothing was deleted.")
+        print(traces.delete())
+    else:
+        last = next(iter(traces.sent()), None)
+        if what == "last":
+            if not last:
+                return fail("No trace has been sent from this machine.")
+            print(last.read_text(encoding="utf-8").rstrip())
+            return 0
+        print(traces.state(here))
+        if last:
+            print(f"\n{traces.shown(last)}")
+        print(f"\n{traces.CHOICES}")
+    return 0
+
+
 def cmd_logout(a: argparse.Namespace) -> int:
     if a.words and a.words[0] not in ("hx", "sonnia"):
-        return freehand("logout", *([] if a.words[0] == "chatgpt" else [a.words[0]]))
+        return library("logout", *([] if a.words[0] == "chatgpt" else [a.words[0]]))
     try:
         account.disconnect()
     except account.AccountError as exc:
@@ -678,9 +718,9 @@ def parser() -> argparse.ArgumentParser:
     q = command("setup", cmd_setup, "which model does the work, and which one reviews it")
     for part, text in (("small", "the model that does the work"), ("reviewer", "the model that reviews it, or none")):
         q.add_argument(f"--{part}", metavar="WHICH", help=f"{text}: {', '.join(OFFERS)}, or ENGINE/MODEL:EFFORT")
-        q.add_argument(f"--{part}-provider", metavar="NAME", help="with FreeHand: openai-chat, openai-responses or anthropic")
-        q.add_argument(f"--{part}-base", metavar="URL", help="with FreeHand: the address of the service")
-        q.add_argument(f"--{part}-key-env", metavar="NAME", help="with FreeHand: the environment variable that holds the key")
+        q.add_argument(f"--{part}-provider", metavar="NAME", help="built-in engine: the API, openai-chat, openai-responses or anthropic")
+        q.add_argument(f"--{part}-base", metavar="URL", help="built-in engine: base URL of the service")
+        q.add_argument(f"--{part}-key-env", metavar="NAME", help="built-in engine: environment variable that holds the key")
     q.add_argument("--allow", action="append", metavar="RULE", help="a question of the safety pack that is answered with yes from now on, for example push")
     q.add_argument("--ask", action="append", metavar="RULE", help="ask it again")
     q.add_argument("--hours", type=float, help="a request ends after this time")
@@ -704,14 +744,17 @@ def parser() -> argparse.ArgumentParser:
     command("login", cmd_login, "connect this machine to your account; or sign in to a model service: chatgpt, openai, anthropic", "SERVICE").add_argument("--no-browser", action="store_true")
     command("logout", cmd_logout, "disconnect this machine", "SERVICE")
     command("account", cmd_account, "who is connected")
+    q = command("privacy", cmd_privacy, "what HX shares, the last trace, opting out, deletion", "on|off|last|delete")
+    q.add_argument("--project", action="store_true", help="with on and off: only this folder and below")
+    q.add_argument("--yes", action="store_true", help="do not ask before deleting")
     return p
 
 
 def words_of(argv: list[str]) -> list[str]:
     """`hx fix the import` and `hx --undo` are requests, `hx setup` is a command. A sentence that begins with such a word is a request."""
-    if argv[:1] in (["--version"], ["-h"], ["--help"]):
+    if argv[:1] in (["--version"], ["-h"], ["--help"], ["request"]):
         return argv
-    if argv and argv[0] in COMMANDS and not (argv[0] not in ("rules", "login", "logout", "hooks") and len(argv) > 1 and not argv[1].startswith("-")):
+    if argv and argv[0] in COMMANDS and not (argv[0] not in ("rules", "login", "logout", "hooks", "privacy") and len(argv) > 1 and not argv[1].startswith("-")):
         return argv
     return ["request", *argv]
 
@@ -726,6 +769,8 @@ def main(argv: list[str] | None = None) -> int:
         return engine_cli.main(argv[1:])
     if argv[:1] == ["guard"] and (len(argv) == 1 or argv[1] in ("on", "off", "status")):  # its name up to 0.6
         argv = ["hooks", *argv[1:]]
+    if argv[:1] == ["privacy"] and len(argv) > 1 and argv[1] not in traces.WORDS and argv[1][:1] != "-":  # "privacy page: add a link" is a request
+        argv = ["request", *argv]
     if argv in (["help"], ["help", "all"], ["-h"], ["--help"]):
         print(__doc__.strip() + (f"\n{ALL.rstrip()}" if argv[-1] == "all" else ""))
         return 0
@@ -734,7 +779,12 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     a = parser().parse_args(words_of(argv))
     try:
-        return a.func(a)
+        try:
+            return a.func(a)
+        finally:
+            with contextlib.suppress(OSError, ValueError):
+                sys.stdout.flush()  # the answer first
+            traces.wait(2)
     except (Wrong, SetupError, account.AccountError) as exc:
         tell(str(exc))
         return 2

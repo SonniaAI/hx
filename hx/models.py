@@ -81,6 +81,14 @@ class Job:
     ended: Callable[[str, str, bool], None] = lambda *_: None  # hears how a command ended, from a program that tells: the command, what came out, was it an error
     asks: Callable[..., bool] | None = None  # puts the question of a rule to the user, for a program whose commands are looked at in a process of their own
     session: str = ""  # a conversation of the program that this goes on from; afterwards the one that it was
+    ran: Callable[[str, str, bool | None, float | None], None] = lambda *_: None  # hears of every tool call once it is over: tool, arguments, did it succeed (None: not known), seconds
+
+
+def arguments(given: Any) -> str:
+    """the arguments of a tool call that say what it does. Texts that go into a file are left out: the diff has them"""
+    if not isinstance(given, dict):
+        return ""
+    return str(given.get("command") or next((given[k] for k in ("file_path", "path", "url", "query", "pattern", "cmd") if given.get(k)), ""))
 
 
 @contextmanager
@@ -197,14 +205,18 @@ def _worker() -> Any:
             job.watch(job.step, command)
             why, note = job.guard.before(command) if job.guard else ("", "")
             if why:
+                job.ran("bash", command, False, 0.0)
                 return f"[the command was not run] {why}"
             left = job.left()
             try:
                 args = args | {"timeout_s": int(max(20, min(float(args.get("timeout_s") or 300), 3600, left)))}
             except (TypeError, ValueError):
                 pass  # FreeHand explains what is wrong with it
-            self.code = None
-            result = super().tool_bash(args, k)
+            self.code, began = None, time.time()
+            try:
+                result = super().tool_bash(args, k)
+            finally:
+                job.ran("bash", command, None if self.code is None else self.code == 0, round(time.time() - began, 1))
             if job.guard and self.code is not None:
                 note = "\n".join(x for x in (note, job.guard.after(command, self.code)) if x)
             return result + (f"\n[{note}]" if note else "") + ("\n[The time is nearly up. Finish now.]" if left < 300 else "")
@@ -408,9 +420,11 @@ class Claude(Program):
     title, program, install = "Claude Code", "claude", "Install it from claude.com/claude-code and sign in there."
     tells_ends = True
 
-    def _call(self, argv: list[str], text: str, seconds: float, watch: Callable[[str], None] = lambda _: None, env: dict[str, str] | None = None, folder: Path | None = None, ended: Callable[[str, str, bool], None] = lambda *_: None) -> tuple[str, Used, str]:
+    def _call(self, argv: list[str], text: str, seconds: float, watch: Callable[[str], None] = lambda _: None, env: dict[str, str] | None = None, folder: Path | None = None, ended: Callable[[str, str, bool], None] = lambda *_: None,
+              ran: Callable[[str, str, bool | None, float | None], None] = lambda *_: None) -> tuple[str, Used, str]:
         last: dict[str, Any] = {}
         under_way: dict[str, str] = {}
+        calls: dict[str, tuple[str, str, float]] = {}
 
         def hear(e: dict[str, Any]) -> None:
             if e.get("type") == "user":
@@ -419,6 +433,8 @@ class Claude(Program):
                     if isinstance(block, dict) and block.get("tool_use_id") in under_way:
                         out = block.get("content")
                         out = "\n".join(str(x.get("text") or "") for x in out if isinstance(x, dict)) if isinstance(out, list) else str(out or "")
+                        tool, given, began = calls.pop(block["tool_use_id"])
+                        ran(tool, given, not block.get("is_error"), round(time.time() - began, 1))
                         ended(under_way.pop(block["tool_use_id"]), out, bool(block.get("is_error")))
             elif e.get("type") == "assistant":
                 for block in (e.get("message") or {}).get("content") or []:
@@ -426,11 +442,16 @@ class Claude(Program):
                         given = block.get("input") or {}
                         what = str(given.get("command") or f"{str(block.get('name')).lower()} {given.get('file_path') or given.get('url') or given.get('query') or given.get('pattern') or ''}")
                         under_way[str(block.get("id"))] = what
+                        calls[str(block.get("id"))] = str(block.get("name")).lower(), arguments(given), time.time()
                         watch(what)
             elif e.get("type") == "result":
                 last.update(e)
 
-        errors = self._run(["claude", "-p", *(["--model", self.spec.model] if self.spec.model else []), "--output-format", "stream-json", "--verbose", *argv, *self._args()], text, seconds, hear, env, folder)
+        try:
+            errors = self._run(["claude", "-p", *(["--model", self.spec.model] if self.spec.model else []), "--output-format", "stream-json", "--verbose", *argv, *self._args()], text, seconds, hear, env, folder)
+        finally:
+            for tool, given, began in calls.values():
+                ran(tool, given, None, round(time.time() - began, 1))
         u = last.get("usage") or {}
         cached = int(u.get("cache_read_input_tokens") or 0)
         used = {"in": int(u.get("input_tokens") or 0) + int(u.get("cache_creation_input_tokens") or 0) + cached, "cached": cached, "out": int(u.get("output_tokens") or 0), "dollars": last.get("total_cost_usd")}
@@ -464,7 +485,7 @@ class Claude(Program):
         def say(text: str) -> tuple[str, Used]:
             argv = ["--append-system-prompt", job.system, "--tools", tools, "--allowedTools", tools, *(["--effort", self.effort] if self.effort else []), *(["--settings", settings] if job.guard else []), *(["--resume", session[0]] if session[0] else [])]
             with answered(job):
-                reply, used, session[0] = self._call(argv, text, job.left(), lambda c: job.watch(job.step, c), env, ended=job.ended)
+                reply, used, session[0] = self._call(argv, text, job.left(), lambda c: job.watch(job.step, c), env, ended=job.ended, ran=job.ran)
             job.session = session[0]
             (job.home / "session.txt").write_text(f"{session[0]}\nTo look at it or go on with it in Claude Code: claude --resume {session[0]}\n", encoding="utf-8")
             return reply, used
@@ -507,7 +528,8 @@ class Antigravity(Program):
 class Muse(Program):
     title, program, install, sees_commands = "Muse Code", "muse", "Install Muse Code and sign in with: muse login", False
 
-    def _call(self, text: str, effort: str, seconds: float, session: str, home: Path, folder: Path, watch: Callable[[str], None] = lambda _: None, more: list[str] | None = None) -> tuple[str, Used]:
+    def _call(self, text: str, effort: str, seconds: float, session: str, home: Path, folder: Path, watch: Callable[[str], None] = lambda _: None, more: list[str] | None = None,
+              ran: Callable[[str, str, bool | None, float | None], None] = lambda *_: None) -> tuple[str, Used]:
         end: dict[str, Any] = {}
         spent = dict(NOTHING)
 
@@ -520,7 +542,9 @@ class Muse(Program):
                     for name, key in (("in", "input_tokens"), ("cached", "cached_tokens"), ("out", "output_tokens")):
                         spent[name] += int(m.get(key) or 0)
             elif kind == "tool.call" or kind == "tool.requested":
-                watch(json.dumps(x.get("arguments") or x.get("input") or {}, ensure_ascii=False)[:300])
+                given = x.get("arguments") or x.get("input") or {}
+                watch(json.dumps(given, ensure_ascii=False)[:300])
+                ran(str(x.get("name") or x.get("tool") or "tool"), arguments(given), None, None)
 
         path = home / f"task-{uuid.uuid4().hex[:6]}.md"
         path.write_text(text, encoding="utf-8", errors="replace")
@@ -544,7 +568,7 @@ class Muse(Program):
         session, begun = job.session or str(uuid.uuid4()), [1] if job.session else []
 
         def say(text: str) -> tuple[str, Used]:
-            got = self._call(text if begun else f"{job.system}\n\n# The request\n\n{text}", self.effort, job.left(), session, job.home, self.folder, lambda c: job.watch(job.step, c))
+            got = self._call(text if begun else f"{job.system}\n\n# The request\n\n{text}", self.effort, job.left(), session, job.home, self.folder, lambda c: job.watch(job.step, c), ran=job.ran)
             begun.append(1)
             job.session = session
             (job.home / "session.txt").write_text(f"{session}\nTo look at it or go on with it in Muse Code: muse resume {session}\n", encoding="utf-8")
