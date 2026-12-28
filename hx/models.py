@@ -71,6 +71,7 @@ class Job:
     guard: Guard | None = None
     watch: Callable[[str, str], None] = lambda *_: None  # hears of every command
     left: Callable[[], float] = lambda: 3600.0  # seconds
+    session: str = ""  # a conversation of the program that this goes on from; afterwards the one that it was
 
 
 def add(a: Used, b: Used) -> Used:
@@ -419,11 +420,12 @@ class Claude(Program):
         hook = [{"matcher": "Bash|Edit|Write|NotebookEdit", "hooks": [{"type": "command", "command": shlex.join(line), "timeout": 60}]}]
         settings = json.dumps({"hooks": {"PreToolUse": hook, "PostToolUse": hook}})
         env = {"HX_REQUEST": str(job.guard.home), "HX_REQUEST_KIND": job.guard.kind, "HX_FOLDER": str(self.folder)} if job.guard else {}
-        session = [""]
+        session = [job.session]
 
         def say(text: str) -> tuple[str, Used]:
             argv = ["--append-system-prompt", job.system, "--tools", tools, "--allowedTools", tools, *(["--effort", self.effort] if self.effort else []), *(["--settings", settings] if job.guard else []), *(["--resume", session[0]] if session[0] else [])]
             reply, used, session[0] = self._call(argv, text, job.left(), lambda c: job.watch(job.step, c), env)
+            job.session = session[0]
             (job.home / "session.txt").write_text(f"{session[0]}\nTo look at it or go on with it in Claude Code: claude --resume {session[0]}\n", encoding="utf-8")
             return reply, used
 
@@ -451,10 +453,11 @@ class Antigravity(Program):
             return self._call(f"{system}\n\nEverything you need stands below. Answer from it, without tools.\n\n{question}", effort, seconds, "", Path(folder), Path(folder))[:2]
 
     def _begin(self, job: Job) -> Callable[[str], tuple[str, Used]]:
-        conversation = [""]
+        conversation = [job.session]
 
         def say(text: str) -> tuple[str, Used]:
             reply, used, conversation[0] = self._call(text if conversation[0] else f"{job.system}\n\n# The request\n\n{text}", self.effort, job.left(), conversation[0], job.home)
+            job.session = conversation[0]
             (job.home / "session.txt").write_text(f"{conversation[0]}\nTo look at it or go on with it in Antigravity: agy --conversation {conversation[0]}\n", encoding="utf-8")
             return reply, used
 
@@ -498,11 +501,12 @@ class Muse(Program):
             return self._call(f"{system}\n\nEverything you need stands below. Answer from it, without tools.\n\n{question}", effort, seconds, "", at, at / "empty", more=["--disable-web-tools", "--disable-reminders"])
 
     def _begin(self, job: Job) -> Callable[[str], tuple[str, Used]]:
-        session, begun = str(uuid.uuid4()), []
+        session, begun = job.session or str(uuid.uuid4()), [1] if job.session else []
 
         def say(text: str) -> tuple[str, Used]:
             got = self._call(text if begun else f"{job.system}\n\n# The request\n\n{text}", self.effort, job.left(), session, job.home, self.folder, lambda c: job.watch(job.step, c))
             begun.append(1)
+            job.session = session
             (job.home / "session.txt").write_text(f"{session}\nTo look at it or go on with it in Muse Code: muse resume {session}\n", encoding="utf-8")
             return got
 

@@ -193,6 +193,8 @@ def antigravity(e: dict[str, Any]) -> dict[str, Any]:
 
 
 def main(agent: str) -> int:
+    if agent == "freehand" and os.environ.get("HX_HERE"):  # a conversation of HX: its own guard has looked at the command already
+        return 0
     event: dict[str, Any] = {}
     try:
         event = json.load(sys.stdin)

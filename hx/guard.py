@@ -64,6 +64,7 @@ class Guard:
         self.about = set().union(*(actions for _, actions in seen)) if seen else set()
         self.watch_files = "edit" in self.about or bool(self.facts & {"changed", "files_changed", "passed"})
         self.marks = Marks(self.folder, self.home)
+        self.asked: tuple[str, Fired] | None = None  # the pack and the rule that ask right now
         self.unseen = ""  # the state before a run whose commands cannot be seen one by one
 
     # the state
@@ -125,6 +126,7 @@ class Guard:
                     self._record(action, what, pack, f, "refused, nobody was there to ask")
                     self.tell(f"refused by the rule “{f.rule}”, because nobody is here to answer  {' '.join(what.split())[:100]}")
                     return f"The user has to be asked first (rule “{f.rule}”), and nobody is here to answer: {f.say} {ANYWAY}", []
+                self.asked = (pack, f)
                 part = ", ".join(dict.fromkeys(str(b[-1]) for b in f.because if b[0].startswith("command.") and len(str(b[-1])) < 100))
                 if not self.ask(what, f"{f.say} ({part})" if part and part != what else f.say):
                     self._record(action, what, pack, f, "refused by you")
