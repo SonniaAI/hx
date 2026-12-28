@@ -281,12 +281,14 @@ class Terminal(ui.Interactive):
             with only_one(self.cwd / ".hx"):
                 got = t.resume() if t.here and last and last.at == t.here[-1] and text.strip().lower().rstrip(".!") in GO_ON else None
                 p, done = got or t.ask(text, "change" if self.straight else "")
-        except KeyboardInterrupt:
+        except (KeyboardInterrupt, Stopped, Cancelled):
             if not self.front_stopped and on_cancel:
                 on_cancel()
             raise Cancelled() from None
         except (Trouble, Wrong, SetupError, RuntimeError) as exc:
-            return "error", f"{exc} Say “go on” to go on from the last finished step; /undo takes back what was changed."
+            if self.stopping:
+                raise Cancelled() from None
+            return "error", f"{str(exc).rstrip('.')}. Say “go on” to go on from the last finished step; /undo takes back what was changed."
         finally:
             self.flush()
             if not self.kept.get("titled") and t.here:
@@ -342,6 +344,8 @@ class Terminal(ui.Interactive):
 
     def told(self, line: str) -> None:
         """what HX says on the way. A run in the background waits with it until nobody is writing"""
+        if line.strip() == "job: second pair of eyes" and self.reviewer:
+            line = f"{self.reviewer.name} looks for what is missing"
         line = line.replace(", 0 of them count", ", none of them counts").replace(", 1 of them count", ", 1 of them counts")
         if threading.current_thread() in self.speakers:
             self.renderer.notice(line.strip(), "warn" if line.startswith(("refused", "The ")) else "dim")
@@ -470,6 +474,8 @@ class Terminal(ui.Interactive):
                 guard.packs = self.talk.packs = account.packs(s.allow, s.safety)
             if answer and answer not in ("Allow once", "Not now", always):
                 self.handle(answer)  # words of your own reach the model at its next step, like every message
+            if not yes:  # a small model takes one no for a no for ever
+                self.agent.notes.append("[harness] The user has answered “not now” to one command. That holds for that moment. If the user asks for it again, run it again: the rule then asks the user once more.")
             self.told(f"{'Allowed' if yes else 'Not allowed'} by you{', from now on' if yes and answer == always else ''} · rule “{fired.rule if fired else ''}”")
             return yes
 
@@ -570,7 +576,9 @@ class Terminal(ui.Interactive):
             return spec_of(arg, part)
         there = [k for k in OFFERS if getattr(OFFERS[k], part)]
         rows = [(getattr(OFFERS[k], part).model + f"  {getattr(OFFERS[k], part).effort}", OFFERS[k].title + ("" if ready(k) else f" · needs: {OFFERS[k].sign_in}")) for k in there]
-        n = self.select("Which model does the work?" if part == "small" else "Which model reads a change once?", rows + more, subtitle="Or name one behind the command: ENGINE/MODEL:EFFORT")
+        used = getattr(self.setup, part, None)
+        at = next((i for i, k in enumerate(there) if str(getattr(OFFERS[k], part)) == str(used)), next((i for i, k in enumerate(there) if used and getattr(OFFERS[k], part).model == used.model), len(rows) + len(more) - 1 if part == "reviewer" and not used else 0))
+        n = self.select("Which model does the work?" if part == "small" else "Which model reads a change once?", rows + more, initial=at, subtitle="Or name one behind the command: ENGINE/MODEL:EFFORT")  # Enter changes nothing
         return None if n is None else getattr(OFFERS[there[n]], part) if n < len(there) else n - len(there)
 
     def pick_small(self, arg: str) -> None:
