@@ -30,7 +30,7 @@ import sys
 import threading
 from typing import Any
 
-from . import __version__, account, engine_cli, gateway_cli, hook, place, session, traces
+from . import __version__, account, engine_cli, gateway_cli, hook, place, session, traces, wishes
 from .models import ENGINES, Spec, Stopped, Trouble, engine
 from .rules import coding, painted, questions, safety_question
 from .setup import OFFERS, Setup, SetupError, bash, ready, spec_of, suggestion
@@ -44,7 +44,8 @@ Conversations and single requests:
     hx --resume [ID]      continue another conversation of this folder
     hx -p --more "..."    continue from the last request
     hx -p --resume        resume a request that was interrupted
-    hx --undo             revert the files of the last change (--force: also files edited since)
+    hx --undo             revert the files of the last change; --force also reverts
+                          files edited since
     hx --list             requests made in this folder
     hx --good, --bad WHY  rate the last result; WHY is added to later requests here
     hx request --help     further options: --kind, --full, --show, --alone, --hours,
@@ -57,7 +58,8 @@ Rules:
     hx check [--base REF] check the files changed on this branch (CI)
     hx learn              propose rules from changes that were reverted or edited
     hx hooks on|off|status
-                          enforce your rules in Claude Code, Codex and Antigravity as well
+                          enforce your rules in Claude Code, Codex and
+                          Antigravity as well
 
 Configuration:
     hx setup              choose the working model and the reviewer
@@ -349,30 +351,38 @@ def show_findings(got: dict[str, Any]) -> None:
         print(f"  {f.get('kind', 'note')}: " + (f"line {f['line']}: " if f.get("line") else "") + f"{f.get('text', '')}" + (f" {f['hint']}" if f.get("hint") else ""))
 
 
-def own_rules() -> str:
-    return next((p["text"] for p in account.call("GET", "/v1/rules").get("packs") or [] if p.get("of") != "team"), "")
+def rule_writer() -> Any:
+    """the model that puts wishes into rules and corrects them"""
+    s = Setup.read()
+    if not s:
+        raise Wrong("No model is configured. `hx setup` chooses one; it is needed to put a wish into the grammar of rules.")
+    return engine(s.reviewer or s.small, Path.cwd(), tell)
 
 
-def save_rules(text: str, yes: bool = False) -> int:
-    """checks the text on the server, reads it out and keeps it"""
-    got = account.call("POST", "/v1/rules/check", {"text": text})
+def save_rules(text: str, yes: bool = False, repair: bool = True) -> int:
+    """checks the text on the server, has mistakes corrected once, shows how it was understood and keeps it. Nothing is saved that has not passed"""
+    import difflib
+
+    given = text
+    text, got = wishes.checked(given, rule_writer() if repair and Setup.read() else None)
     show_findings(got)
     if not got.get("ok"):
+        tell("The rules contain errors, so nothing was saved.")
         return 1
+    if text != given:
+        print("The parser rejected part of this. Corrected:")
+        print("\n".join(x for x in difflib.unified_diff(given.splitlines(), text.splitlines(), lineterm="", n=0) if not x.startswith(("---", "+++", "@@"))))
+        if not yes and not someone_there():
+            tell("Nothing was saved: a correction needs your confirmation. --yes accepts it.")
+            return 1
     print("HX understands:")
     show_understood(got)
-    if not yes and someone_there() and input("\nIs this what you mean? [Y/n] ").strip().lower() in ("n", "no"):
+    if not yes and someone_there() and input("\nSave these rules? [Y/n] ").strip().lower() in ("n", "no"):
         print("Nothing was changed.")
         return 1
-    account.call("PUT", "/v1/rules", {"text": text})
-    account.sync()
-    print("Kept. These rules hold from now on, on every machine that is connected to your account.")
+    wishes.save(text)
+    print("Saved. The rules are in force on every machine that is connected to your account.")
     return 0
-
-
-ADD = """You put a wish into the sentences described below. Reply with a heading of two to four words and the sentence or sentences below it, without a code block and without an explanation. Begin with `Never` if it must not happen at all, with `Ask before` if the user wants to be asked, and with `When ..., remember:` if the agent should only hear something. Use only the forms and conditions shown here, word for word. Say the reason behind `because` if the wish gives one or it is plain. If the wish cannot be said with these forms, reply with one line that begins with CANNOT: and says why.
-
-"""
 
 
 def cmd_rules(a: argparse.Namespace) -> int:
@@ -381,10 +391,10 @@ def cmd_rules(a: argparse.Namespace) -> int:
         print(rules_text(rest[0] if rest else "", colourful()))
         return 0
     if what == "mine":
-        print(own_rules().rstrip() or "> You have no rules of your own yet.")
+        print(wishes.own().rstrip() or "> You have no rules of your own yet.")
         return 0
     if what == "check":
-        got = account.call("POST", "/v1/rules/check", {"text": Path(rest[0]).read_text(encoding="utf-8") if rest else own_rules()})
+        got = account.call("POST", "/v1/rules/check", {"text": Path(rest[0]).read_text(encoding="utf-8") if rest else wishes.own()})
         show_findings(got)
         show_understood(got)
         return 0 if got.get("ok") else 1
@@ -399,8 +409,8 @@ def cmd_rules(a: argparse.Namespace) -> int:
     if what == "edit":
         import shlex
         path = place.home() / "my.rules"
-        old = own_rules()
-        place.write(path, old or "# My rules\n> Every sentence is a rule. How they are written: https://hx.sonnia.ai/docs/rules/\n\n## Migrations\nNever change `migrations/*`, unless the file is new, because old migrations have already run.\n")
+        old = wishes.own()
+        place.write(path, old or wishes.TEMPLATE)
         while True:
             subprocess.call([*shlex.split(os.environ.get("VISUAL") or os.environ.get("EDITOR") or "vi"), str(path)])
             text = path.read_text(encoding="utf-8")
@@ -415,22 +425,12 @@ def cmd_rules(a: argparse.Namespace) -> int:
         wish = " ".join(rest).strip()
         if not wish:
             return fail('Say it in a sentence: hx rules add "ask me before anything under migrations is changed"')
-        sentence = wish[:1].upper() + wish[1:] + ("" if wish.endswith(".") else ".")
-        if account.call("POST", "/v1/rules/check", {"text": sentence}).get("ok"):  # it is a rule as it stands
-            return save_rules(f"{own_rules().rstrip()}\n\n{sentence}\n".lstrip(), a.yes)
-        s = Setup.read()
-        if not s:
-            raise Wrong("Call hx setup first, one of your models puts it into the right words.")
-        from .words import text
-        writer = engine(s.reviewer or s.small, Path.cwd(), tell)
-        reply, _ = writer.ask(ADD + text("rules"), wish)
-        if not reply:
-            raise Wrong(f"{writer.name} does not answer: {writer.trouble.removeprefix('fatal: ')}")
-        rule = reply.strip().strip("`").removeprefix("text").strip()
-        if rule.startswith("CANNOT"):
-            return fail(rule)
-        print(f"\n{rule}\n")
-        return save_rules(f"{own_rules().rstrip()}\n\n{rule}\n".lstrip(), a.yes)
+        try:
+            rule, _ = wishes.phrase(wish, rule_writer)
+        except wishes.NoRule as exc:
+            return fail(str(exc))
+        print(f"\n{rule.strip()}\n")
+        return save_rules(wishes.joined(wishes.own(), rule), a.yes, repair=False)
     return fail(f"hx rules knows: show, mine, check, edit, add, from, push, sync. Not {what!r}")
 
 
@@ -446,7 +446,7 @@ def rules_from(path: Path, yes: bool) -> int:
     print()
     show_understood(got)
     if yes or someone_there() and input("\nShall HX enforce them from now on? [y/N] ").strip().lower() in ("y", "yes"):
-        return save_rules(f"{own_rules().rstrip()}\n\n## From {path.name}\n" .lstrip() + "\n".join(good) + "\n", True)
+        return save_rules(f"{wishes.own().rstrip()}\n\n## From {path.name}\n" .lstrip() + "\n".join(good) + "\n", True)
     return 0
 
 
@@ -616,7 +616,7 @@ def cmd_learn(a: argparse.Namespace) -> int:
         rule = account.in_words(p, names)
         print(f"\n{rule}")
         if someone_there() and input("Keep this rule? [y/N] ").strip().lower() in ("y", "yes"):
-            save_rules(f"{own_rules().rstrip()}\n\n{rule}".lstrip(), True)
+            save_rules(f"{wishes.own().rstrip()}\n\n{rule}".lstrip(), True)
     return 0
 
 

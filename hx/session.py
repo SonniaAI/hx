@@ -107,6 +107,14 @@ class Session:
         except OSError:
             return ""
 
+    def note_down(self, text: str) -> Path:
+        """goes along with every further request in this project"""
+        path, line = self.home / "notes.txt", f"- {short(text, 600)}"
+        if line not in self.notes().splitlines():
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(line + "\n")
+        return path
+
     def _before(self, requests: list[Past]) -> str:
         if not requests:
             return ""
@@ -118,7 +126,7 @@ class Session:
 
     def _coder(self, p: Past, before: str = "") -> Coder:
         notes, coder = self.notes(), None
-        note = self.note + (("\n\n" if self.note else "") + "What the user has criticised about earlier work in this project, and does not want to say again:\n" + notes if notes else "")
+        note = self.note + (("\n\n" if self.note else "") + "What the user has criticised or asked for in earlier requests in this project, and does not want to say again:\n" + notes if notes else "")
         guard = Guard(self.folder, self.packs, p.at, kind=p["kind"] or "", ask=self.question, cost=lambda: dollars(coder.spent) if coder else None, tell=self.tell) if self.packs else None
         coder = Coder(self.folder, self.small, self.reviewer, home=p.at, guard=guard, note=note, before=before, hours=self.hours, tell=self.tell, watch=self.watch)
         return coder
@@ -236,8 +244,7 @@ class Session:
             return None
         done[-1].put(verdict=verdict, said=why)
         if verdict == "bad" and why:
-            with open(self.home / "notes.txt", "a", encoding="utf-8") as f:
-                f.write(f"- {short(why, 600)}\n")
+            self.note_down(why)
         self.over(done[-1], None)  # type: ignore[arg-type]
         self.share(done[-1])
         return done[-1]

@@ -23,7 +23,7 @@ from rich.console import Group
 from rich.table import Table
 from rich.text import Text
 
-from . import __version__, account, hook, place, stay, traces
+from . import __version__, account, hook, place, stay, traces, wishes
 from .agent import STEPS, Coder
 from .engine import Fact
 from .models import ENGINES, Engine, FreeHand, Job, Spec, Stopped, Trouble, Used, _worker, engine
@@ -33,7 +33,7 @@ from .setup import OFFERS, Setup, SetupError, ready, spec_of, suggestion
 from .voice import dress, of_library, ours, ours_in
 
 COMMANDS = {
-    "/rules": "the rules that hold here: look through them, open one (/rules push searches)",
+    "/rules": "the rules in force here (/rules push searches); /rules add WISH, /rules edit",
     "/why": "what the rules have decided last, and why",
     "/reviewer": "which model reads a change once before it is done, or nobody",
     "/all": "the whole last answer, with all names and values and what was tried",
@@ -218,6 +218,7 @@ class Terminal(ui.Interactive):
         self.block, self.now, self.form = False, "", None
         self.asking_lock, self.later, self.speakers = threading.Lock(), [], set()
         self.kept: dict[str, Any] = {}
+        self.offered: set[str] = set()  # rules that were offered in this conversation
         self.said_first = ""  # one line in the banner: what HX has chosen by itself, or why this is a new conversation
         super().__init__(session_dir, cwd, **more)
 
@@ -304,6 +305,7 @@ class Terminal(ui.Interactive):
         a.given, a.on_cancel, self.front_stopped = images, lambda: (setattr(self, "front_stopped", True), on_cancel and on_cancel()), False
         self.request, self.straight = text, bool(images) or straight(text, bool(t.here))
         last = (t.past() or [None])[-1]
+        self.listen(text)
         try:
             with only_one(self.cwd / ".hx"):
                 got = t.resume() if t.here and last and last.at == t.here[-1] and text.strip().lower().rstrip(".!") in GO_ON else None
@@ -329,6 +331,141 @@ class Terminal(ui.Interactive):
         """What you say while the model works belongs to the request: a reviewer who does not know it takes it back."""
         if self.coder is not None and text.strip():
             self.coder.request += f"{'' if ADDED in self.coder.request else ADDED}\n\n{text.strip()}"
+
+    # a standing preference in a request becomes the offer of a rule
+
+    def listen(self, text: str) -> None:
+        """beside the request; the offer waits for the answer"""
+        s = self.setup
+        if s is not None and wishes.maybe(text):
+            threading.Thread(target=self.offering, args=(text, engine(s.small, self.cwd, lambda _: None)), daemon=True, name="hx-wishes").start()
+
+    def offering(self, text: str, model: Engine) -> None:
+        try:
+            o = wishes.find(text, lambda: model, self.cwd)
+            while self.busy:
+                time.sleep(0.1)
+            if o is not None and (o.rule or o.said) not in self.offered:
+                self.offered.add(o.rule or o.said)
+                self.offer(o)
+        except Exception:  # noqa: BLE001  an offer is not worth an error
+            pass
+
+    def offer(self, o: wishes.Offer) -> None:
+        if not o.rule or not wishes.pro():
+            self.talk.note_down(" ".join(x for x in o.rule.splitlines() if not x.startswith("#")) or o.said)
+            return self.say("Noted for later requests in this project: " + short(o.said, 200) + ("\nThe model is told; nothing enforces it. On the Pro plan HX compiles this into a rule and enforces it." if o.rule else
+                            "\nThe grammar of rules cannot express it, so the model is told and nothing enforces it." if o.why == "no rule" else "\nThe model is told; nothing enforces it. /rules add checks it on the server and makes it a rule (Pro)."), "dim")
+        self.show_rule(o.rule, o.got)
+        keep, edit, later = "Keep as a rule", "Edit", "Not now"
+
+        def check() -> None:
+            if self.busy:  # a new request: its own questions must not find this one in their place
+                raise Cancelled()
+
+        with self.asking_lock:
+            threading.Thread(target=self.unfold, daemon=True).start()
+            title = "Keep this preference as a rule for every later request?"
+            try:
+                got = json.loads(self.questions({"questions": [{"title": title, "options": [keep, edit, later]}], "wait": True}, check))
+            except Cancelled:
+                with self.questions.lock:
+                    for key in [k for k, q in self.questions.pending.items() if q["questions"][0]["title"] == title]:
+                        del self.questions.pending[key]
+                    self.questions.changed()
+                return
+        answer = (got.get("answers") or [{}])[0].get("answer", "")
+        if answer == keep:
+            self.keep_rule(o.rule)
+        elif answer == edit:
+            self.into_input(f"/rules add {o.rule}")
+        elif answer and answer != later:
+            self.handle(answer)
+
+    def show_rule(self, rule: str, got: dict[str, Any]) -> None:
+        """the rule in colours, and how HX has understood it"""
+        out = Text.from_ansi(painted(rule.strip(), got.get("marks") or []))
+        for r in got.get("rules") or []:
+            out.append(f"\n\nHX understands: {r.get('reads', '')}", "dim")
+            if r.get("example") and r.get("kind") in ("lock", "ask", "remind"):
+                out.append(f"\nApplies for example to: {' '.join(r['example'])}", "dim")
+        self.renderer.info(out)
+
+    def keep_rule(self, rule: str) -> None:
+        try:
+            text = wishes.joined(wishes.own(), rule)
+            got = wishes.check(text)  # together with the others
+            if not got.get("ok"):
+                return self.say(f"The rule does not fit your other rules, so nothing was saved.\n{wishes.mistakes(got)}", "err")
+            wishes.save(text)
+        except account.AccountError as exc:
+            return self.say(f"The rule was not saved. {exc}", "err")
+        self.say("Saved. The rule is in force from the next request on. /rules shows it, /rules edit changes it.", "dim")
+
+    def into_input(self, text: str) -> None:
+        if self.prompt is not None and self.prompt.app.is_running:
+            self.prompt.give_back(text)
+        else:
+            self.prefill = text
+
+    def add_rule(self, wish: str) -> None:
+        s = self.setup
+        if not wish:
+            return self.say("/rules add WISH, for example: /rules add ask me before anything under migrations is changed")
+        if s is None:
+            return self.say("No model is set up. /model shows what there is.", "err")
+        try:
+            done, got = self.wait("Writing and checking the rule", lambda: wishes.phrase(wish, lambda: engine(s.reviewer or s.small, self.cwd, lambda _: None)))
+        except wishes.NoRule as exc:
+            return self.say(str(exc), "err")
+        if not done:
+            return None
+        self.show_rule(*got)
+        if not wishes.pro():
+            if self.select("Rules of your own are part of the Pro plan", [("Keep it as a note", "the model is told in every later request here; nothing enforces it"), ("Leave it", "")], filterable=False) == 0:
+                self.talk.note_down(" ".join(x for x in got[0].splitlines() if not x.startswith("#")))
+                self.say("Noted.", "dim")
+            return None
+        n = self.select("Keep it as a rule?", [("Keep as a rule", ""), ("Edit", "back into the input"), ("Not now", "")], filterable=False)
+        if n == 0:
+            self.keep_rule(got[0])
+        elif n == 1:
+            self.prefill = f"/rules add {got[0].strip()}"
+
+    def edit_rules(self) -> None:
+        """your own rules in $EDITOR. Only what the parser accepts is saved; mistakes are corrected once"""
+        from freehand import osutil
+
+        if not wishes.pro():
+            return self.say("Rules of your own are part of the Pro plan. /account shows how to connect an account.")
+        path, old, s = place.home() / "my.rules", wishes.own(), self.setup
+        place.write(path, old or wishes.TEMPLATE)
+        while True:
+            subprocess.call(osutil.resolve_command(osutil.split_command(os.environ.get("VISUAL") or os.environ.get("EDITOR") or "vi") + [str(path)]))
+            if self.log is not None:  # the editor may have left the alternate screen
+                sys.stdout.write("\x1b[?1049h")
+                sys.stdout.flush()
+            text = path.read_text(encoding="utf-8")
+            if text == old:
+                return self.say("The rules are unchanged.", "dim")
+            done, got = self.wait("Checking the rules", lambda: wishes.checked(text, engine(s.reviewer or s.small, self.cwd, lambda _: None) if s else None))
+            if not done:
+                return self.say("Nothing was saved.", "dim")
+            better, result = got
+            if not result.get("ok"):
+                self.say(f"The rules contain errors, so nothing was saved.\n{wishes.mistakes(result)}", "err")
+                if self.select("Open the file again?", [("Open it", ""), ("Discard the changes", "")], filterable=False) != 0:
+                    return None
+                continue
+            self.show_rule(better, result)
+            n = self.select("Save these rules?" if better == text else "The parser rejected part of this; the text above is the corrected version. Save it?", [("Save", ""), ("Edit again", ""), ("Discard the changes", "")], filterable=False)
+            if n == 1:
+                place.write(path, better)
+                continue
+            if n != 0:
+                return self.say("Nothing was saved.", "dim")
+            wishes.save(better)
+            return self.say("Saved. The rules are in force from the next request on.", "dim")
 
     def closing(self, p: Past, done: Any) -> None:
         """the lines under an answer"""
@@ -758,6 +895,15 @@ class Terminal(ui.Interactive):
         self.renderer.info(Group(Text("HX", style="title"), rows))
 
     def hx_rules(self, arg: str) -> None:
+        word, _, rest = arg.partition(" ")
+        if word == "add":
+            if self.busy:
+                return self.say("/rules add runs once the work is done", "dim")
+            return self.add_rule(rest.strip())
+        if arg == "edit":
+            if self.busy:
+                return self.say("/rules edit runs once the work is done", "dim")
+            return self.edit_rules()
         all_ = [(p, r) for p in packs() for r in p.get("rules") or []]
         names = list(dict.fromkeys((p["name"], r["name"]) for p, r in all_))
         first = {(p["name"], r["name"]): r for p, r in reversed(all_)}

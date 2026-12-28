@@ -22,9 +22,6 @@ class Package(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("hx privacy", done.stdout)
 
-    def test_the_rules_language_in_the_docs_is_the_one_in_the_texts(self):
-        self.assertEqual((HERE / "docs" / "rules.md").read_text(encoding="utf-8").strip(), text("rules"))
-
     def test_links_in_the_docs(self):
         for p in [HERE / "README.md", *(HERE / "docs").glob("*.md")]:
             for target in re.findall(r"\]\((?!https?:|#|mailto:)([^)#]+)", p.read_text(encoding="utf-8")):

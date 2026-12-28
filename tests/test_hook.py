@@ -133,7 +133,7 @@ class Hooks(Case):
         with mock.patch.object(hook, "guard_of", side_effect=RuntimeError("broken")):
             code, _, why = self.call("freehand", {"event": "pre_bash", "cwd": ".", "command": "ls", "session": 1})
         self.assertEqual(code, 1)
-        self.assertIn("hx guard off", why)
+        self.assertIn("hx hooks off", why)
 
     def test_on_and_off_leave_everything_else_alone(self):
         for agent, text in (("claude", {"model": "opus", "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "mine.sh"}]}]}}), ("freehand", {"theme": "dark", "hooks": {"pre_bash": ["mine.sh"]}}), ("antigravity", {"mine": {"Stop": []}})):
@@ -181,6 +181,10 @@ class Hooks(Case):
             raise OSError  # stopped while the question was open
         t = threading.Thread(target=hook.answer_questions, args=(home, nobody, over.is_set))
         t.start()
+        for _ in range(100):  # a hook asks only where somebody listens
+            if (home / "listening").exists():
+                break
+            time.sleep(0.05)
         w = threading.Thread(target=lambda: got.append(hook.over_there(home)("git push", "?")))
         w.start()
         time.sleep(0.6)
