@@ -30,6 +30,8 @@ class Case(unittest.TestCase):
         self.project = self.root / "project"
         self.project.mkdir()
         git(self.project, "init", "-q")
+        git(self.project, "config", "maintenance.auto", "false")  # git tidies up in the background otherwise, while a test deletes the folder
+        git(self.project, "config", "gc.auto", "0")
         (self.project / "a.py").write_text("x = 1\n")
         (self.project / "migrations").mkdir()
         (self.project / "migrations" / "1.sql").write_text("create table a;\n")
