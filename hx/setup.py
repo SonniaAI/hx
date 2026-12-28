@@ -104,12 +104,9 @@ class Setup:
         place.write(place.home() / "setup.json", {"small": spec(self.small), "reviewer": spec(self.reviewer), "hours": self.hours, "note": self.note, "allow": self.allow, "safety": self.safety})
 
 
-def suggestion() -> tuple[str, str]:
-    """what HX would take of what is there: (for the work, for the review). The pairs that were measured go first."""
-    there = [k for k in OFFERS if ready(k)]
-    small = next((k for k in ("chatgpt", "muse", "openai", "meta", "antigravity", "claude", "anthropic") if k in there), "")
-    reviewer = next((k for k in ("claude", "anthropic", "chatgpt", "openai", "antigravity") if k in there), "")
-    return small, reviewer
+def options(part: str) -> list[str]:
+    """An alphabetical menu. Installation or sign-in status must never determine the user's choice."""
+    return sorted((k for k, o in OFFERS.items() if getattr(o, part)), key=lambda k: OFFERS[k].title.casefold())
 
 
 def examiner_of(words: str, setup: Setup) -> Spec:

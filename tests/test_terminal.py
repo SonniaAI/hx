@@ -437,21 +437,34 @@ class CommandLine(Interface):
             self.assertEqual(terminal.start(self.project, which="nothing"), 2)
         self.assertIn("Unknown conversation", err.getvalue())
 
-    def test_the_first_start_chooses_the_models(self):
-        fh.set_trust(self.project, True)
-        with mock.patch.object(terminal, "suggestion", lambda: ("chatgpt", "claude")), mock.patch.object(terminal.Terminal, "run", lambda app: seen.append(app) or 0):
-            seen = []
-            terminal.start(self.project)
-        self.assertEqual(Setup.read().reviewer.engine, "claude")
-        self.assertIn("Selected from the providers", seen[0].said_first)
-
-    def test_nothing_is_signed_in(self):
+    def test_first_start_requires_two_explicit_choices_then_remembers_them(self):
         fh.set_trust(self.project, True)
         seen = []
-        with mock.patch.object(terminal, "suggestion", lambda: ("", "")), mock.patch.object(terminal.Terminal, "run", lambda app: seen.append(app) or 0):
+        with mock.patch.object(terminal.traces, "notice_due", return_value=False), mock.patch.object(terminal, "ready", return_value=True), \
+                mock.patch("freehand.cli.startup_select", side_effect=[0, 1 + terminal.options("small").index("muse"), 1 + terminal.options("reviewer").index("claude")]) as pick, \
+                mock.patch.object(terminal.Terminal, "run", lambda app: seen.append(app) or 0):
             terminal.start(self.project)
-        self.assertTrue(seen[0].setup_due, "FreeHand offers its sign-in")
-        self.assertIsNone(Setup.read())
+            terminal.start(self.project)
+        self.assertEqual(pick.call_count, 3)
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(Setup.read().small.engine, "muse")
+        self.assertEqual(Setup.read().reviewer.engine, "claude")
+
+    def test_no_sign_in_does_not_select_an_account(self):
+        with mock.patch.object(terminal, "ready", return_value=False):
+            pick = mock.Mock(side_effect=[1 + terminal.options("small").index("chatgpt"), 1 + len(terminal.options("reviewer"))])
+            s = terminal.first_setup(pick)
+        self.assertIsNone(s.reviewer)
+        self.assertIn("hx login chatgpt", str(pick.call_args_list))
+
+    def test_cancel_either_screen_does_not_send_or_save(self):
+        fh.set_trust(self.project, True)
+        for choices in ([None], [1, None]):
+            with mock.patch.object(terminal.traces, "notice_due", return_value=False), mock.patch("freehand.cli.startup_select", side_effect=choices), \
+                    mock.patch.object(terminal, "Terminal") as start:
+                self.assertEqual(terminal.start(self.project, "what changed?"), 0)
+            start.assert_not_called()
+            self.assertIsNone(Setup.read())
 
 
 if __name__ == "__main__":

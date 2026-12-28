@@ -35,7 +35,7 @@ This trace was produced by HX 0.7.0 in a test project. The request contained an 
  "request": "Add a function with_tax(cents, percent) to prices.py that rounds half up, with a test. Questions go to <email>, staging uses password=<masked> . From now on always run `python3 -m unittest` before you finish.",
  "reply": "No changes needed: `tests/__init__.py` is present, the verbose run confirmed discovery of `tests/test_prices.py::Prices.test_with_tax_rounds_half_up`, and `python3 -m unittest` run from the project root passed all 3 tests.",
  "follows": "",
- "models": {"small": "gpt-6.2-sol:low", "reviewer": "claude-opus-5-6:medium"},
+ "models": {"small": "gpt-6.3-astra:low", "reviewer": "claude-opus-5-6:medium"},
  "steps": [
   {"step": "classify", "seconds": 2.3, "dollars": 0.000944, "tokens": {"in": 277, "cached": 0, "out": 39}},
   {"step": "work", "seconds": 15.9, "dollars": 0.011206, "tokens": {"in": 3423, "cached": 0, "out": 436}},
@@ -132,7 +132,7 @@ Sharing is off for accounts on the Enterprise plan, whatever the local setting i
 
 ```json
 {"id": "55bc0cb5844c40d7", "began": "2026-12-28T12:19:44+0000", "kind": "change", "status": "done", "minutes": 0.94, "cents": 5.79,
- "small": "gpt-6.2-sol", "reviewer": "claude-opus-5-6", "small_cents": 4, "reviewer_cents": 2, "files": 2, "remarks": 4, "counted": 3,
+ "small": "gpt-6.3-astra", "reviewer": "claude-opus-5-6", "small_cents": 4, "reviewer_cents": 2, "files": 2, "remarks": 4, "counted": 3,
  "kept": 2, "edited": 0, "taken_back": 0, "verdict": "good", "project": "fd3de096",
  "decisions": [{"time": "2026-12-28T12:20:01+0000", "action": "command", "pack": "coding.safety", "rule": "push", "kind": "ask", "outcome": "allowed by you"}]}
 ```

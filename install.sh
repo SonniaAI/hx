@@ -55,4 +55,4 @@ case ":$PATH:" in *":$bin_dir:"*) ;; *) echo "  export PATH=\"$bin_dir:\$PATH\" 
 echo "  cd your/project"
 echo "  $name"
 echo
-echo "HX uses the model providers that are signed in on this machine and offers a sign-in if it finds none."
+echo "Choose your working model and optional reviewer on first launch, using your own subscriptions or API keys."

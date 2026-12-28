@@ -29,7 +29,7 @@ from .engine import Fact
 from .models import ENGINES, Engine, FreeHand, Job, Spec, Stopped, Trouble, Used, _worker, engine
 from .rules import coding, painted
 from .session import Past, Session, dollars, short
-from .setup import OFFERS, Setup, SetupError, ready, spec_of, suggestion
+from .setup import OFFERS, Setup, SetupError, options, ready, spec_of
 from .voice import dress, of_library, ours, ours_in
 
 COMMANDS = {
@@ -209,7 +209,7 @@ class Form:
 
 class Terminal(ui.Interactive):
     def __init__(self, session_dir: Path, cwd: Path, setup: Setup | None, **more: Any) -> None:
-        self.setup, self.chosen, self.known = setup, setup is not None, account
+        self.setup, self.known = setup, account
         self.coder: Coder | None = None
         self.run_there: object | None = None  # the run of another maker's program that is under way
         self.decided = 0  # decisions of hooks that have been shown
@@ -219,7 +219,7 @@ class Terminal(ui.Interactive):
         self.asking_lock, self.later, self.speakers = threading.Lock(), [], set()
         self.kept: dict[str, Any] = {}
         self.offered: set[str] = set()  # rules that were offered in this conversation
-        self.said_first = ""  # one line in the banner: what HX has chosen by itself, or why this is a new conversation
+        self.said_first = ""  # one line in the banner: the selected models, or why this is a new conversation
         super().__init__(session_dir, cwd, **more)
 
     # the session
@@ -818,14 +818,13 @@ class Terminal(ui.Interactive):
     def save(self) -> None:
         assert self.setup is not None
         self.setup.write()
-        self.chosen = True
         self.keep()
 
     def pick(self, part: str, arg: str, more: list[tuple[str, str]]) -> Any:
         """a way to run models -> its Spec, or the number of one of the further rows"""
         if arg:
             return spec_of(arg, part)
-        there = [k for k in OFFERS if getattr(OFFERS[k], part)]
+        there = options(part)
         rows = [(getattr(OFFERS[k], part).model + f"  {getattr(OFFERS[k], part).effort}", OFFERS[k].title + ("" if ready(k) else f" · needs: {OFFERS[k].sign_in}")) for k in there]
         used = getattr(self.setup, part, None)
         at = next((i for i, k in enumerate(there) if str(getattr(OFFERS[k], part)) == str(used)), next((i for i, k in enumerate(there) if used and getattr(OFFERS[k], part).model == used.model), len(rows) + len(more) - 1 if part == "reviewer" and not used else 0))
@@ -854,18 +853,6 @@ class Terminal(ui.Interactive):
             self.setup.reviewer = got if isinstance(got, Spec) else None
             self.save()
         self.say(self.models_line() + ".", "dim")
-
-    def login(self) -> bool:
-        done = super().login()
-        if done and not self.chosen:
-            cfg = self.agent.cfg
-            self.setup = first_setup() or Setup(Spec("builtin", str(cfg["model"]), str(cfg.get("reasoning_effort") or ""), {k: cfg[k] for k in ("provider", "auth", "api_base", "api_key_env") if cfg.get(k)}), None)
-            if self.setup:
-                self.setup.write()
-                self.chosen, self.overrides = True, config(self.setup.small)
-                self.open(fh.create(self.cwd, interactive=True, overrides=self.overrides))
-                self.say(self.models_line() + ". /model and /reviewer change that.", "dim")
-        return done
 
     def resume(self) -> None:
         """the conversations of HX in this folder; FreeHand's own are its own affair"""
@@ -1032,9 +1019,28 @@ def config(spec: Spec) -> dict[str, Any]:
     return {"model": spec.model, "provider": "openai-chat", "auth": "none", "api_base": "http://127.0.0.1:9/v1", "request_user_input": False}  # the program of its maker runs it
 
 
-def first_setup() -> Setup | None:
-    small, reviewer = suggestion()
-    return Setup(OFFERS[small].small, OFFERS[reviewer].reviewer if reviewer else None) if small else None  # type: ignore[arg-type]
+def first_setup(select: Callable[..., int | None]) -> Setup | None:
+    """No default pair. Escape on either screen cancels setup before saving or running anything."""
+    selected: list[Spec | None] = []
+    for part, title in (("small", "Working model"), ("reviewer", "Strong model for review")):
+        keys = options(part)
+        rows = [("Choose a model", "↑ ↓ to move · Enter to select · Esc to exit")]
+        for k in keys:
+            offer, spec = OFFERS[k], getattr(OFFERS[k], part)
+            access = "" if ready(k) else f" · {offer.sign_in}"
+            rows.append((f"{spec.model}  {spec.effort}", offer.title + access))
+        if part == "reviewer":
+            rows.append(("No reviewer", "Use the working model alone"))
+        while True:
+            n = select(title, rows, subtitle="Use your own subscription or API key. No provider is selected automatically.")
+            if n is None:
+                return None
+            if n != 0:
+                break
+        selected.append(getattr(OFFERS[keys[n - 1]], part) if n <= len(keys) else None)
+    small, reviewer = selected
+    assert small is not None
+    return Setup(small, reviewer)
 
 
 def apart(at: Path) -> None:
@@ -1074,12 +1080,15 @@ def start(here: Path, first: str = "", go_on: bool = False, which: str | None = 
         if n is not None:  # Esc: nothing is shared, and the next start asks again
             traces.accept(n == 0)
     s = Setup.read()
-    if s is None and (s := first_setup()):
+    if s is None:
+        s = first_setup(library.startup_select)
+        if s is None:
+            return 0
         s.write()
-        note = "Selected from the providers that are signed in here. /model and /reviewer change it."
+        note = "Change your choices with /model and /reviewer."
     if at is None:
-        at = fh.create(here, interactive=True, overrides=config(s.small if s else OFFERS["chatgpt"].small))  # type: ignore[arg-type]
-    app = Terminal(at, here, s, first="/resume" if choose else first or None, overrides=config(s.small) if s else {})
+        at = fh.create(here, interactive=True, overrides=config(s.small))
+    app = Terminal(at, here, s, first="/resume" if choose else first or None, overrides=config(s.small))
     app.said_first = note
     app.talk.sharing.begin(app.talk.fates)
     return app.run()

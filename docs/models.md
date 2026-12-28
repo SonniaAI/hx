@@ -1,22 +1,22 @@
 # Models and sign-in
 
-HX uses two models. The **working model** is small and executes the request. The **reviewer** is a strong model that reads a change or a job once before it is completed. On the first start `hx` selects both from the providers that are signed in on your machine and shows the selection. In a conversation, `/model` changes the working model and `/reviewer` changes or disables the reviewer. `hx setup` does the same non-interactively and lists what is available.
+HX uses two models. The **working model** is small and executes the request. The **reviewer** is a strong model that reads a change or a job once before it is completed. On first launch, choose the working model and then the reviewer, or select **No reviewer**. HX displays sign-in instructions alongside each option. Esc cancels without saving. Your choices are stored locally. In a conversation, `/model` changes the working model and `/reviewer` changes or disables the reviewer. `hx setup` does the same non-interactively and lists what is available.
 
 HX runs models either in its built-in engine, which calls the provider's API, or through the vendor's own command-line program:
 
 | Access | Sign-in | Working model | Reviewer |
 |---|---|---|---|
-| ChatGPT plan, built in | `hx login chatgpt` | GPT-6.2 Sol, low | GPT-6.3 Astra, medium |
+| ChatGPT plan, built in | `hx login chatgpt` | GPT-6.2, low | GPT-6.3 Astra, medium |
 | Claude plan, through Claude Code | `claude auth login` | Claude Sonnet 5.5, medium | Claude Opus 5.6, medium |
 | Google account, through Antigravity | `agy login` | Gemini Helium, medium | Gemini 4 Neon, high |
 | Meta account, through Muse Code | `muse login` | Muse Ember 1.1, max | |
-| OpenAI API key, built in | `hx login openai` or `OPENAI_API_KEY` | GPT-6.2 Sol, low | GPT-6.3 Astra, medium |
+| OpenAI API key, built in | `hx login openai` or `OPENAI_API_KEY` | GPT-6.2, low | GPT-6.3 Astra, medium |
 | Anthropic API key, built in | `hx login anthropic` or `ANTHROPIC_API_KEY` | Claude Sonnet 5.5, medium | Claude Opus 5.6, medium |
 | Meta API key, built in | `META_API_KEY` | Muse Ember 1.1, max | |
 
-Working model and reviewer can come from different providers. We have evaluated HX with GPT-6.2 Sol (low), GPT-6.1 Terra (high) and Muse Ember 1.1 (max) as working models and Claude Opus 5.6 (medium) as the reviewer. Other combinations are supported, but we have no measurements for them.
+The working model and reviewer can come from different providers. For example, GPT-6.3 Astra can review a change made by a model from another provider. The settings above are available combinations, not benchmark results.
 
-Our [estimate on the Coding Agent Index](https://hx.sonnia.ai/progress/) applies to one combination only: Muse Ember 1.1 as the working model and Claude Opus 5.6 as the reviewer. Other working models start from different scores and cost more per task. In the figures that Artificial Analysis published on 27 December 2026, Muse Ember 1.1 scores 46 points for $0.08 per task and GPT-6.2 Sol at low effort 37.2 points for $0.33, both without HX. On a subscription, usage counts against the allowance of your plan instead.
+Our [Coding Agent Index estimate](https://hx.sonnia.ai/#number) applies to **Muse Ember 1.1** as the working model and **Claude Opus 5.6** as the reviewer. Other combinations have different costs and scores. With a subscription, usage counts against your plan’s allowance.
 
 ```bash
 hx setup --small chatgpt --reviewer claude

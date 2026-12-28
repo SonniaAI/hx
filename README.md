@@ -29,7 +29,7 @@ cd your/project
 hx
 ```
 
-On the first start HX detects which model providers are signed in on your machine, selects a working model and a reviewer, and shows the selection. If it finds none, it opens a sign-in dialogue. Then describe what you need: a question about the codebase, a change, or a job whose result can be verified by a command.
+On first launch you choose a working model and a strong reviewer, or select **No reviewer**. Each uses your own subscription or API key. HX remembers your choices. Change them with `/model` and `/reviewer`. Then describe what you need: a question about the codebase, a change, or a job whose result can be verified by a command.
 
 By default HX sends a trace of each request to Sonnia: the request, the reply, commands and tool calls, the diff, the reviewer's findings and the outcome. Secrets are masked on your machine before anything is sent, and command output and unchanged files are never included. We derive rules from traces and use them to improve HX. HX shows a notice before the first trace; `/privacy off` in a conversation or `hx privacy off` in a shell stops sharing at any time. [Privacy](docs/privacy.md) documents the format, retention and deletion.
 

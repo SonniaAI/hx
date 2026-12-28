@@ -33,7 +33,7 @@ from typing import Any
 from . import __version__, account, engine_cli, gateway_cli, hook, place, session, traces, wishes
 from .models import ENGINES, Spec, Stopped, Trouble, engine
 from .rules import coding, painted, questions, safety_question
-from .setup import OFFERS, Setup, SetupError, bash, ready, spec_of, suggestion
+from .setup import OFFERS, Setup, SetupError, bash, options, ready, spec_of
 from .voice import ours
 
 COMMANDS = ("setup", "rules", "hooks", "check", "trial", "learn", "login", "logout", "account", "privacy", "hook", "help")
@@ -133,8 +133,8 @@ def spec_from(a: argparse.Namespace, part: str, old: Spec | None) -> Spec | None
     return spec
 
 
-def choose(part: str, wish: str, may_skip: bool) -> Spec | None:
-    there = [k for k in OFFERS if getattr(OFFERS[k], part)]
+def choose(part: str, may_skip: bool) -> Spec | None:
+    there = options(part)
     print({"small": "\nWhich model executes requests? A small one is sufficient.", "reviewer": "\nWhich model reviews each change or job once? A strong model finds more defects."}[part])
     for n, k in enumerate(there, 1):
         o = OFFERS[k]
@@ -142,9 +142,10 @@ def choose(part: str, wish: str, may_skip: bool) -> Spec | None:
         print(f"  {n}  {o.title:36} {spec.model}{f' ({spec.effort})' if spec.effort else '':12} {'ready' if ready(k) else 'needs: ' + o.sign_in}")
     if may_skip:
         print("  0  nobody")
-    usual = str(there.index(wish) + 1) if wish in there else "0" if may_skip else "1"
     while True:
-        got = input(f"Number, or ENGINE/MODEL:EFFORT [{usual}]: ").strip() or usual
+        got = input("Number, or ENGINE/MODEL:EFFORT: ").strip()
+        if not got:
+            continue
         if got == "0" and may_skip:
             return None
         if got.isdigit() and 0 < int(got) <= len(there):
@@ -163,14 +164,10 @@ def cmd_setup(a: argparse.Namespace) -> int:
     small, reviewer = spec_from(a, "small", old.small if old else None), spec_from(a, "reviewer", old.reviewer if old else None)
     named = any(getattr(a, k) for k in ("small", "reviewer", "allow", "ask", "hours", "note"))
     if not named and someone_there():
-        wish = suggestion()
-        print("HX uses two models: a small one executes the request, a strong one reviews the result once. Both use your own sign-ins.")
-        small, reviewer = choose("small", wish[0], False), choose("reviewer", wish[1], True)
-    elif not old and not small:
-        wish = suggestion()
-        if not wish[0]:
-            raise SetupError("HX has found no signed-in model provider. Sign in to one of these, then run hx setup again:\n" + "\n".join(f"  {o.sign_in:26} {o.title}" for o in OFFERS.values()))
-        small, reviewer = OFFERS[wish[0]].small, reviewer or (OFFERS[wish[1]].reviewer if wish[1] and not a.reviewer else None)
+        print("Choose the working model and, optionally, a reviewer. Both use your own subscriptions or API keys.")
+        small, reviewer = choose("small", False), choose("reviewer", True)
+    elif not small:
+        raise SetupError("No working model selected. Run `hx setup` interactively, or specify --small MODEL and --reviewer MODEL|none.")
     assert small is not None
     s = old or Setup(small)
     s.small, s.reviewer = small, reviewer
@@ -355,7 +352,7 @@ def rule_writer() -> Any:
     """the model that puts wishes into rules and corrects them"""
     s = Setup.read()
     if not s:
-        raise Wrong("No model is configured. `hx setup` chooses one; it is needed to put a wish into the grammar of rules.")
+        raise Wrong("No model is configured. `hx setup` lets you choose one; it is needed to put a wish into the grammar of rules.")
     return engine(s.reviewer or s.small, Path.cwd(), tell)
 
 

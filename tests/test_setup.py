@@ -45,10 +45,13 @@ class Setups(Case):
         self.addCleanup(os.chdir, "/")
         self.assertIsNone(Setup.read())
 
-    def test_what_is_there_is_suggested(self):
-        for there, wanted in ((("chatgpt", "claude"), ("chatgpt", "claude")), (("muse", "chatgpt"), ("chatgpt", "chatgpt")), (("antigravity",), ("antigravity", "antigravity")), ((), ("", ""))):
-            with mock.patch.object(setup, "ready", lambda k: k in there):
-                self.assertEqual(setup.suggestion(), wanted)
+    def test_options_are_not_ranked_by_sign_in(self):
+        with mock.patch.object(setup, "ready", side_effect=AssertionError("status is not a preference")):
+            for part in ("small", "reviewer"):
+                titles = [setup.OFFERS[k].title for k in setup.options(part)]
+                self.assertEqual(titles, sorted(titles, key=str.casefold))
+        self.assertIn("muse", setup.options("small"))
+        self.assertNotIn("muse", setup.options("reviewer"))
 
 
 if __name__ == "__main__":

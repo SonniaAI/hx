@@ -1,3 +1,3 @@
 """HX: a small model does the work, rules that you can read decide around it."""
 
-__version__ = "0.7.2"
+__version__ = "0.7.3"

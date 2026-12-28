@@ -59,7 +59,7 @@ class Cli(Case):
         self.assertEqual(out, "The explain part names `value_explain`.\n", err)
 
     def test_what_goes_wrong_is_said(self):
-        self.assertIn("HX has found no signed-in model provider", self.setup_without_models()[2])
+        self.assertIn("No working model selected", self.hx("setup")[2])
         self.assertIn("No such folder", self.hx("--folder", str(self.root / "nothing"), "x")[2])
         with self.models(Fake(self.project)):
             code, _, err = self.hx("--folder", str(self.project), "x")
@@ -67,9 +67,17 @@ class Cli(Case):
         self.assertIn("no answer in this test", err)
         self.assertIn("--resume", err)
 
-    def setup_without_models(self):
-        with mock.patch.object(cli, "suggestion", lambda: ("", "")):
-            return self.hx("setup")
+    def test_blank_input_does_not_choose_a_provider(self):
+        with mock.patch.object(cli, "someone_there", return_value=True), mock.patch.object(cli, "ready", return_value=True), \
+                mock.patch("builtins.input", side_effect=["", "chatgpt", "", "0"]) as lines:
+            self.assertEqual(self.hx("setup")[0], 0)
+        self.assertEqual(lines.call_count, 4)
+        self.assertIsNone(Setup.read().reviewer)
+
+    def test_a_script_never_uses_a_sign_in_without_configuration(self):
+        with mock.patch.object(cli, "someone_there", return_value=False), mock.patch.object(cli, "ready", return_value=True):
+            self.assertEqual(self.hx("-p", "what changed?")[0], 2)
+            self.assertIsNone(Setup.read())
 
     def test_setup_from_the_command_line(self):
         code, out, err = self.hx("setup", "--small", "muse/muse-ember-1.1:max", "--reviewer", "claude", "--allow", "push", "--hours", "1")
