@@ -38,6 +38,10 @@ class NoTrial(ValueError):
     """The trial cannot be made this way."""
 
 
+class Pause(RuntimeError):
+    """The trial stops here and can go on later."""
+
+
 @dataclass
 class Change:
     """a commit of the past"""

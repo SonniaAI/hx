@@ -3,7 +3,7 @@ repository cannot send your code or your key to another place. Keys do not stand
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import os
 import re
 import shutil
@@ -110,6 +110,23 @@ def suggestion() -> tuple[str, str]:
     small = next((k for k in ("chatgpt", "muse", "openai", "meta", "antigravity", "claude", "anthropic") if k in there), "")
     reviewer = next((k for k in ("claude", "anthropic", "chatgpt", "openai", "antigravity") if k in there), "")
     return small, reviewer
+
+
+def examiner_of(words: str, setup: Setup) -> Spec:
+    """the model named with --examiner. In FreeHand it takes the sign-in of the model in your setup, or of an offer that is ready"""
+    spec = spec_of(words, "reviewer")
+    if spec.engine != "freehand" or spec.options:
+        return spec
+    known = [s for s in (setup.small, setup.reviewer) if s and s.engine == "freehand"] + [s for k, o in OFFERS.items() for s in (o.small, o.reviewer) if s and s.engine == "freehand" and s.model == spec.model and ready(k)]
+    same = [s for s in known if s.model == spec.model] or known
+    return replace(spec, options=dict(same[0].options)) if same else spec
+
+
+def usual_examiner(setup: Setup) -> Spec | None:
+    """A strong model that is ready here and is not the reviewer: whoever helped with a change should not judge it. Otherwise the reviewer."""
+    own = setup.reviewer
+    other = (OFFERS[k].reviewer for k in ("chatgpt", "claude", "openai", "antigravity", "anthropic") if (not own or OFFERS[k].reviewer.model != own.model) and ready(k))  # type: ignore[union-attr]
+    return next(other, own)
 
 
 def bash() -> bool:

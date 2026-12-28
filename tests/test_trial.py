@@ -263,7 +263,7 @@ class Models(Past):
 
     def setUp(self) -> None:
         super().setUp()
-        self.runs, self.calls, self.how, self.wordings, self.dead, self.told = [], [], {}, {}, False, []
+        self.runs, self.calls, self.how, self.wordings, self.dead, self.told, self.usual = [], [], {}, {}, False, [], None
         patch = mock.patch.object(history, "public", lambda names: "")
         patch.start()
         self.addCleanup(patch.stop)
@@ -271,7 +271,7 @@ class Models(Past):
     def begun(self, setup=None, **more) -> trial.Trial:
         setup = setup or Setup(Spec("freehand", "small"), Spec("claude", "strong"))
         t = trial.Trial(self.project, setup, tell=self.told.append, packs=cli.account.packs([], True), make=self.make)
-        t.begin(**{"changes": 2, "test": TEST} | more)
+        t.begin(**{"changes": 2, "test": TEST, "examiner": "none"} | more)
         return t
 
     def whole(self, **more) -> trial.Trial:
@@ -561,7 +561,7 @@ class Line(Models):
 
     def call(self, *words: str):
         Setup(Spec("freehand", "small"), Spec("claude", "strong")).write()
-        with mock.patch.object(trial, "maker", self.make), mock.patch.object(trial, "price_known", lambda spec: True), mock.patch.object(trial.Trial, "ready", lambda t: t.state["models"].update(t.titles())), mock.patch.object(cli.account, "fresh", lambda tell: None):
+        with mock.patch.object(trial, "maker", self.make), mock.patch.object(trial, "price_known", lambda spec: True), mock.patch.object(trial.Trial, "ready", lambda t: t.state["models"].update(t.titles())), mock.patch.object(trial, "usual_examiner", lambda setup: self.usual), mock.patch.object(cli.account, "fresh", lambda tell: None):
             return self.hx("trial", "--folder", str(self.project), *words)
 
     def test_the_whole_way(self):

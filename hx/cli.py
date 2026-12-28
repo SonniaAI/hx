@@ -473,7 +473,7 @@ def cmd_trial(a: argparse.Namespace) -> int:
             trial.put_aside(home)
         t = trial.Trial(here, s, tell=lambda line: tell(f"  {line}"), packs=account.packs(s.allow, s.safety) if s else {}, trusted=trusts(here))
         try:
-            t.begin(changes=a.changes, since=a.since, test=a.test, arms=a.with_, most=a.most_dollars, minutes=a.minutes, prepare=a.prepare)
+            t.begin(changes=a.changes, since=a.since, test=a.test, arms=a.with_, most=a.most_dollars, minutes=a.minutes, prepare=a.prepare, examiner="none" if a.no_examiner else a.examiner)
             if not t.test:
                 t.test = history.guessed(here) or (input("Which command runs the tests of this project? ").strip() if someone_there() else "")
                 if not t.test:
@@ -489,13 +489,14 @@ def cmd_trial(a: argparse.Namespace) -> int:
                 return 0 if found else 1
             if len(found) < t.many:
                 tell(f"There are only {len(found)} changes here that can be examined, not {t.many}.")
-            if t.open() or any(c.commit not in t.state["written"] for c in found):
+            if t.open() or t.unexamined() or any(c.commit not in t.state["written"] for c in found):
                 tell(f"\n{t.plan()}")
                 if not a.yes and not agreed("Begin?"):
                     tell("Nothing has run. " + ("" if someone_there() else "Say --yes if nobody is there to answer. "))
                     return 1
                 t.requests()
-                tell(f"\nThe requests stand in {home / 'requests.md'}. You can read and change them now.")
+                t.lists()
+                tell(f"\nThe requests stand in {home / 'requests.md'}" + (f", and what a maintainer would insist on in {home / 'must-haves.md'}" if t.examiner else "") + ". You can read and change them now.")
                 if not a.yes and not agreed("Go on with them?"):
                     tell("The requests are kept. hx trial goes on from here.")
                     return 1
@@ -644,6 +645,9 @@ def parser() -> argparse.ArgumentParser:
     q.add_argument("--with", dest="with_", action="append", metavar="WHAT", help="also what you use today: claude, codex or strong (the reviewer of your setup, alone)")
     q.add_argument("--most-dollars", type=float, default=10, metavar="N", help="this call ends once so much is spent, at list prices (10)")
     q.add_argument("--minutes", type=float, metavar="N", help="the time for one run (45)")
+    who = q.add_mutually_exclusive_group()
+    who.add_argument("--examiner", metavar="ENGINE/MODEL:EFFORT", help="who says whether a change is complete. Otherwise a strong model that is ready here and is not your reviewer")
+    who.add_argument("--no-examiner", action="store_true", help="only the tests count")
     q.add_argument("--list", action="store_true", help="only show which changes could be used. No model is asked")
     q.add_argument("--again", action="store_true", help="begin a new trial. The old one is kept beside it")
     q.add_argument("--yes", action="store_true", help="do not ask")

@@ -1,12 +1,13 @@
 """hx trial: does a small model with HX do as well on this project as what is used today, and what does that cost?
 
 Changes of the past are made once more by every arm of the trial, each time in a fresh folder that knows nothing of what came later. The tests
-that came with the change decide. Everything lies in the project under .hx/trial:
+that came with the change decide, and an examiner says whether anything is missing (examine.py). Everything lies in the project under .hx/trial:
 
     trial.md, trial.html   the report
     requests.md            what the models are asked. You can change it before anything runs
+    must-haves.md          what a maintainer would insist on. You can change it at any time
     state.json             which changes were looked at, and what it has cost so far
-    runs/COMMIT/ARM        result.json, change.diff, tests.txt, commands.txt, and what the models left behind in work/
+    runs/COMMIT/ARM        result.json, change.diff, tests.txt, commands.txt, must-haves.json, and what the models left behind in work/
 
 What is finished is not done again, so a trial that has stopped goes on when it is called once more.
 """
@@ -14,7 +15,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import asdict, replace
 import json
 import os
 from pathlib import Path
@@ -26,21 +27,18 @@ from typing import Any
 
 from . import history, proof
 from .agent import as_json, together
-from .history import Change, NoTrial
+from .examine import Examiner, sections, sheet
+from .history import Change, NoTrial, Pause
 from .models import ENGINES, NOTHING, PRICES, Claude, Engine, Job, Program, Spec, Trouble, Used, engine, priced
 from .place import read, write
 from .session import Session, short
-from .setup import Setup
+from .setup import Setup, examiner_of, usual_examiner
 from .words import text
 
 USUAL = {"small": 0.06, "hx": 0.26, "strong": 0.5, "claude": 0.5, "codex": 0.5}  # dollars a change until this trial has runs of its own. The first two come from our changes to other projects, the others are guessed
 WRITING = 0.03  # dollars for a request
 HOPELESS = 12  # so many changes that do not fit in a row, with none that does: then something is wrong with the test command
 TOO_DEAR = re.compile(r"max_cost_usd|max_budget")
-
-
-class Pause(RuntimeError):
-    """The trial stops here and can go on later."""
 
 
 # ------------------------------------------------------------------------------------------------------------------------- what is used today
@@ -139,17 +137,6 @@ under a heading, that change is left out. The line in <!-- --> is only for you.
 """
 
 
-def requests_text(rows: list[tuple[Change, str]]) -> str:
-    note = lambda c: f"{c.day}: {c.subject}".replace("--", "- -")  # noqa: E731
-    return HEAD + "".join(f"\n## {n}. {c.commit[:12]}\n<!-- {note(c)} -->\n\n{said}\n" for n, (c, said) in enumerate(rows, 1))
-
-
-def requests_from(page: str) -> dict[str, str]:
-    """{the first twelve characters of the commit: the request}"""
-    parts = re.split(r"(?m)^## \d+\. ([0-9a-f]{12})[ \t]*$", page)
-    return {commit: re.sub(r"\A\s*<!--.*?-->", "", said, flags=re.S).strip() for commit, said in zip(parts[1::2], parts[2::2])}
-
-
 # -------------------------------------------------------------------------------------------------------------------------------------- the trial
 class Trial:
     def __init__(self, project: Path, setup: Setup | None, *, tell: Callable[[str], None], packs: dict[str, Any] | None = None, trusted: bool = False, make: Callable[..., Engine] | None = None) -> None:
@@ -165,17 +152,31 @@ class Trial:
         self.state["options"][name] = value = given if given is not None else self.state["options"].get(name, usual)
         return value
 
-    def begin(self, *, changes: int | None = None, since: str | None = None, test: str | None = None, arms: list[str] | None = None, most: float = 10, minutes: float | None = None, prepare: str | None = None) -> None:
+    def begin(self, *, changes: int | None = None, since: str | None = None, test: str | None = None, arms: list[str] | None = None, most: float = 10, minutes: float | None = None, prepare: str | None = None, examiner: str | None = None) -> None:
+        """examiner: the model that says whether a change is complete, or `none`"""
         old = dict(self.state["options"])
         self.many, self.since, self.test, self.most = self.option("changes", changes, 10), self.option("since", since, ""), self.option("test", test, ""), most
         self.minutes, self.prepare = self.option("minutes", minutes, 45), self.option("prepare", prepare, "")
         arms = self.option("arms", sorted({*(old.get("arms") or []), *arms}, key=str) if arms else None, [])
         self.arms = ["small", "hx", *arms]
+        self.examiner = self.examined_by(examiner)
         changed = [k for k in ("test", "prepare", "minutes") if old.get(k) not in (None, self.state["options"][k])]
         if changed and not self.has_results() and changed != ["minutes"]:
             self.state["checked"] = {}  # other tests may judge other changes
         elif changed and self.has_results():
             raise NoTrial("This trial has begun with another test command, preparation or time limit, and its results could not be compared. Begin a new one: hx trial --again ...")
+
+    def examined_by(self, words: str | None) -> Examiner | None:
+        """Who examines is settled once: another examiner in the middle would judge everything anew."""
+        if self.setup is None:
+            return None
+        if words is None and "examiner" in self.state["options"]:
+            old = self.state["options"]["examiner"]
+            spec = Spec(**old) if old else None
+        else:
+            spec = None if words == "none" else examiner_of(words, self.setup) if words else usual_examiner(self.setup)
+            self.state["options"]["examiner"] = asdict(spec) if spec else None
+        return Examiner(self, spec) if spec else None
 
     def has_results(self) -> bool:
         """Before the first result everything can still be said differently, for example after --list."""
@@ -222,7 +223,7 @@ class Trial:
 
     def requests(self) -> dict[str, str]:
         """{commit: request} for the changes that have one. New ones are written, those in the file stay as you left them."""
-        have = requests_from(history.read(self.home / "requests.md"))
+        have = sections(history.read(self.home / "requests.md"))
         while True:
             for c in self.chosen():
                 if c.commit in self.state["written"]:
@@ -246,11 +247,11 @@ class Trial:
 
     def page(self, have: dict[str, str]) -> None:
         self.keep()
-        write(self.home / "requests.md", requests_text([(c, have.get(c.commit[:12], "")) for c in self.chosen() if c.commit in self.state["written"]]))
+        write(self.home / "requests.md", sheet(HEAD, [(c, have.get(c.commit[:12], "")) for c in self.chosen() if c.commit in self.state["written"]]))
 
     def asked(self) -> dict[str, str]:
         """the requests as they stand in the file now"""
-        have = requests_from(history.read(self.home / "requests.md"))
+        have = sections(history.read(self.home / "requests.md"))
         return {c.commit: have[c.commit[:12]] for c in self.chosen() if have.get(c.commit[:12])}
 
     def worded(self, c: Change) -> tuple[str, str]:
@@ -301,6 +302,8 @@ class Trial:
     def ready(self) -> None:
         """Is everything there that the arms need? Better now than in the middle of the night."""
         titles = self.titles()
+        if self.examiner and not ENGINES[self.examiner.spec.engine].there():
+            raise NoTrial(f"{ENGINES[self.examiner.spec.engine].title}, which runs the examiner, is not installed here. Name another one with --examiner, or leave this measure out with --no-examiner.")
         for arm in self.arms:
             s = self.spec(arm)
             if s.engine == "codex" and not Codex.there() or s.engine in ENGINES and not ENGINES[s.engine].there():
@@ -337,17 +340,48 @@ class Trial:
         todo = {arm: sum(not self.result(c, arm, asked.get(c.commit, "")) for c in chosen if c.commit in asked or c.commit not in written) for arm in self.arms}
         about = sum(n * self.expected(arm) for arm, n in todo.items()) + WRITING * sum(c.commit not in written for c in chosen)
         dark = [self.titles()[a] for a in self.arms if not price_known(self.spec(a))]
+        examined, cost = self.examination(todo)
+        about += cost
+        if self.examiner and not price_known(self.examiner.spec):
+            dark.append(f"The examiner ({self.examiner.name})")
         return "\n".join([
             f"{len(chosen)} changes, {runs} runs still to be made, one after the other, each for {self.minutes:g} minutes at most ({runs * self.minutes / 60:.0f} hours if all of them take that long):",
             *(f"  {n:3}  {self.titles()[arm]}" for arm, n in todo.items()),
+            *examined,
             f"At list prices that will be about ${about:.2f}, if the changes here are like those that we have made in other projects." + (" For what you use today that is only a guess." if len(self.arms) > 2 else "") + f" No run begins that is likely to cost more than what is left of ${self.most:g}; the last one can still go a little beyond. Call it again to go on from there." if not dark else
             f"HX does not know what this costs: {', '.join(dark)}. So it cannot hold it to ${self.most:g}.",
             "The models run commands with your rights, in copies of the project outside of it, and nobody is asked in between. The safety rules of HX hold only where HX itself works.",
         ])
 
+    def examination(self, todo: dict[str, int]) -> tuple[list[str], float]:
+        """(what the plan says about the examiner, the dollars it will need)"""
+        x = self.examiner
+        if not x:
+            return ["Nobody examines whether a change is complete; only the tests count."], 0.0
+        asked = self.asked()
+        lists = len(x.due(asked)) + sum(c.commit not in self.state["written"] for c in self.chosen())
+        verdicts = len(x.open(asked)) + sum(todo.values())
+        cost = lists * x.expected("list") + verdicts * x.expected("verdict")
+        same = " This is also the reviewer of HX, so HX is examined by the model that helps it. Another one: --examiner ENGINE/MODEL:EFFORT" if self.helped() else ""
+        return [f"{x.name} examines whether the changes are complete: it writes {proof.many(lists, "list")} of must-haves before the runs, and judges {proof.many(verdicts, "result")} without knowing whose they are" + (f", for about ${cost:.2f} of what stands below." if price_known(x.spec) else ".") + same], cost
+
+    def helped(self) -> bool:
+        """Is the examiner the model that reviews for HX?"""
+        return bool(self.examiner and self.setup and self.setup.reviewer and self.setup.reviewer.model == self.examiner.spec.model)
+
+    def lists(self) -> None:
+        """what a maintainer would insist on, for the changes that have no list yet"""
+        if self.examiner:
+            self.examiner.lists(self.asked())
+
+    def unexamined(self) -> int:
+        """how many lists and verdicts are missing"""
+        return len(self.examiner.due(self.asked())) + len(self.examiner.open(self.asked())) if self.examiner else 0
+
     def run(self) -> None:
         """Makes the runs that are missing, change by change, so that a trial that stops early can still be compared."""
         asked = self.asked()
+        self.lists()  # before the runs, also if you have changed a request since
         self.names = history.names_of(self.project)
         self.state["public"] = history.public(self.names[0])
         self.keep()
@@ -360,6 +394,9 @@ class Trial:
                 self.tell(f"{n} of {len(self.chosen())}, {self.titles()[arm]}: {short(c.subject, 60)}")
                 r = self.one(c, arm, asked[c.commit])
                 self.tell(f"  {r['status']}, {r['minutes']:.1f} minutes" + (f", ${r['dollars']:.2f}" if r["dollars"] is not None else "") + (f". {r['why']}" if r["why"] else ""))
+                self.report()
+            if self.examiner and c.commit in asked:
+                self.examiner.judge(c, asked[c.commit])
                 self.report()
 
     def one(self, c: Change, arm: str, request: str) -> dict[str, Any]:
@@ -450,9 +487,14 @@ class Trial:
     def report(self) -> str:
         """writes trial.md and trial.html and returns the first of them"""
         asked = self.asked()
-        rows = [{"commit": c.commit[:12], "day": c.day, "subject": c.subject, "request": asked[c.commit], "results": {arm: r for arm in self.arms if (r := self.result(c, arm, asked[c.commit]))}} for c in self.chosen() if c.commit in asked]
+        x = self.examiner
+        judged = lambda c, arm: {"verdict": x.verdict(c, arm, asked[c.commit])} if x else {}  # noqa: E731
+        rows = [{"commit": c.commit[:12], "day": c.day, "subject": c.subject, "request": asked[c.commit], "must": x.points(c)[0] if x else [], "results": {arm: r | judged(c, arm) for arm in self.arms if (r := self.result(c, arm, asked[c.commit]))}} for c in self.chosen() if c.commit in asked]
         whys = Counter(re.sub(r":.*", "", x["why"]) for x in self.state["checked"].values())
         about = proof.About(self.project.name, time.strftime("%Y-%m-%d"), self.titles(), self.test, self.minutes, len(self.state["checked"]), {k: n for k, n in whys.items() if k}, self.state.get("public") or "", self.state["spent"], self.unknown)
+        if x:
+            about.examiner, about.helped, about.examined = x.name, self.helped(), x.state["dollars"]
+            about.worked = [arm for arm in self.arms if self.spec(arm).model == x.spec.model]
         page = proof.markdown(about, sorted(rows, key=lambda r: r["day"], reverse=True))
         write(self.home / "trial.md", page)
         write(self.home / "trial.html", proof.html(about, sorted(rows, key=lambda r: r["day"], reverse=True)))
