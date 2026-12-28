@@ -1,0 +1,133 @@
+import io
+import json
+from pathlib import Path
+import sys
+import unittest
+from unittest import mock
+
+from base import Case
+from hx import hook, place
+from hx.rules import coding
+
+
+class Hooks(Case):
+    def call(self, agent: str, event: dict) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(sys, "stdin", io.StringIO(json.dumps(event))), mock.patch.object(sys, "stdout", out), mock.patch.object(sys, "stderr", err):
+            code = hook.main(agent)
+        return code, out.getvalue(), err.getvalue()
+
+    def own_rules(self, *locks) -> None:
+        place.write(place.home() / "rules.json", {"packs": [{"name": "yours", "program": {"language": 1, "pack": "yours", "things": [], "strata": [], "locks": list(locks)}}]})
+
+    LOCK = {"rule": "old", "kind": "lock", "on": ["edit"], "say": "Write a new one.", "when": [["is", "file.path", ["?f", "?p"]], ["like", "?p", "migrations/*"], ["not", "file.new", ["?f"]]]}
+
+    def claude(self, name: str, tool: str, given: dict) -> dict:
+        code, out, _ = self.call("claude", {"hook_event_name": name, "session_id": "s1", "cwd": str(self.project), "tool_name": tool, "tool_input": given})
+        self.assertEqual(code, 0)
+        return json.loads(out)
+
+    def test_claude_code(self):
+        self.own_rules(self.LOCK)
+        self.assertEqual(self.claude("PreToolUse", "Bash", {"command": "ls"}), {})
+        got = self.claude("PreToolUse", "Bash", {"command": "git push --force"})["hookSpecificOutput"]
+        self.assertEqual((got["permissionDecision"], got["hookEventName"]), ("deny", "PreToolUse"))
+        got = self.claude("PreToolUse", "Bash", {"command": "git push"})["hookSpecificOutput"]
+        self.assertEqual((got["permissionDecision"], got["permissionDecisionReason"]), ("ask", "This sends commits to a server."), "Claude Code asks the user itself")
+        got = self.claude("PreToolUse", "Edit", {"file_path": str(self.project / "migrations" / "1.sql")})["hookSpecificOutput"]
+        self.assertIn("Write a new one.", got["permissionDecisionReason"])
+        self.assertEqual(self.claude("PreToolUse", "Write", {"file_path": str(self.project / "migrations" / "2.sql")}), {})
+        (self.project / "migrations" / "1.sql").write_text("changed by a script\n")
+        got = self.claude("PostToolUse", "Bash", {"command": "python change.py"})
+        self.assertEqual(got["decision"], "block")
+        self.assertIn("migrations/1.sql", got["reason"])
+        self.assertEqual((self.project / "migrations" / "1.sql").read_text(), "create table a;\n")
+
+    def test_antigravity(self):
+        self.own_rules(self.LOCK)
+        def call(event, name, args, **more):
+            code, out, _ = self.call("antigravity", {"hookEventName": event, "conversationId": "c", "cwd": str(self.project), "toolCall": {"id": "1", "name": name, "args": args}, **more})
+            self.assertEqual(code, 0)
+            return json.loads(out)
+        self.assertEqual(call("PreToolUse", "run_command", {"CommandLine": "npm test"}), {})
+        self.assertEqual(call("PreToolUse", "run_command", {"CommandLine": "git push -f"})["decision"], "deny")
+        self.assertEqual(call("PreToolUse", "run_command", {"CommandLine": "npm publish"})["decision"], "force_ask")
+        self.assertEqual(call("PreToolUse", "edit_file", {"Path": str(self.project / "migrations/1.sql")})["decision"], "deny")
+        (self.project / "migrations" / "1.sql").write_text("x\n")
+        got = call("PostToolUse", "run_command", {"CommandLine": "sh x.sh"}, result="Command exited with code 0.")
+        self.assertTrue(got["overwriteResult"].startswith("Command exited with code 0."))
+        self.assertIn("put migrations/1.sql back", got["overwriteResult"])
+
+    def test_freehand(self):
+        self.own_rules(self.LOCK)
+        call = lambda event, command, **more: self.call("freehand", {"event": event, "session": "f", "cwd": str(self.project), "command": command, **more})  # noqa: E731
+        self.assertEqual(call("pre_bash", "ls")[0], 0)
+        code, _, why = call("pre_bash", "git push")
+        self.assertEqual(code, 1)
+        self.assertIn("let him run it", why)
+        (self.project / "migrations" / "1.sql").write_text("x\n")
+        self.assertEqual(call("post_bash", "sh x.sh", exit_code=0)[0], 0)
+        code, _, why = call("pre_bash", "ls")
+        self.assertEqual(code, 1, "what happened is told at the next command")
+        self.assertIn("put migrations/1.sql back", why)
+        self.assertEqual(call("pre_bash", "ls")[0], 0)
+
+    def test_a_guard_that_breaks_opens_no_door(self):
+        for agent, wanted in (("claude", '"deny"'), ("antigravity", '"deny"')):
+            code, out, _ = self.call(agent, {"cwd": "/does/not/exist", "hook_event_name": "PreToolUse", "hookEventName": "PreToolUse", "tool_name": "Bash", "tool_input": 5, "toolCall": 5})
+            self.assertEqual(code, 0)
+            self.assertIn(wanted, out)
+            self.assertIn("hx guard off", out)
+        with mock.patch.object(hook, "guard_of", side_effect=RuntimeError("broken")):
+            code, _, why = self.call("freehand", {"event": "pre_bash", "cwd": ".", "command": "ls", "session": 1})
+        self.assertEqual(code, 1)
+        self.assertIn("hx guard off", why)
+
+    def test_on_and_off_leave_everything_else_alone(self):
+        for agent, text in (("claude", {"model": "opus", "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "mine.sh"}]}]}}), ("freehand", {"theme": "dark", "hooks": {"pre_bash": ["mine.sh"]}}), ("antigravity", {"mine": {"Stop": []}})):
+            path = hook.places()[agent][1]
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(text))
+            self.assertFalse(hook.guarded(agent))
+            hook.switch(agent, True)
+            first = path.read_text()
+            hook.switch(agent, True)
+            self.assertEqual(path.read_text(), first, "twice is the same as once")
+            self.assertTrue(hook.guarded(agent))
+            self.assertIn("mine", first)
+            hook.switch(agent, False)
+            self.assertEqual(json.loads(path.read_text()), text)
+        path.write_text("{broken")
+        self.assertIn("leaves it alone", hook.switch("antigravity", True))
+        self.assertEqual(path.read_text(), "{broken")
+
+    def test_the_line_works_from_any_folder(self):
+        """also from one that holds a program with the name hx"""
+        import subprocess
+        (self.project / "hx.py").write_text("raise SystemExit('the wrong hx')")
+        done = subprocess.run(hook.line("claude"), shell=True, cwd=self.project, input=json.dumps({"hook_event_name": "PreToolUse", "cwd": str(self.project), "tool_name": "Bash", "tool_input": {"command": "git push -f"}}), capture_output=True, text=True)
+        self.assertIn("deny", done.stdout, done.stderr)
+
+    def test_questions_go_to_the_terminal_of_hx(self):
+        import threading
+        home, over = self.root / "request", threading.Event()
+        home.mkdir()
+        t = threading.Thread(target=hook.answer_questions, args=(home, lambda what, say: what == "git push", over.is_set))
+        t.start()
+        ask = hook.over_there(home)
+        self.assertEqual((ask("git push", "?"), ask("rm", "?")), (True, False))
+        over.set()
+        t.join()
+
+
+class Pack(unittest.TestCase):
+    def test_every_rule_can_be_read(self):
+        for name, p in coding()["packs"].items():
+            self.assertTrue(p["about"] and p["text"].startswith(f"pack coding.{name}"))
+            for r in p["rules"]:
+                self.assertTrue(r["reads"].endswith((".", "”")), r)
+        self.assertGreater(Path(hook.__file__).with_name("packs").joinpath("coding.json").stat().st_size, 10_000)
+
+
+if __name__ == "__main__":
+    unittest.main()

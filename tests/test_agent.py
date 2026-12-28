@@ -1,0 +1,186 @@
+import json
+import unittest
+
+from base import Case, Fake, bash, git
+from hx.models import Stopped, Trouble
+from hx.rules import coding
+from hx.session import Session
+
+SAFETY = {"coding.safety": coding()["packs"]["safety"]["program"]}
+CHANGE, QUESTION, JOB = ('{"wants": "%s", "may_change_files": "yes", "names_a_result": "no", "asks": 1}' % w for w in ("change", "answer", "result"))
+
+
+def edits(text: str, reply: str = "done"):
+    def act(job):
+        bash(job, f"printf '{text}' > a.py")
+        return reply
+    return act
+
+
+def remark(point: str, sure: int, kind: str = "input") -> dict:
+    return {"point": point, "why": "because", "kind": kind, "source": "follows", "gap": "new", "side": "none", "sure": sure, "where": "a.py"}
+
+
+class Steps(Case):
+    def session(self, small, reviewer=None, **more):
+        return Session(self.project, small, reviewer, packs=SAFETY, **more)
+
+    def test_a_change_with_a_review(self):
+        small = Fake(self.project, [CHANGE], [edits("x = 2\\n"), edits("x = 3\\n", "completed")])
+        reviewer = Fake(self.project, [json.dumps({"points": [remark("negative numbers", 4), remark("maybe a comment", 1)]})], name="strong")
+        s = self.session(small, reviewer)
+        p, done = s.ask("Make x larger")
+        self.assertEqual([x["step"] for x in done.steps], ["classify", "work", "review", "complete"])
+        self.assertEqual((done.kind, done.text), ("change", "completed"))
+        self.assertIn("negative numbers", small.said[1])
+        self.assertNotIn("maybe a comment", small.said[1], "the reviewer was hardly sure of it")
+        self.assertIn("+x = 2", reviewer.asked[0][1])
+        self.assertEqual(p["files"], ["a.py"])
+        self.assertAlmostEqual(p["dollars"], 0.01 + 0.02 * 2 + 0.01)
+        self.assertIn("+x = 3", (p.at / "change.diff").read_text())
+        back, since = s.undo()
+        self.assertEqual((back, since, (self.project / "a.py").read_text()), (["a.py"], [], "x = 1\n"))
+        self.assertEqual(git(self.project, "status", "--short"), "", "nothing of HX shows up in the repository")
+
+    def test_a_change_without_remarks_that_count(self):
+        small = Fake(self.project, [CHANGE], [edits("x = 2\\n")])
+        _, done = self.session(small, Fake(self.project, ['{"points": []}'], name="strong")).ask("x")
+        self.assertEqual([x["step"] for x in done.steps], ["classify", "work", "review"])
+
+    def test_nothing_changed_nothing_to_review(self):
+        reviewer = Fake(self.project, name="strong")
+        self.session(Fake(self.project, [CHANGE], [lambda job: "It is right already."]), reviewer).ask("x")
+        self.assertEqual(reviewer.asked, [])
+
+    def test_a_reviewer_who_does_not_answer(self):
+        _, done = self.session(Fake(self.project, [CHANGE], [edits("x = 2\\n")]), Fake(self.project, name="strong")).ask("x")
+        self.assertEqual(done.steps[-1]["answered"], False)
+        self.assertEqual(done.text, "done")
+
+    def test_a_question_is_shared_and_changes_nothing(self):
+        def part(job):
+            if job.step == "trials":
+                bash(job, "echo broken > a.py; echo x > new.txt")
+            return {"explain": "It adds `alpha_one` first.", "names": "# Names\n\nThe limit `MAX_ITEMS` is 20.", "trials": "It adds `alpha_one` first.\n\nRunning it printed `beta_two`."}[job.step]
+        small = Fake(self.project, [QUESTION], part)
+        p, done = self.session(small).ask("How does it work?")
+        self.assertEqual(sorted(j.step for j in small.jobs), ["explain", "names", "trials"])
+        self.assertEqual(done.short, "It adds `alpha_one` first.")
+        for text in ("MAX_ITEMS", "beta_two"):
+            self.assertIn(text, done.text)
+        self.assertEqual(done.text.count("alpha_one"), 1, "what is said already is not said again")
+        self.assertEqual((self.project / "a.py").read_text(), "x = 1\n")
+        self.assertFalse((self.project / "new.txt").exists())
+        self.assertEqual(p["files"], [])
+
+    def test_a_folder_without_git_has_no_changes_only_jobs(self):
+        import shutil
+        shutil.rmtree(self.project / ".git")
+        small = Fake(self.project, [CHANGE], [lambda job: '```hand-in\n{"requirements": [{"what": "a", "state": "met", "command": "cat a.py", "expect": "x"}], "left_open": ""}\n```'])
+        self.assertEqual(self.session(small).ask("x")[1].kind, "job")
+
+    def test_what_the_user_says_goes_first(self):
+        small = Fake(self.project, [], [edits("x = 2\\n")])
+        self.assertEqual(self.session(small).ask("x", "change")[1].kind, "change")
+        self.assertEqual(small.asked, [], "nobody is asked what it is")
+
+    def test_going_on(self):
+        small = Fake(self.project, [CHANGE, CHANGE], [edits("x = 2\\n", "made x two"), edits("x = 3\\n")])
+        s = self.session(small)
+        s.ask("Make x two")
+        s.judge("bad", "no magic numbers")
+        s.ask("And now three")
+        self.assertIn("made x two", small.said[1])
+        self.assertIn("no magic numbers", small.jobs[1].system)
+
+    def test_after_a_break(self):
+        def breaks(job):
+            bash(job, "echo half > a.py")
+            raise Trouble("the network is gone")
+        small = Fake(self.project, [CHANGE], [breaks])
+        s = self.session(small)
+        with self.assertRaises(Trouble):
+            s.ask("Make x two")
+        self.assertEqual((s.past()[-1]["status"], s.past()[-1]["files"]), ("broken off", ["a.py"]))
+        again = Fake(self.project, [], [edits("x = 2\\n")])
+        _, done = self.session(again).resume()
+        self.assertIn("broke off", again.said[0])
+        self.assertEqual([x["step"] for x in done.steps], ["classify", "work"], "the request is not read twice")
+        self.assertIsNone(self.session(again).resume())
+        self.session(again).undo()
+        self.assertEqual((self.project / "a.py").read_text(), "x = 1\n")
+
+    def test_undo_does_not_run_over_your_own_changes(self):
+        s = self.session(Fake(self.project, [CHANGE], [edits("x = 2\\n")]))
+        s.ask("x")
+        (self.project / "a.py").write_text("x = 2  # mine\n")
+        self.assertEqual(s.undo(), ([], ["a.py"]))
+        self.assertEqual(s.undo(force=True)[0], ["a.py"])
+
+    def test_what_became_of_it(self):
+        s = self.session(Fake(self.project, [CHANGE], [lambda job: bash(job, "echo 1 > b.py; echo 2 > c.py; echo 3 > d.py") or "ok"]))
+        s.ask("x")
+        (self.project / "c.py").write_text("mine\n")
+        (self.project / "d.py").unlink()
+        s.fates()
+        self.assertEqual(s.past()[-1]["fate"], {"b.py": "kept", "c.py": "edited", "d.py": "taken back"})
+        self.assertIn("mine", (s.past()[-1].at / "yours.diff").read_text())
+
+    def test_a_rule_speaks_while_the_model_works(self):
+        heard = []
+        small = Fake(self.project, [CHANGE], [lambda job: heard.append(bash(job, "git push --force")) or "could not push"])
+        p, _ = self.session(small).ask("x")
+        self.assertIn("Not allowed by the rule rewrite_server", heard[0])
+        self.assertEqual(json.loads((p.at / "decisions.jsonl").read_text())["rule"], "rewrite_server")
+
+    def test_stopping(self):
+        def stops(job):
+            raise Stopped("stopped by you")
+        with self.assertRaises(Stopped):
+            self.session(Fake(self.project, [CHANGE], [stops])).ask("x")
+
+
+def form(*rows, left_open="", said="All done."):
+    return said + "\n\n```hand-in\n" + json.dumps({"requirements": [dict(zip(("what", "state", "command", "expect", "remark"), r)) for r in rows], "left_open": left_open}) + "\n```"
+
+
+class Jobs(Case):
+    def job(self, turns, reviewer=None):
+        small = Fake(self.project, [JOB], [lambda job: turns])
+        p, done = Session(self.project, small, reviewer, packs=SAFETY).ask("Write out.txt with hello")
+        return small, p, done
+
+    def test_only_a_proof_counts(self):
+        (self.project / "out.txt").write_text("hello\n")
+        small, _, done = self.job(["Finished!", form(("greets", "met", "echo nothing", "hello")), form(("greets", "met", "cat out.txt", "hello"))])
+        self.assertIn("hand in as described", small.said[1])
+        self.assertIn("your command does not show it", small.said[2])
+        self.assertTrue(done.steps[-1]["accepted"])
+        self.assertTrue(done.text.startswith("All done."))
+        self.assertIn("- [x] greets", done.text)
+
+    def test_going_in_circles(self):
+        small, _, done = self.job([form(("a", "unmet", "", ""))] * 4)
+        self.assertEqual([s.split(":")[0].split(",")[0] for s in small.said[1:]], ["Not accepted yet"] * 3)
+        self.assertIn("three quite different ways", small.said[2])
+        self.assertIn("read the task again from the top", small.said[3])
+        self.assertGreater(small.harder_calls, 0)
+        self.assertIn("- [ ] a", done.text, "it ends, and says what is open")
+
+    def test_the_review_is_owed_an_answer(self):
+        (self.project / "out.txt").write_text("hello\n")
+        good = ("greets", "met", "cat out.txt", "hello")
+        reviewer = Fake(self.project, [json.dumps({"points": [{"point": "no newline at the end", "do": "check with xxd", "kind": "format", "source": "said", "sure": 2}]})], name="strong")
+        small, _, done = self.job([form(good), form(good), form(good, ("ends with a newline", "met", "tail -c1 out.txt | od -An -tx1", "0a", 1))], reviewer)
+        self.assertIn("no newline at the end", small.said[1])
+        self.assertIn("Remark 1", small.said[2])
+        self.assertTrue(done.steps[-1]["accepted"])
+
+    def test_a_form_that_cannot_be_read(self):
+        (self.project / "out.txt").write_text("hello\n")
+        small, _, _ = self.job(['```hand-in\n{"requirements": [oops]}\n```', form(("greets", "met", "cat out.txt", "hello"))])
+        self.assertIn("could not be read", small.said[1])
+
+
+if __name__ == "__main__":
+    unittest.main()

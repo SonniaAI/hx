@@ -1,0 +1,36 @@
+name: tests
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ["3.10", "3.12", "3.13"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -q -e .
+      - run: python -W ignore -m unittest
+        working-directory: tests
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: HX_INSTALL_SPEC="$PWD" sh install.sh
+      - run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          hx --version && sonnia-hx --version && hx rules | grep "not allowed"
+          printf '#!/bin/sh\necho "helix 25.07"\n' > /tmp/hx && chmod +x /tmp/hx
+          PATH="/tmp:$PATH" HX_INSTALL_SPEC="$PWD" sh install.sh | grep "called sonnia-hx"

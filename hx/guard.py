@@ -1,0 +1,222 @@
+"""Holds an agent to rules: locks, questions and reminders.
+
+    lock     what it is about does not happen. The agent hears why
+    ask      you are asked first. If nobody is there to answer, it does not happen
+    remind   the agent hears something, once, and goes on
+
+They can be about a command (before it runs), about a file (after a command has changed it: if it is not allowed, the file is put back) and
+about the end of the work. Every decision is written down with the rule and the facts behind it.
+
+A rule sees the command as it stands there. What a script does inside, it does not see: the files that come out of it, it does.
+"""
+from __future__ import annotations
+
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import subprocess
+import threading
+import time
+from typing import Any, Callable, Iterator
+
+from .engine import Fact, Fired, apply
+from .marks import Marks, NoMark
+from .shell import read
+
+Ask = Callable[[str, str], bool]  # (what it is about, the question) -> yes
+ANYWAY = "Do not look for a way round it. If the task cannot be done without it, say so in your answer."
+MOST_REFUSALS = 4  # so often the end of a run is refused by the same rule
+
+
+def spoken(program: dict[str, Any]) -> tuple[set[str], set[str]]:
+    """the facts that a program looks at, and the actions that its locks are about"""
+    names: set[str] = set()
+
+    def visit(x: Any) -> None:
+        if isinstance(x, list):
+            if len(x) > 1 and x[0] in ("is", "not") and isinstance(x[1], str):
+                names.add(x[1])
+            for y in x:
+                visit(y)
+
+    for rule in [r for group in program["strata"] for r in group] + program["locks"]:
+        visit(rule["when"])
+    return names, {a for lock in program["locks"] for a in lock["on"]}
+
+
+class Guard:
+    def __init__(self, folder: Path | str, packs: dict[str, dict[str, Any]], home: Path, *, kind: str = "", ask: Ask | None = None,
+                 cost: Callable[[], float | None] | None = None, tell: Callable[[str], None] | None = None) -> None:
+        """packs: name -> program. home: where the state and the record of decisions lie. The state is on the disk, because a hook of another program is a process of its own."""
+        self.folder, self.packs, self.home, self.kind = Path(folder).resolve(), packs, Path(home), kind
+        self.ask, self.cost, self.tell, self.lock = ask, cost, tell or (lambda _: None), threading.RLock()
+        seen = [spoken(p) for p in packs.values()]
+        self.facts = set().union(*(names for names, _ in seen)) if seen else set()
+        self.about = set().union(*(actions for _, actions in seen)) if seen else set()
+        self.watch_files = "edit" in self.about or bool(self.facts & {"changed", "files_changed", "passed"})
+        self.marks = Marks(self.folder, self.home)
+        self.unseen = ""  # the state before a run whose commands cannot be seen one by one
+
+    # the state
+
+    @contextmanager
+    def _state(self) -> Iterator[dict[str, Any]]:
+        self.home.mkdir(parents=True, exist_ok=True)
+        with self.lock, open(self.home / "guard.lock", "w") as f:
+            try:
+                import fcntl
+                fcntl.flock(f, fcntl.LOCK_EX)
+            except (ImportError, OSError):
+                pass
+            path = self.home / "guard.json"
+            try:
+                state = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                state = {"began": time.time(), "did": [], "passed": [], "changed": [], "reminded": [], "agreed": [], "refused": {}, "tree": ""}
+            yield state
+            new = path.with_suffix(".new")
+            new.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+            os.replace(new, path)
+
+    def _known(self, s: dict[str, Any]) -> list[Fact]:
+        facts: list[Fact] = [("did", x) for x in s["did"]] + [("passed", x) for x in s["passed"]] + [("changed", x) for x in s["changed"]]
+        facts += [("files_changed", len(s["changed"])), ("minutes", int((time.time() - s["began"]) / 60))]
+        if self.kind:
+            facts.append(("request.kind", self.kind))
+        if self.cost and (spent := self.cost()) is not None:
+            facts.append(("cost", int(spent * 100)))
+        if "branch" in self.facts:
+            try:
+                out = subprocess.run(["git", "-c", "core.fsmonitor=false", "symbolic-ref", "--short", "-q", "HEAD"], cwd=self.folder, capture_output=True, text=True, timeout=10).stdout.strip()
+                facts += [("branch", out)] * bool(out)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        return facts
+
+    def _record(self, action: str, what: str, pack: str, f: Fired, outcome: str) -> None:
+        row = {"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "action": action, "what": what[:2000], "pack": pack, "rule": f.rule, "kind": f.kind, "outcome": outcome, "because": [list(b) for b in f.because][:20]}
+        with open(self.home / "decisions.jsonl", "a", encoding="utf-8") as out:
+            out.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+    def _speak(self, s: dict[str, Any], action: str, what: str, facts: list[Fact]) -> tuple[str, list[str]]:
+        """(why it does not happen, or nothing; reminders). Locks go before questions, so nobody is asked about what is locked anyway."""
+        fired = [(pack, f) for pack, program in self.packs.items() if any(action in lock["on"] for lock in program["locks"]) for f in apply(program, facts, action).fired]
+        for pack, f in fired:
+            if f.kind == "lock":
+                self._record(action, what, pack, f, "refused")
+                self.tell(f"rule {f.rule}: refused  {' '.join(what.split())[:100]}")
+                return f"Not allowed by the rule {f.rule}: {f.say} {ANYWAY}", []
+        for pack, f in fired:
+            if f.kind == "ask" and [f"{pack}/{f.rule}", what] not in s["agreed"]:
+                if self.ask is None:
+                    self._record(action, what, pack, f, "refused, nobody was there to ask")
+                    self.tell(f"rule {f.rule}: refused, because nobody is here to answer  {' '.join(what.split())[:100]}")
+                    return f"The rule {f.rule} asks the user first, and nobody is here to answer: {f.say} {ANYWAY}", []
+                part = ", ".join(dict.fromkeys(str(b[-1]) for b in f.because if b[0].startswith("command.") and len(str(b[-1])) < 100))
+                if not self.ask(what, f"{f.say} ({part})" if part and part != what else f.say):
+                    self._record(action, what, pack, f, "refused by you")
+                    return f"The user was asked and said no: {f.say} {ANYWAY}", []
+                self._record(action, what, pack, f, "allowed by you")
+                s["agreed"].append([f"{pack}/{f.rule}", what])
+        notes = []
+        for pack, f in fired:
+            if f.kind == "remind" and f"{pack}/{f.rule}" not in s["reminded"]:
+                s["reminded"].append(f"{pack}/{f.rule}")
+                self._record(action, what, pack, f, "reminded")
+                notes.append(f"Reminder by the rule {f.rule}: {f.say}")
+        return "", notes
+
+    # what an agent does
+
+    def begin(self) -> None:
+        """keeps the state of the files before the first command"""
+        if self.watch_files:
+            with self._state() as s:
+                if not s["tree"]:
+                    s["tree"] = self.marks.take()
+
+    def before(self, command: str) -> tuple[str, str]:
+        """(why the command does not run, or nothing; what the agent is reminded of)"""
+        if "command" not in self.about:
+            return "", ""
+        got = read(command, self.folder)
+        with self._state() as s:
+            facts = [("command.text", command), *(("command.runs", x) for x in got.runs), *(("command.names", x) for x in got.names), *self._known(s)]
+            why, notes = self._speak(s, "command", command, facts)
+            return why, "\n".join(notes)
+
+    def after(self, command: str, code: int) -> str:
+        """what the agent hears after a command, for example that a file was put back"""
+        with self._state() as s:
+            runs = read(command, self.folder).runs if self.facts & {"did", "passed"} else []
+            s["did"] = list(dict.fromkeys([*s["did"], *runs]))[-3000:]
+            told = self._files(s)
+            if code == 0:
+                s["passed"] = list(dict.fromkeys([*s["passed"], *runs]))[-3000:]
+            return told
+
+    def _files(self, s: dict[str, Any]) -> str:
+        if not self.watch_files:
+            return ""
+        try:
+            now = self.marks.take()
+            changes = self.marks.changed(s["tree"], now) if s["tree"] else []
+        except NoMark as exc:
+            self.tell(f"The files could not be checked: {exc}")
+            return ""
+        told, back = [], []
+        for sort, name in changes:
+            why, notes = self.file(s, name, new=sort == "A", deleted=sort == "D")
+            told += notes
+            if why:
+                back.append((sort, name))
+                told.append(f"HX has put {name} back as it was. {why}")
+        if back:
+            self.marks.put_back(s["tree"], back, keep=self.home / "put-back")
+            now = self.marks.take()
+        kept = [name for change in changes if change not in back for name in change[1:]]
+        if kept:
+            s["changed"], s["passed"] = list(dict.fromkeys([*s["changed"], *kept]))[-5000:], []
+        s["tree"] = now
+        return "\n".join(told)
+
+    def file(self, s: dict[str, Any], name: str, *, new: bool = False, deleted: bool = False) -> tuple[str, list[str]]:
+        if "edit" not in self.about:
+            return "", []
+        facts = [("file", name), ("file.path", name, name), *[("file.new", name)] * new, *[("file.deleted", name)] * deleted, *self._known(s)]
+        return self._speak(s, "edit", f"{'delete' if deleted else 'create' if new else 'change'} {name}", facts)
+
+    def edit(self, name: str) -> tuple[str, str]:
+        """before a program writes a file with a tool of its own"""
+        with self._state() as s:
+            why, notes = self.file(s, name, new=not (self.folder / name).exists())
+            return why, "\n".join(notes)
+
+    def ending(self) -> str:
+        """why the work cannot end yet, or nothing"""
+        if "finish" not in self.about:
+            return ""
+        with self._state() as s:
+            why, notes = self._speak(s, "finish", "end the work", self._known(s))
+            if why:
+                rule = why.split(":")[0]
+                s["refused"][rule] = s["refused"].get(rule, 0) + 1
+                if s["refused"][rule] > MOST_REFUSALS:
+                    self.tell("The work ends although a rule is not met. See decisions.jsonl.")
+                    return ""
+                return why.replace(ANYWAY, "Do what is missing, then end again.")
+            return "\n".join(notes)
+
+    # a program whose commands HX cannot see one by one
+
+    def whole_run(self) -> str:
+        """checks the files that a whole run has left behind"""
+        with self._state() as s:
+            return self._files(s)
+
+    def decisions(self) -> list[dict[str, Any]]:
+        try:
+            return [json.loads(line) for line in (self.home / "decisions.jsonl").read_text(encoding="utf-8").splitlines()]
+        except OSError:
+            return []

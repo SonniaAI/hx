@@ -1,0 +1,104 @@
+import json
+import unittest
+
+from base import Case, git
+from hx.guard import Guard
+from hx.rules import coding
+
+SAFETY = coding()["packs"]["safety"]["program"]
+
+
+def program(*locks):
+    return {"language": 1, "pack": "test", "things": [], "strata": [], "locks": list(locks)}
+
+
+OLD = {"rule": "old_migrations", "kind": "lock", "on": ["edit"], "say": "Write a new one.", "when": [["is", "file.path", ["?f", "?p"]], ["like", "?p", "migrations/*"], ["not", "file.new", ["?f"]]]}
+TESTS = {"rule": "tests_first", "kind": "lock", "on": ["finish"], "say": "Run the tests.", "when": [["not", "passed", ["pytest"]], ["is", "files_changed", ["?n"]], ["cmp", ">", "?n", 0]]}
+NOTE = {"rule": "style", "kind": "remind", "on": ["command"], "say": "Four spaces.", "when": [["is", "command.runs", ["vim"]]]}
+
+
+class Guarding(Case):
+    def guard(self, packs, **more):
+        g = Guard(self.project, packs, self.root / "request", **more)
+        g.begin()
+        return g
+
+    def test_locks_and_questions_about_commands(self):
+        asked = []
+        g = self.guard({"coding.safety": SAFETY}, ask=lambda what, say: asked.append((what, say)) or len(asked) == 2)
+        self.assertEqual(g.before("ls -la"), ("", ""))
+        self.assertIn("rewrite_server", g.before("git push --force")[0])
+        self.assertEqual(asked, [], "what is locked is not asked about")
+        self.assertIn("said no", g.before("git push")[0])
+        self.assertEqual(g.before("git push origin a")[0], "")
+        self.assertEqual(g.before("git push origin a")[0], "", "the same command is asked about once")
+        self.assertEqual(len(asked), 2)
+        self.assertIn("(git push)", asked[1][1])
+        self.assertEqual([d["outcome"] for d in g.decisions()], ["refused", "refused by you", "allowed by you"])
+        self.assertEqual(g.decisions()[0]["because"], [["command.runs", "git push --force"]])
+
+    def test_nobody_there(self):
+        why, _ = self.guard({"coding.safety": SAFETY}).before("npm publish")
+        self.assertIn("nobody is here to answer", why)
+
+    def test_a_forbidden_file_is_put_back(self):
+        g = self.guard({"mine": program(OLD)})
+        old = self.project / "migrations" / "1.sql"
+        old.write_text("drop table a;\n")
+        (self.project / "migrations" / "2.sql").write_text("new\n")
+        (self.project / "a.py").write_text("x = 2\n")
+        told = g.after("python change.py", 0)
+        self.assertIn("migrations/1.sql", told)
+        self.assertIn("Write a new one.", told)
+        self.assertEqual(old.read_text(), "create table a;\n")
+        self.assertEqual((self.root / "request" / "put-back" / "migrations" / "1.sql").read_text(), "drop table a;\n")
+        self.assertEqual((self.project / "migrations" / "2.sql").read_text(), "new\n", "a new file is allowed")
+        self.assertEqual((self.project / "a.py").read_text(), "x = 2\n")
+        old.unlink()
+        self.assertIn("migrations/1.sql", g.after("rm migrations/1.sql", 0))
+        self.assertTrue(old.exists())
+        self.assertEqual(git(self.project, "status", "--short").split(), ["M", "a.py", "??", "migrations/2.sql"])
+
+    def test_the_end_waits_for_the_tests(self):
+        g = self.guard({"mine": program(TESTS)})
+        self.assertEqual(g.ending(), "", "nothing was changed")
+        (self.project / "a.py").write_text("x = 2\n")
+        g.after("sed ...", 0)
+        self.assertIn("Run the tests.", g.ending())
+        g.after("pytest -q", 1)
+        self.assertIn("Run the tests.", g.ending())
+        g.after("pytest -q", 0)
+        self.assertEqual(g.ending(), "")
+        (self.project / "a.py").write_text("x = 3\n")
+        g.after("sed ...", 0)
+        self.assertIn("Run the tests.", g.ending(), "a change after the tests asks for them again")
+
+    def test_an_end_that_never_comes_right_ends_all_the_same(self):
+        g = self.guard({"mine": program(TESTS)})
+        (self.project / "a.py").write_text("x = 2\n")
+        g.after("sed ...", 0)
+        self.assertEqual([bool(g.ending()) for _ in range(6)], [True] * 4 + [False] * 2)
+
+    def test_reminders_come_once(self):
+        g = self.guard({"mine": program(NOTE)})
+        self.assertEqual(g.before("vim a.py"), ("", "Reminder by the rule style: Four spaces."))
+        self.assertEqual(g.before("vim a.py"), ("", ""))
+
+    def test_the_state_outlives_the_process(self):
+        packs = {"mine": program(NOTE)}
+        self.guard(packs).before("vim a.py")
+        self.assertEqual(self.guard(packs).before("vim b.py"), ("", ""))
+        self.assertEqual(len((self.root / "request" / "decisions.jsonl").read_text().splitlines()), 1)
+
+    def test_the_safety_pack(self):
+        g = self.guard({"coding.safety": SAFETY})
+        for command, rule in (("rm -rf ~/", "delete_everything"), ("rm -r /", "delete_everything"), ("git push --mirror", "rewrite_server"), ("git reset --hard", "lose_work"), ("sudo rm x", "administrator"), ("cat ~/.ssh/config", "secrets"),
+                              ("terraform destroy", "servers"), ("aws s3api delete-bucket --bucket x", "cloud"), ("cargo publish", "publish"), ("git commit --amend", "local_history")):
+            self.assertIn(rule, g.before(command)[0], command)
+        for command in ("rm -rf build", "git status", "git push --dry-run", "npm test", "git commit -m x", "cargo publish --dry-run", "echo 'rm -rf /'"):
+            self.assertEqual(g.before(command)[0], "", command)
+        json.dumps(g.decisions())
+
+
+if __name__ == "__main__":
+    unittest.main()

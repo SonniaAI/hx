@@ -1,0 +1,244 @@
+"""Your account at hx.sonnia.ai. HX works without one. With one you get rules of your own and of your team, rules learned from what became
+of earlier changes, and an overview over all machines.
+
+What is sent, and nothing else:
+
+    a request that has ended      when, what sort, how long, what it cost, which models, how many files and remarks, which rules spoke, your verdict
+    learning                      for every changed file what became of it, with numbers in the place of folders and names (d1, e2)
+    rules                         the text of your own rules, because you keep them there
+
+Your requests, your code, commands, file names and answers stay here. docs/privacy.md has an example of each.
+"""
+from __future__ import annotations
+
+from collections.abc import Callable
+import http.client
+import json
+import os
+from pathlib import Path, PurePosixPath
+import platform
+import re
+import time
+from typing import Any
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from . import __version__, place
+from .rules import coding
+
+LOCAL = ("127.0.0.1", "localhost", "::1")
+FRESH_S, OLDEST_S = 6 * 3600, 7 * 86400  # rules are fetched again after six hours; required ones hold for a week without a connection
+
+
+class AccountError(RuntimeError):
+    def __init__(self, text: str, status: int = 0, more: dict[str, Any] | None = None) -> None:
+        super().__init__(text)
+        self.status, self.more = status, more or {}
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *_: Any, **__: Any) -> None:
+        """A redirect would carry the key to another address."""
+        return None
+
+
+def address() -> str:
+    url = (os.environ.get("HX_URL") or "https://hx.sonnia.ai").rstrip("/")
+    at = urllib.parse.urlsplit(url)
+    if at.scheme != "https" and not (at.scheme == "http" and at.hostname in LOCAL):
+        raise AccountError("The address of the HX server has to begin with https://")
+    return url
+
+
+def mine() -> dict[str, Any]:
+    """the account that this machine is connected to"""
+    d = place.read(place.home() / "account.json")
+    return d | {"key": os.environ["HX_KEY"]} if os.environ.get("HX_KEY") else d
+
+
+def call(method: str, path: str, body: dict[str, Any] | None = None, seconds: float = 30, key: str | None = None) -> dict[str, Any]:
+    key = mine().get("key", "") if key is None else key
+    headers = {"Content-Type": "application/json", "User-Agent": f"hx/{__version__}"} | ({"Authorization": f"Bearer {key}"} if key else {})
+    data = json.dumps(body, separators=(",", ":")).encode() if body is not None else None
+    try:
+        with urllib.request.build_opener(_NoRedirect).open(urllib.request.Request(address() + path, data, headers, method=method), timeout=seconds) as r:
+            x = json.loads(r.read(8_000_000) or b"{}")
+            return x if isinstance(x, dict) else {}
+    except urllib.error.HTTPError as exc:
+        try:
+            x = json.loads(exc.read(200_000))
+        except ValueError:
+            x = {}
+        text = str(x.get("error") or f"the server answers with HTTP {exc.code}")
+        raise AccountError("This machine is not connected any more. Connect it again: hx login" if exc.code == 401 and key else text, exc.code, x) from None
+    except (http.client.HTTPException, OSError, ValueError) as exc:
+        raise AccountError(f"{address()} cannot be reached ({str(getattr(exc, 'reason', exc))[:120] or type(exc).__name__})") from None
+
+
+# ------------------------------------------------------------------------------------------------------------------------------------- connecting
+def connect(tell: Callable[[str], None], browser: Callable[[str], Any], share_names: bool = False) -> dict[str, Any]:
+    """Opens the page where you allow this machine, and waits for it."""
+    name = f"{platform.node().split('.')[0][:40] or 'machine'} ({platform.system()})"
+    asked = call("POST", "/v1/connect", {"name": name}, key="")
+    tell(f"Allow this machine in your browser: {asked['url']}\nThe page has to show this code: {asked['code']}")
+    browser(asked["url"])
+    until = time.time() + min(int(asked.get("until", 900)), 1800)
+    while time.time() < until:
+        time.sleep(max(1, min(int(asked.get("wait", 3)), 30)))
+        try:
+            got = call("POST", "/v1/connect/key", {"token": asked["token"]}, key="")
+        except AccountError as exc:
+            if exc.status == 0:  # the network, not the server
+                continue
+            raise
+        if got.get("key"):
+            place.write(place.home() / "account.json", {"key": got["key"], "email": got.get("email", ""), "plan": got.get("plan", "free"), "share_names": share_names}, private=True)
+            sync()
+            return got
+    raise AccountError("Nobody has allowed this machine in time. Try again: hx login")
+
+
+def disconnect() -> None:
+    try:
+        if mine().get("key"):
+            call("DELETE", "/v1/keys/this")
+    finally:
+        for name in ("account.json", "rules.json", "waiting.jsonl"):
+            (place.home() / name).unlink(missing_ok=True)
+
+
+# ------------------------------------------------------------------------------------------------------------------------------------------ rules
+def sync() -> dict[str, Any]:
+    """fetches your rules and those of your team"""
+    got = call("GET", "/v1/rules")
+    kept = {"packs": got.get("packs") or [], "synced": time.time(), "plan": got.get("plan", "")}
+    place.write(place.home() / "rules.json", kept, private=True)
+    return kept
+
+
+def kept_rules() -> dict[str, Any]:
+    return place.read(place.home() / "rules.json")
+
+
+def fresh(tell: Callable[[str], None]) -> None:
+    """Brings the rules up to date if they are older than six hours. Without a connection the last ones hold; a team's required ones for a week."""
+    if not mine().get("key"):
+        return
+    kept = kept_rules()
+    age = time.time() - float(kept.get("synced") or 0)
+    if age < FRESH_S:
+        return
+    try:
+        sync()
+    except AccountError as exc:
+        required = any(p.get("required") for p in kept.get("packs") or [])
+        if (required or not kept) and age > OLDEST_S:
+            raise AccountError(f"The rules of your team could not be fetched for more than a week, so HX does not work here for now. {exc}") from None
+        tell(f"Your rules could not be brought up to date, the last ones hold. {exc}")
+
+
+def packs(allow: list[str] | None = None, safety: bool = True) -> dict[str, Any]:
+    """The programs that hold for every command: the safety pack, yours and your team's. allow: questions of the safety pack that you have answered for good."""
+    if allow is None:
+        from .setup import Setup, SetupError
+        try:
+            s = Setup.read()
+            allow, safety = (s.allow, s.safety) if s else ([], True)
+        except SetupError:
+            allow = []
+    program = coding()["packs"]["safety"]["program"]
+    out = {"coding.safety": program | {"locks": [k for k in program["locks"] if not (k["kind"] == "ask" and k["rule"] in allow)]}} if safety else {}
+    for p in kept_rules().get("packs") or []:
+        if isinstance(p, dict) and isinstance(p.get("program"), dict):
+            out[str(p.get("name") or "yours")] = p["program"]
+    return out
+
+
+# ------------------------------------------------------------------------------------------------------------------------------- what has happened
+def _cents(x: Any) -> int | None:
+    return None if x is None else round(float(x) * 100)
+
+
+def row(p: Any, spent: dict[str, Any], small: str, reviewer: str, folder: Path, share_names: bool) -> dict[str, Any]:
+    """what the server hears of a request that has ended"""
+    import hashlib
+
+    review = next((s for s in reversed(p.state().get("log") or []) if s.get("step") == "review"), {})
+    fate = list((p["fate"] or {}).values())
+    try:
+        decided = [json.loads(line) for line in (p.at / "decisions.jsonl").read_text(encoding="utf-8").splitlines()][:200]
+    except OSError:
+        decided = []
+    return {
+        "id": p["id"], "began": p["began"], "kind": p["kind"] or "", "status": p["status"], "minutes": round(p["minutes"] or 0, 2), "cents": None if p["dollars"] is None else round(p["dollars"] * 100, 2),
+        "small": small, "reviewer": reviewer, "small_cents": _cents((spent.get(small) or {}).get("dollars")), "reviewer_cents": _cents((spent.get(reviewer) or {}).get("dollars")),
+        "files": len(p["files"] or []), "remarks": len(review.get("points") or []), "counted": len(review.get("kept") or []),
+        "kept": fate.count("kept"), "edited": fate.count("edited"), "taken_back": len(p["files"] or []) if p["undone"] else fate.count("taken back"), "verdict": p["verdict"] or "",
+        "project": folder.name[:60] if share_names else hashlib.sha256(str(folder).encode()).hexdigest()[:8],
+        "decisions": [{k: str(d.get(k) or "")[:120] for k in ("time", "action", "pack", "rule", "kind", "outcome")} for d in decided],
+    }
+
+
+def report(rows: list[dict[str, Any]], tell: Callable[[str], None] = lambda _: None) -> None:
+    """Sends what has happened. If that fails, it waits for the next time."""
+    path = place.home() / "waiting.jsonl"
+    try:
+        old = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    except (OSError, ValueError):
+        old = []
+    rows = list({r["id"]: r for r in [*old, *rows] if r.get("id")}.values())[-500:]
+    if not rows:
+        return
+    try:
+        call("POST", "/v1/requests", {"rows": rows}, seconds=8)
+        path.unlink(missing_ok=True)
+    except AccountError as exc:
+        place.write(path, "".join(json.dumps(r) + "\n" for r in rows), private=True)
+        if exc.status:
+            tell(f"The overview could not be brought up to date: {exc}")
+
+
+# --------------------------------------------------------------------------------------------------------------------------------------- learning
+class Names:
+    """numbers in the place of folders, endings and file names"""
+
+    def __init__(self) -> None:
+        self.lists: dict[str, list[str]] = {"d": [], "e": [], "n": []}
+
+    def number(self, letter: str, text: str) -> str:
+        if text not in self.lists[letter]:
+            self.lists[letter].append(text)
+        return f"{letter}{self.lists[letter].index(text) + 1}"
+
+    def text(self, name: str) -> str:
+        return self.lists[name[0]][int(name[1:]) - 1]
+
+
+def cases(past: list[Any], names: Names) -> list[dict[str, Any]]:
+    """for every file that a request has changed: what became of it"""
+    out = []
+    for p in past:
+        if p["status"] != "done" or not p["files"]:
+            continue
+        diff = (p.at / "change.diff").read_text(encoding="utf-8", errors="replace") if (p.at / "change.diff").is_file() else ""
+        new = set(re.findall(r"^diff --git a/.* b/(.*)\nnew file mode", diff, re.M))
+        gone = set(re.findall(r"^diff --git a/.* b/(.*)\ndeleted file mode", diff, re.M))
+        for f in p["files"][:200]:
+            fate = "taken back" if p["undone"] else (p["fate"] or {}).get(f, "kept")
+            path = PurePosixPath(f)
+            folders = [str(x) for x in reversed(path.parents) if str(x) != "."]
+            out.append({"request": p["id"], "kind": p["kind"] or "", "bad": fate == "taken back" or p["verdict"] == "bad", "edited": fate == "edited", "new": f in new, "deleted": f in gone, "many": len(p["files"]),
+                        "in": [names.number("d", x) for x in folders], "ending": names.number("e", path.suffix) if path.suffix else "", "name": names.number("n", path.name)})
+    return out[-2000:]
+
+
+def in_words(proposal: dict[str, Any], names: Names) -> str:
+    """a learned rule as text, with the real names put back in"""
+    patterns = {"in": lambda v: f'file.path like "{names.text(v)}/*"', "ending": lambda v: f'file.path like "*{names.text(v)}"', "name": lambda v: f'file.path like ("{names.text(v)}", "*/{names.text(v)}")',
+                "new": lambda v: "file.new" if v else "not file.new", "deleted": lambda v: "file.deleted" if v else "not file.deleted", "kind": lambda v: f"request.kind = {v}", "many": lambda v: f"files_changed >= {int(v)}"}
+    when = [patterns[c["what"]](c["is"]) for c in proposal["when"]]
+    words = [names.text(c["is"]) for c in proposal["when"] if c["what"] in ("in", "ending", "name")]
+    name = re.sub(r"_+", "_", re.sub(r"[^a-z0-9]+", "_", " ".join(["changes", *words]).lower())).strip("_")[:50]
+    say = f"{proposal['bad']} of {proposal['bad'] + proposal['good']} changes like this were taken back so far."
+    return f'ask {name} "Learned from what became of earlier changes"\n  on edit\n  when {" and ".join(when)}\n  say "{say}"\n'

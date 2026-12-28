@@ -1,0 +1,119 @@
+import contextlib
+import io
+import json
+import os
+import unittest
+from unittest import mock
+
+from base import Case, Fake, bash, git
+from hx import cli, place
+from hx.setup import Setup, spec_of
+from test_agent import CHANGE, QUESTION, edits
+
+
+class Cli(Case):
+    def hx(self, *words: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                code = cli.main(list(words))
+            except SystemExit as exc:
+                code = exc.code if isinstance(exc.code, int) else 1
+        return code, out.getvalue(), err.getvalue()
+
+    def models(self, small, reviewer=None):
+        Setup(spec_of("chatgpt", "small"), spec_of("claude", "reviewer") if reviewer else None).write()
+        engines = iter([small, reviewer])
+        return mock.patch.object(cli, "engine", lambda spec, folder, tell=None: next(engines))
+
+    def test_what_is_a_command_and_what_a_request(self):
+        for words, wanted in ((["setup"], "setup"), (["setup", "--small", "muse"], "setup"), (["setup", "the", "database"], "request"), (["fix it"], "request"), ([], "request"), (["--undo"], "request"),
+                              (["rules"], "rules"), (["rules", "add", "x"], "rules"), (["check", "the", "tests"], "request"), (["check", "--base", "x"], "check"), (["login", "chatgpt"], "login"), (["learn"], "learn"), (["learn", "how", "it", "works"], "request")):
+            self.assertEqual(cli.words_of(words)[0], wanted, words)
+
+    def test_a_request_from_start_to_end(self):
+        with self.models(Fake(self.project, [CHANGE], [edits("x = 2\\n", "Made it two.")]), Fake(self.project, ['{"points": []}'], name="strong")):
+            code, out, err = self.hx("--folder", str(self.project), "Make x two")
+        self.assertEqual((code, out), (0, "Made it two.\n"), err)
+        self.assertIn("Changed: a.py", err)
+        self.assertIn("Nothing is committed", err)
+        code, out, _ = self.hx("--folder", str(self.project), "--list")
+        self.assertIn("Make x two", out)
+        code, out, _ = self.hx("--folder", str(self.project), "--undo")
+        self.assertEqual(out, "Put back: a.py\n")
+        self.assertIn("taken back", self.hx("--folder", str(self.project), "--list")[1])
+        self.assertEqual(self.hx("--folder", str(self.project), "--bad", "too many comments")[0], 0)
+        self.assertIn("too many comments", (self.project / ".hx/requests/notes.txt").read_text())
+
+    def test_a_commit_that_was_asked_for(self):
+        def commits(job):
+            bash(job, "echo 'x = 2' > a.py && git -c user.name=t -c user.email=t@e commit -qam two")
+            return "Committed."
+        with self.models(Fake(self.project, [CHANGE], [commits])):
+            _, _, err = self.hx("--folder", str(self.project), "Make x two and commit it")
+        self.assertIn("It is committed, as you asked", err)
+
+    def test_a_question(self):
+        with self.models(Fake(self.project, [QUESTION], lambda job: f"The {job.step} part names `value_{job.step}`.")):
+            code, out, err = self.hx("--folder", str(self.project), "What is x?")
+        self.assertEqual(out, "The explain part names `value_explain`.\n", err)
+
+    def test_what_goes_wrong_is_said(self):
+        self.assertIn("HX has found no model here", self.setup_without_models()[2])
+        self.assertIn("There is no folder", self.hx("--folder", str(self.root / "nothing"), "x")[2])
+        with self.models(Fake(self.project)):
+            code, _, err = self.hx("--folder", str(self.project), "x")
+        self.assertEqual(code, 2)
+        self.assertIn("no answer in this test", err)
+        self.assertIn("--resume", err)
+
+    def setup_without_models(self):
+        with mock.patch.object(cli, "suggestion", lambda: ("", "")):
+            return self.hx("setup")
+
+    def test_setup_from_the_command_line(self):
+        code, out, err = self.hx("setup", "--small", "muse/muse-ember-1.1:max", "--reviewer", "claude", "--allow", "push", "--hours", "1")
+        self.assertEqual(code, 0, err)
+        s = Setup.read()
+        self.assertEqual((s.small.engine, s.reviewer.model, s.allow, s.hours), ("muse", "claude-opus-5-6", ["push"], 1))
+        self.hx("setup", "--ask", "push", "--reviewer", "none")
+        self.assertEqual((Setup.read().allow, Setup.read().reviewer), ([], None))
+        self.assertIn("There is no question", self.hx("setup", "--allow", "rewrite_server")[2])
+        self.hx("setup", "--small", "my-model", "--small-provider", "openai-chat", "--small-base", "http://localhost:8000/v1", "--small-key-env", "MY_KEY")
+        self.assertEqual(Setup.read().small.options, {"provider": "openai-chat", "api_base": "http://localhost:8000/v1", "api_key_env": "MY_KEY"})
+
+    def test_the_rules_can_be_read(self):
+        _, out, _ = self.hx("rules")
+        self.assertIn("this is not allowed if the command runs “git push --force”", out)
+        _, out, _ = self.hx("rules", "code", "safety")
+        self.assertIn("lock rewrite_server", out)
+        self.assertNotIn("rule share_question", out)
+
+    def test_check_for_a_pull_request(self):
+        place.write(place.home() / "rules.json", {"packs": [{"name": "yours", "program": {"language": 1, "pack": "yours", "things": [], "strata": [], "locks": [
+            {"rule": "old", "kind": "lock", "on": ["edit"], "say": "Write a new one.", "when": [["is", "file.path", ["?f", "?p"]], ["like", "?p", "migrations/*"], ["not", "file.new", ["?f"]]]}]}}]})
+        git(self.project, "branch", "base")
+        (self.project / "a.py").write_text("x = 2\n")
+        git(self.project, "commit", "-qam", "fine")
+        code, out, _ = self.hx("check", "--base", "base", "--folder", str(self.project))
+        self.assertEqual((code, out), (0, "1 files against base: all keep to the rules\n"))
+        (self.project / "migrations/1.sql").write_text("changed\n")
+        git(self.project, "commit", "-qam", "not fine")
+        code, out, _ = self.hx("check", "--base", "base", "--folder", str(self.project))
+        self.assertEqual(code, 1)
+        self.assertIn("migrations/1.sql: Not allowed by the rule old: Write a new one.", out)
+        self.assertEqual((self.project / "migrations/1.sql").read_text(), "changed\n", "check changes nothing")
+
+    def test_two_at_once(self):
+        import fcntl
+        (self.project / ".hx").mkdir()
+        with open(self.project / ".hx" / "lock", "w") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            with self.models(Fake(self.project)):
+                self.assertIn("already at work", self.hx("--folder", str(self.project), "x")[2])
+
+
+if __name__ == "__main__":
+    os.environ.setdefault("PYTHONWARNINGS", "ignore")
+    json.dumps({})
+    unittest.main()

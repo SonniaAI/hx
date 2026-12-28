@@ -1,0 +1,85 @@
+# HX
+
+**A coding agent that lets a small model do the work, with rules you can read deciding around it.** HX runs on your machine, with the models you already have: your ChatGPT plan, Claude Code, Antigravity, Muse Code, or your own API keys.
+
+[Website](https://hx.sonnia.ai) · [Rules](docs/rules.md) · [Models and sign-ins](docs/models.md) · [What leaves your machine](docs/privacy.md)
+
+> Preview. The models run commands with your rights, and there is no sandbox. The safety rules below stop common mistakes, not a determined attacker. For code you do not trust, use a container or a virtual machine.
+
+## Install
+
+macOS and Linux (Windows: in WSL). You need git.
+
+```bash
+curl -LsSf https://hx.sonnia.ai/install.sh | sh
+```
+
+Or with [uv](https://docs.astral.sh/uv/):
+
+```bash
+uv tool install --python 3.12 git+https://github.com/arthur-drozdov/sonnia-hx
+```
+
+If you use the editor Helix, its command is called `hx` as well. Then call this one `sonnia-hx`.
+
+## First steps
+
+```bash
+hx login chatgpt        # or use what is signed in already: Claude Code, Antigravity, Muse Code, an API key
+hx setup                # which model does the work, and which one reviews it
+cd your/project
+hx                      # a conversation
+hx "why does the import fail when the file is empty?"
+hx "--dry-run should also skip the upload step"
+hx --undo               # takes the last change back
+```
+
+HX needs no account. Nothing is sent to us unless you connect one.
+
+## What it does
+
+1. **It finds out what you want.** A question about the code, a change to the project, or a job with a result that can be checked.
+2. **The small model works,** in the way that fits. A question is shared by three runs: one explains, one collects names and values, one tries things out. A job only ends when a command proves every requirement.
+3. **A strong model reads the result once.** Rules decide which of its remarks count, and the small model completes the work.
+4. **Rules watch every command.** Force pushes and deleting your home folder are refused. Pushing, publishing, deploying and throwing away uncommitted work ask you first.
+
+Which step comes next, which remark counts and when a job is done is never left to a model. It is written in [rules](docs/rules.md), and `hx rules` reads them out in English:
+
+> **push:** When the agent wants to run a command, you are asked first if the command runs "git push", unless the command runs "git push --dry-run" or "git push -n".
+
+## How well it works
+
+We measured the small model alone and with HX on tasks that nobody had tuned HX for:
+
+| Test | Small model alone | With HX |
+|---|---:|---:|
+| 65 questions about codebases, every point answered | 32.8% | **57.7%** |
+| 197 changes to real projects, could be merged as they were | 13.2% | **37.8%** |
+| 20 hard tasks in a terminal | 23.8% | **42.5%** |
+
+So look at every change before you merge it. These are our own tests and no official scores. The small model was GPT-6.1 Terra, GPT-6.2 Sol (low) or Muse Ember 1.1, the reviewer Claude Opus 5.6. They were made with the loop that HX used before it ran in FreeHand; a comparison of the two is under way. More on [hx.sonnia.ai](https://hx.sonnia.ai).
+
+## The same rules in your other agents
+
+```bash
+hx guard on             # FreeHand, Claude Code and Antigravity ask HX before a command runs or a file is changed
+hx guard off
+```
+
+## With an account
+
+The agent, the coding rules and the safety rules are free and stay on your machine. An account at [hx.sonnia.ai](https://hx.sonnia.ai) adds what needs a server: rules of your own (`hx rules add "never touch old migrations"`), rules learned from what became of earlier changes, an overview, and rules for a whole team, also in the CI (`hx check`).
+
+## Built on FreeHand
+
+HX runs its models in [FreeHand](https://github.com/microsoft/FreeHand) by Microsoft, an agent harness that leaves every decision to the model. That is right for frontier models; its authors write that smaller models do better in other harnesses. HX is the other half: the decisions that a small model gets wrong are made by rules. You can open every session of HX in FreeHand and go on there. HX is not affiliated with Microsoft.
+
+## Development
+
+```bash
+git clone https://github.com/arthur-drozdov/sonnia-hx && cd sonnia-hx
+uv venv && uv pip install -e .
+cd tests && ../.venv/bin/python -m unittest
+```
+
+Apache License 2.0. Questions and reports: [issues](https://github.com/arthur-drozdov/sonnia-hx/issues), or sonnia@sonnia.ai for anything about security.

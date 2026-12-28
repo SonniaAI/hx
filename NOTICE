@@ -1,0 +1,5 @@
+HX
+Copyright 2026 Sonnia AI Limited
+
+HX runs models in FreeHand (https://github.com/microsoft/FreeHand), Copyright (c) Microsoft Corporation, MIT License.
+FreeHand is installed as a dependency and is not part of this repository. HX is not affiliated with or endorsed by Microsoft.

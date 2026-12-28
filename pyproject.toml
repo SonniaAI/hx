@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sonnia-hx"
+dynamic = ["version"]
+description = "A coding agent: a small model does the work, rules that you can read decide around it. Runs on your machine with your own models."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "Sonnia AI Limited" }]
+keywords = ["agent", "coding-agent", "cli", "rules", "guardrails"]
+requires-python = ">=3.10"
+dependencies = ["freehand-ai>=0.2.1,<0.3"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Topic :: Software Development",
+]
+
+[project.urls]
+Homepage = "https://hx.sonnia.ai"
+Source = "https://github.com/arthur-drozdov/sonnia-hx"
+
+[project.scripts]
+hx = "hx.cli:main"
+sonnia-hx = "hx.cli:main"
+
+[tool.setuptools]
+packages = ["hx"]
+
+[tool.setuptools.dynamic]
+version = { attr = "hx.__version__" }
+
+[tool.setuptools.package-data]
+hx = ["texts/*.md", "packs/*.json"]

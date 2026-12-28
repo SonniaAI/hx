@@ -1,0 +1,296 @@
+"""What you do with the agent besides asking once: go on from what was said, take a change back, go on after a break, look back, say how it turned out.
+
+Everything lies in the folder of the project under .hx/requests, one folder for every request, in plain text:
+
+    request.json   what was asked, how it ended, what it cost, which files changed, what you said about it and what became of the files
+    answer.md      the whole answer        change.diff   what the request changed        yours.diff   what you changed in these files afterwards
+    state.json     where the request stands (for going on)       files.git   the files as they were (for taking back)
+    decisions.jsonl   what rules have refused, asked or reminded of
+
+notes.txt beside them holds what you have criticised. It goes along with every further request, and you can edit it.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import secrets
+import shutil
+import time
+from typing import Any, Callable
+
+from .agent import Coder, Outcome, shell
+from .guard import Ask, Guard
+from .marks import Marks, NoMark
+from .models import Engine, Used
+from .place import write
+
+KEEP = 10  # so many requests keep the files as they were
+
+
+def short(text: str, n: int) -> str:
+    text = " ".join(str(text).split())
+    return text if len(text) <= n else text[: n - 1] + "…"
+
+
+def duration(minutes: float, compact: bool = False) -> str:
+    if minutes < 1.5:
+        return f"{minutes * 60:.0f} " + ("sec" if compact else "seconds")
+    return f"{minutes:.0f} " + ("min" if compact else "minutes")
+
+
+def dollars(spent: dict[str, Used]) -> float | None:
+    """what the models have cost at list prices, or None if a price is not known"""
+    costs = [s.get("dollars") for s in spent.values()]
+    return None if None in costs else sum(costs)
+
+
+class Past:
+    """one request in its folder"""
+
+    def __init__(self, at: Path) -> None:
+        self.at = at
+        try:
+            self.data: dict[str, Any] = json.loads((at / "request.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            self.data = {}
+
+    def __getitem__(self, key: str) -> Any:
+        return self.data.get(key)
+
+    def put(self, **more: Any) -> None:
+        self.data |= more
+        write(self.at / "request.json", self.data)
+
+    def state(self) -> dict[str, Any]:
+        try:
+            return json.loads((self.at / "state.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+
+    def marks(self, folder: Path) -> tuple[Marks, str, str] | None:
+        """the files before and after"""
+        s, m = self.state(), Marks(folder, self.at)
+        return (m, s["start"], s["end"]) if s.get("start") and s.get("end") and m.git.is_dir() else None
+
+    def line(self) -> str:
+        cost = "" if self["dollars"] is None else f"${self['dollars']:.2f}"
+        mark = {"good": "good", "bad": "bad"}.get(self["verdict"] or "", "") or ("taken back" if self["undone"] else "") or {"done": ""}.get(self["status"], self["status"] or "?")
+        return f"{(self['began'] or '')[:16].replace('T', ' '):16}  {self['kind'] or '?':8}  {duration(self['minutes'] or 0, True):>7}  {cost:>7}  {mark:11}  {short(self['request'] or '', 70)}"
+
+
+class Session:
+    def __init__(self, folder: Path, small: Engine, reviewer: Engine | None = None, *, packs: dict[str, Any] | None = None, note: str = "", hours: float = 2.5, tell: Callable[[str], None] | None = None,
+                 watch: Callable[[str, str], None] | None = None, ask: Ask | None = None, over: Callable[[Past, Coder], None] | None = None) -> None:
+        """packs: the rules that hold here (name -> program). ask: puts a question to you. over: hears of every request that has ended"""
+        self.folder, self.home, self.small, self.reviewer, self.packs = Path(folder).resolve(), Path(folder).resolve() / ".hx" / "requests", small, reviewer, packs or {}
+        self.note, self.hours, self.tell, self.watch, self.question, self.over = note, hours, tell or (lambda _: None), watch, ask, over or (lambda *_: None)
+        self.here: list[Path] = []  # the requests of this conversation
+        self.home.mkdir(parents=True, exist_ok=True)
+        if not (self.home.parent / ".gitignore").exists():  # what is in here belongs neither into git nor into the snapshots
+            write(self.home.parent / ".gitignore", "*\n")
+
+    # looking back
+
+    def past(self) -> list[Past]:
+        return [Past(p) for p in sorted(self.home.glob("[0-9]*")) if (p / "request.json").is_file()]
+
+    def notes(self) -> str:
+        try:
+            return (self.home / "notes.txt").read_text(encoding="utf-8").strip()
+        except OSError:
+            return ""
+
+    def _before(self, requests: list[Past]) -> str:
+        if not requests:
+            return ""
+        told = [f"{n}. The user asked: {short(p['request'] or '', 1500)}\n   What came out: {short(p['answer'] or '(it broke off)', 1500)}" + (f"\n   Files changed then: {', '.join(p['files'][:30])}" if p["files"] else "")
+                + ("\n   The user has taken this change back." if p["undone"] else "") + (f"\n   The user said about it: {p['verdict']}. {p['said'] or ''}" if p["verdict"] else "") for n, p in enumerate(requests, 1)]
+        return "# Earlier in this conversation, in the same folder\n\n" + "\n".join(told)
+
+    # asking
+
+    def _coder(self, p: Past, before: str = "") -> Coder:
+        notes, coder = self.notes(), None
+        note = self.note + (("\n\n" if self.note else "") + "What the user has criticised about earlier work in this project, and does not want to say again:\n" + notes if notes else "")
+        guard = Guard(self.folder, self.packs, p.at, kind=p["kind"] or "", ask=self.question, cost=lambda: dollars(coder.spent) if coder else None, tell=self.tell) if self.packs else None
+        coder = Coder(self.folder, self.small, self.reviewer, home=p.at, guard=guard, note=note, before=before, hours=self.hours, tell=self.tell, watch=self.watch)
+        return coder
+
+    def ask(self, request: str, kind: str = "", follow: bool = False) -> tuple[Past, Outcome]:
+        """follow: the request goes on from the last one, also if that was in another conversation"""
+        self.fates()
+        requests = [p for p in map(Past, self.here[-3:]) if p.data] or (self.past()[-1:] if follow else [])
+        at = self.home / time.strftime("%Y%m%d-%H%M%S")
+        while at.exists():
+            at = at.with_name(at.name + "b")
+        at.mkdir(parents=True)
+        p = Past(at)
+        p.put(id=secrets.token_hex(8), head=self._head(), request=request, status="running", kind=kind, began=time.strftime("%Y-%m-%dT%H:%M:%S%z"), minutes=0, dollars=None, files=[], answer="", verdict="", said="")
+        self.here.append(at)
+        coder = self._coder(p, self._before(requests))
+        return p, self._run(p, coder, lambda: coder.run(request, kind))
+
+    def resume(self) -> tuple[Past, Outcome] | None:
+        """goes on with the last request if that broke off"""
+        last = (self.past() or [None])[-1]
+        if last is None or last["status"] == "done" or last["undone"] or not last.state():
+            return None
+        coder = self._coder(last)
+        return last, self._run(last, coder, coder.go_on)
+
+    def _run(self, p: Past, coder: Coder, work: Callable[[], Outcome]) -> Outcome:
+        began, status, spent = time.time(), "broken off", p["minutes"] or 0
+        try:
+            done = work()
+            status = "done"
+            write(p.at / "answer.md", done.text + "\n")
+            p.put(kind=done.kind, answer=done.short or done.text)
+            return done
+        except KeyboardInterrupt:
+            status = "stopped"
+            raise
+        except Exception as exc:
+            p.put(why=short(str(exc), 400))
+            raise
+        finally:
+            p.put(status=status, minutes=spent + (time.time() - began) / 60, dollars=dollars(coder.spent), committed=bool(p["head"]) and self._head() != p["head"])
+            self._changes(p)
+            for old in self.past()[:-KEEP]:
+                shutil.rmtree(old.at / "files.git", ignore_errors=True)
+            self.over(p, coder)
+
+    def _head(self) -> str:
+        out, code = shell(self.folder, "git -c safe.directory='*' rev-parse -q --verify HEAD 2>/dev/null", 30)
+        return "" if code else out.strip()
+
+    def _changes(self, p: Past) -> None:
+        try:
+            if m := p.marks(self.folder):
+                marks, start, end = m
+                p.put(files=[name for _, name in marks.changed(start, end)])
+                if p["files"]:
+                    write(p.at / "change.diff", marks.diff(start, end, "--binary") + "\n")
+        except NoMark:
+            pass
+
+    # taking back, and what became of a change
+
+    def undo(self, force: bool = False) -> tuple[list[str], list[str]]:
+        """Puts the files of the last request that changed something back: (files put back, files that somebody has changed since). With the latter nothing is done, unless force."""
+        for p in reversed(self.past()):
+            if p["files"] and not p["undone"]:
+                if not (m := p.marks(self.folder)):
+                    break
+                marks, start, end = m
+                since = marks.since(end, p["files"])
+                if since and not force:
+                    return [], since
+                p.put(undone=True)
+                back = marks.put_back(start, marks.changed(start, end), p.at / "undone")
+                self.over(p, None)  # type: ignore[arg-type]
+                return back, since
+        return [], []
+
+    def fates(self) -> None:
+        """What became of earlier changes says more about them than any question to you: are the files as HX left them, changed further, or as they were before?"""
+        later: set[str] = set()
+        for p in reversed(self.past()[-6:]):
+            files = [f for f in p["files"] or [] if f not in later]
+            later |= set(p["files"] or [])
+            try:
+                if p["status"] != "done" or not files or p["undone"] or not (m := p.marks(self.folder)):
+                    continue
+                marks, start, end = m
+                other = marks.since(end, files)
+                back = [f for f in other if f not in marks.since(start, files)] if other else []
+                edited = [f for f in other if f not in back]
+                p.put(fate={f: "taken back" if f in back else "edited" if f in edited else "kept" for f in files})
+                if edited:
+                    write(p.at / "yours.diff", marks.diff(end, marks.take(), paths=edited) + "\n")
+            except NoMark:
+                continue
+
+    def judge(self, verdict: str, why: str = "") -> Past | None:
+        """good or bad. What was wrong is kept as a note for every further request in this project."""
+        done = [p for p in self.past() if p["status"] == "done"]
+        if not done:
+            return None
+        done[-1].put(verdict=verdict, said=why)
+        if verdict == "bad" and why:
+            with open(self.home / "notes.txt", "a", encoding="utf-8") as f:
+                f.write(f"- {short(why, 600)}\n")
+        self.over(done[-1], None)  # type: ignore[arg-type]
+        return done[-1]
+
+
+HELP = """  /undo            puts the files of the last change back      /undo!  also if you have changed them since
+  /good  /bad WHY  how the last one turned out. What you criticise goes along with every further request
+  /list            what has been asked in this folder          /all    the whole last answer
+  /resume          goes on with a request that broke off       /new    forget what was said in this conversation
+  /rules           the rules that hold here                    /quit"""
+
+
+def report(p: Past, done: Outcome, plan: str = "") -> list[str]:
+    """the lines under an answer"""
+    out = []
+    if p["files"]:
+        out.append(f"Changed: {', '.join(p['files'][:12])}{' …' if len(p['files']) > 12 else ''}. " + ("It is committed, as you asked." if p["committed"] else "Nothing is committed."))
+    if any(s.get("step") == "review" and not s.get("answered") for s in done.steps):
+        out.append("The reviewer did not answer, so nobody has read this change.")
+    if len(done.text) > len(done.short or done.text) + 200:
+        out.append(f"More (all names and values, and what was tried): {p.at / 'answer.md'}")
+    cost = f", ${p['dollars']:.2f}" + (f" at list prices ({plan})" if plan else "") if p["dollars"] is not None else ""
+    out.append(f"A {done.kind}, " + duration(p["minutes"]) + cost + f". Everything the models did: {p.at}")
+    return out
+
+
+def talk(s: Session, tell: Callable[[str], None], rules: Callable[[], str] = lambda: "", plan: str = "", show: Callable[[str], None] = print, read: Callable[[str], str] = input) -> int:
+    """A conversation at the terminal. Each request goes on from the last ones."""
+    tell("Ask about the code here, order a change, or give a job. /help shows the commands.")
+    while True:
+        try:
+            line = read("\nhx> ").strip()
+            while line.endswith("\\"):
+                line = line[:-1] + "\n" + read("... ")
+        except EOFError:
+            return 0
+        except KeyboardInterrupt:
+            tell("")
+            continue
+        word, _, rest = line.partition(" ")
+        try:
+            if not line:
+                continue
+            if word in ("/quit", "/exit", "/q"):
+                return 0
+            if word == "/help":
+                tell(HELP)
+            elif word == "/list":
+                tell("\n".join(p.line() for p in s.past()[-20:]) or "Nothing so far.")
+            elif word == "/rules":
+                tell(rules())
+            elif word in ("/undo", "/undo!"):
+                back, since = s.undo(word.endswith("!"))
+                tell(f"Put back: {', '.join(back)}" if back else f"You have changed these since: {', '.join(since)}. /undo! puts them back all the same." if since else "There is nothing to put back.")
+            elif word in ("/good", "/bad"):
+                p = s.judge(word[1:], rest.strip())
+                tell(f"Kept: {word[1:]}." if p else "There is no finished request.")
+            elif word == "/all":
+                show((s.past()[-1].at / "answer.md").read_text(encoding="utf-8") if s.past() else "")
+            elif word == "/new":
+                s.here = []
+                tell("A new conversation.")
+            elif word.startswith("/") and word != "/resume":
+                tell("There is no such command. /help shows them.")
+            else:
+                got = s.resume() if word == "/resume" else s.ask(line)
+                if got is None:
+                    tell("Nothing has broken off.")
+                    continue
+                show(got[1].short or got[1].text)
+                for x in report(*got, plan):
+                    tell(x)
+        except KeyboardInterrupt:
+            tell("\nStopped. /undo takes back what was changed so far, /resume goes on.")
+        except Exception as exc:  # noqa: BLE001  a conversation goes on
+            tell(f"It broke off: {exc}\nWhat was done so far is in the folder. /resume goes on from the last finished step, /undo takes it back.")
