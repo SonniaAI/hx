@@ -2,7 +2,7 @@
 
 **A coding agent that lets a small model do the work, with rules you can read deciding around it.** HX runs on your machine, with the models you already have: your ChatGPT plan, Claude Code, Antigravity, Muse Code, or your own API keys.
 
-[Website](https://hx.sonnia.ai) · [Rules](docs/rules.md) · [Models and sign-ins](docs/models.md) · [What leaves your machine](docs/privacy.md)
+[Website](https://hx.sonnia.ai) · [Rules](docs/rules.md) · [Gateway](docs/gateway.md) · [Models and sign-ins](docs/models.md) · [What leaves your machine](docs/privacy.md)
 
 > Preview. The models run commands with your rights, and there is no sandbox. The safety rules below stop common mistakes, not a determined attacker. For code you do not trust, use a container or a virtual machine.
 
@@ -72,6 +72,20 @@ hx guard off
 ```
 
 In Claude Code and Codex this includes the end of the work, for example "`npm test` must pass before finishing". Codex runs new hooks only once you trust them: type `/hooks` there.
+
+## Guardrails for your company's tools
+
+An agent that refunds orders or sends e-mails works with tools that speak MCP. `hx gateway` stands in front of them and holds every call to your rules:
+
+> Never call `refund_order` if the amount is more than 500, because larger refunds need a person.
+
+```bash
+hx gateway add shop -- npx shop-mcp
+hx gateway tools        # what rules can say about each tool
+hx gateway on
+```
+
+More in [Guardrails in front of your company's tools](docs/gateway.md). Rules of your own need an account.
 
 ## With an account
 

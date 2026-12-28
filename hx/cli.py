@@ -10,6 +10,7 @@
     hx rules                the rules that hold here, in plain English
     hx guard on             the same rules hold in FreeHand, Claude Code, Codex and Antigravity
     hx trial                does a small model with HX do as well as what you use today? On past changes of this project
+    hx gateway              the same rules in front of the tools of your company (MCP servers)
     hx check                do the changes of this branch keep to the rules? For your CI
     hx login                connects this machine to your account (rules of your own, learning, overview). Not needed
 """
@@ -27,7 +28,7 @@ import sys
 import threading
 from typing import Any
 
-from . import __version__, account, hook, place, session
+from . import __version__, account, gateway_cli, hook, place, session
 from .models import ENGINES, Spec, Stopped, Trouble, engine
 from .rules import coding, painted, questions, safety_question
 from .setup import OFFERS, Setup, SetupError, bash, ready, spec_of, suggestion
@@ -663,6 +664,8 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["hook"]:
         return hook.main(argv[1])
+    if argv[:1] == ["gateway"] and (len(argv) == 1 or argv[1] in gateway_cli.WHAT or argv[1][:1] == "-"):  # "gateway timeout in the proxy" is a request
+        return gateway_cli.main(argv[1:])
     if argv[:1] == ["freehand"]:
         return freehand(*argv[1:])
     if argv[:1] == ["help"]:

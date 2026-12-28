@@ -113,6 +113,10 @@ A text of rules is a Markdown file. Headings are names, and a heading can stand 
 
 Before rules hold, they are checked against each other: a rule that can never speak, one that another one makes superfluous, a question about something that is refused anyway, two answers at once. Every message names the line.
 
+## Tools of your company
+
+Rules can also speak about tools that are not commands: “Never call `refund_order` if the amount is more than 500.” The words come from the tools that stand behind `hx gateway`; `hx gateway tools` shows them.
+
 ## What rules cannot do
 
 A rule sees a command as it stands there. It does not see what a script does inside, or a command that is put together while it runs. Rules about files are the stronger ones: whatever changed the file, it is put back. Files that git ignores are not watched.

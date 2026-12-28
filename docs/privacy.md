@@ -31,6 +31,13 @@ What HX keeps lies in the folder of the project under `.hx/requests` and in `~/.
 
 **Your own rules**, as you write them, because you keep them there. A rule about `migrations/` says that you have such a folder.
 
-Never sent: what you ask, your code, commands, file names, answers, notes, keys, and anything that a model says.
+**If you use `hx gateway`**, how your tools are called and which arguments they take, because your rules are read with these words. No descriptions, no values, no addresses of servers:
+
+```json
+{"servers": {"shop": [{"name": "refund_order", "mark": "9f2c61d07ab3e845", "annotations": {"destructiveHint": true},
+ "inputSchema": {"type": "object", "properties": {"order_id": {"type": "string"}, "amount": {"type": "number"}}, "required": ["order_id"]}}]}}
+```
+
+Never sent: what you ask, your code, commands, the arguments of a call, file names, answers, notes, keys, and anything that a model says.
 
 If you delete your account at hx.sonnia.ai, all of it is deleted at once. The [privacy policy](https://hx.sonnia.ai/privacy/) says who is responsible and which rights you have.
