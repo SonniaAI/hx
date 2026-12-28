@@ -84,7 +84,7 @@ class Cli(Case):
 
     def test_the_rules_can_be_read(self):
         _, out, _ = self.hx("rules")
-        self.assertIn("## Pushing\nAsk before running `git push`, because this sends commits to a server.\n", out)
+        self.assertIn("## Pushing\nAsk before running `git push`,\n  because this publishes commits to a remote repository.\n", out)
         self.assertIn("The request is a question if", out)
         self.assertNotIn("\x1b", out, "colours are for people")
         _, out, _ = self.hx("rules", "show", "safety")

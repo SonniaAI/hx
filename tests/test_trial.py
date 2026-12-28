@@ -7,7 +7,7 @@ import unittest
 from unittest import mock
 
 from base import Case, Fake, git
-from hx import cli, history, place, proof, trial
+from hx import cli, history, models, place, proof, trial
 from hx.models import Spec, Trouble
 from hx.setup import Setup, spec_of
 import test_cli
@@ -264,9 +264,10 @@ class Models(Past):
     def setUp(self) -> None:
         super().setUp()
         self.runs, self.calls, self.how, self.wordings, self.dead, self.told, self.usual = [], [], {}, {}, False, [], None
-        patch = mock.patch.object(history, "public", lambda names: "")
-        patch.start()
-        self.addCleanup(patch.stop)
+        for what, name, stand in ((history, "public", lambda names: ""), (models.Claude, "there", lambda: True)):  # no question to the internet, and no other program is needed
+            patch = mock.patch.object(what, name, stand)
+            patch.start()
+            self.addCleanup(patch.stop)
 
     def begun(self, setup=None, **more) -> trial.Trial:
         setup = setup or Setup(Spec("freehand", "small"), Spec("claude", "strong"))

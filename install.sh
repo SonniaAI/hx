@@ -45,9 +45,10 @@ if [ -n "${UV_TOOL_BIN_DIR:-}" ] && [ "$UV_TOOL_BIN_DIR" = "$HOME/.hx/bin" ]; th
 fi
 
 echo
-echo "HX is installed. Next:"
+echo "HX is installed. To start:"
 case ":$PATH:" in *":$bin_dir:"*) ;; *) echo "  export PATH=\"$bin_dir:\$PATH\"     # and add this line to the startup file of your shell" ;; esac
 [ "$name" = hx ] || echo "  Another program is called hx here ($other), so this one is called sonnia-hx."
-echo "  $name login chatgpt     # or use Claude Code, Antigravity, Muse Code or an API key, if you are signed in there"
-echo "  $name setup"
-echo "  cd your/project && $name"
+echo "  cd your/project"
+echo "  $name"
+echo
+echo "HX uses the model providers that are signed in on this machine and offers a sign-in if it finds none."

@@ -281,7 +281,7 @@ class Asking(Interface):
 
     def test_a_locked_command_is_said_at_its_place(self):
         self.open({"bash": "git push --force"}, "I leave it to you.")
-        self.assertIn("Rewriting what others have", self.say("Hello there"))
+        self.assertIn("Force push", self.say("Hello there"))
 
 
 class Around(Interface):
@@ -380,7 +380,7 @@ say(type="result", subtype="success", result=" ".join(got), usage={}, total_cost
                 self.assertEqual(len(asked), 1, "a locked command is not asked about")
                 self.assertIn("Always allow this", asked[0]["questions"][0]["options"])
                 self.assertIn("rule “Pushing”", said)
-                self.assertIn("refused by the rule “Rewriting what others have”", said)
+                self.assertIn("refused by the rule “Force push”", said)
                 self.assertIn("exit 1", said)
 
     def test_a_question_from_a_hook_that_was_stopped_does_not_hold_up_the_next_one(self):

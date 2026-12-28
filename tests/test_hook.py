@@ -33,7 +33,7 @@ class Hooks(Case):
         got = self.claude("PreToolUse", "Bash", {"command": "git push --force"})["hookSpecificOutput"]
         self.assertEqual((got["permissionDecision"], got["hookEventName"]), ("deny", "PreToolUse"))
         got = self.claude("PreToolUse", "Bash", {"command": "git push"})["hookSpecificOutput"]
-        self.assertEqual((got["permissionDecision"], got["permissionDecisionReason"]), ("ask", "This sends commits to a server."), "Claude Code asks the user itself")
+        self.assertEqual((got["permissionDecision"], got["permissionDecisionReason"]), ("ask", "This publishes commits to a remote repository."), "Claude Code asks the user itself")
         got = self.claude("PreToolUse", "Edit", {"file_path": str(self.project / "migrations" / "1.sql")})["hookSpecificOutput"]
         self.assertIn("Write a new one.", got["permissionDecisionReason"])
         self.assertEqual(self.claude("PreToolUse", "Write", {"file_path": str(self.project / "migrations" / "2.sql")}), {})

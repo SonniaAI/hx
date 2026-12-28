@@ -91,7 +91,7 @@ class Accounts(Case):
         sent = json.dumps([r, account.cases(session.past(), names)])
         self.assertNotIn("secret", sent)
         self.assertNotIn('"project": "project"', sent)
-        self.assertEqual((r["files"], r["kept"], r["verdict"], r["decisions"][0]["rule"], r["small_cents"]), (1, 1, "bad", "Rewriting what others have", 2))
+        self.assertEqual((r["files"], r["kept"], r["verdict"], r["decisions"][0]["rule"], r["small_cents"]), (1, 1, "bad", "Force push", 2))
         self.assertEqual(account.cases(session.past(), names)[0]["in"], ["d1"])
         self.assertEqual(account.row(p, done.spent, "small", "strong", self.project, True)["project"], "project")
 

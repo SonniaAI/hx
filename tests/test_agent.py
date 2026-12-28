@@ -130,8 +130,8 @@ class Steps(Case):
         heard = []
         small = Fake(self.project, [CHANGE], [lambda job: heard.append(bash(job, "git push --force")) or "could not push"])
         p, _ = self.session(small).ask("x")
-        self.assertIn("Not allowed by the rule “Rewriting what others have”", heard[0])
-        self.assertEqual(json.loads((p.at / "decisions.jsonl").read_text())["rule"], "Rewriting what others have")
+        self.assertIn("Not allowed by the rule “Force push”", heard[0])
+        self.assertEqual(json.loads((p.at / "decisions.jsonl").read_text())["rule"], "Force push")
 
     def test_stopping(self):
         def stops(job):
