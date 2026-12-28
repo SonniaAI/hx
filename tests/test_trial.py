@@ -73,12 +73,12 @@ class Choosing(Past):
 
     def test_the_tests_say_whether_they_can_judge_it(self):
         why = {c.subject: history.fits(self.project, c, TEST, 60)[0] for c in history.changes(self.project)}
-        self.assertEqual(why, {"Add five (#5)": "", "Add quad (#4)": "", "Add triple (#3)": "", "Add double (#2)": "", "Half done": "its tests fail with the change as well", "Tidy up": "its tests pass without the change"})
+        self.assertEqual(why, {"Add five (#5)": "", "Add quad (#4)": "", "Add triple (#3)": "", "Add double (#2)": "", "Half done": "its tests fail with the change too", "Tidy up": "its tests pass without the change"})
 
     def test_a_test_that_comes_out_differently_each_time_judges_nothing(self):
         c = history.changes(self.project)[0]
         with mock.patch.object(history, "shell", side_effect=[("no", 1), ("yes", 0)]):
-            self.assertIn("differently each time", history.fits(self.project, c, TEST, 60)[0])
+            self.assertIn("flaky", history.fits(self.project, c, TEST, 60)[0])
         with mock.patch.object(history, "shell", side_effect=[("no", 1), ("no", 1), ("busy", 1), ("yes", 0)]):
             self.assertEqual(history.fits(self.project, c, TEST, 60)[0], "")
 
@@ -169,7 +169,7 @@ class Fresh(Past):
         self.assertNotIn(str(folder), os.environ["PATH"])
 
     def test_a_preparation_that_fails_is_said(self):
-        with self.assertRaisesRegex(history.NoTrial, "has failed in a fresh folder"):
+        with self.assertRaisesRegex(history.NoTrial, "failed in a clean checkout"):
             history.fresh(self.project, self.five, self.root / "fresh", "echo no network; false")
 
 
@@ -360,7 +360,7 @@ class Running(Models):
         page = t.report()
         self.assertIn("| HX (small, reviewed by strong) | 0 of 0 |", page)
         self.assertIn("counts neither as passed nor as failed", page)
-        self.assertIn("have not finished the same change yet", page)
+        self.assertIn("have not completed a common change yet", page)
         self.runs.clear()
         self.whole(changes=1)
         self.assertEqual(self.runs, [])
@@ -457,7 +457,7 @@ class Running(Models):
     def test_nothing_to_examine(self):
         with self.assertRaisesRegex(history.NoTrial, "No commit here changes both"):
             self.begun(since="2027-01-01").look()
-        with mock.patch.object(trial, "HOPELESS", 3), self.assertRaisesRegex(history.NoTrial, "None of the first 3 changes.*its tests fail with the change as well.*--prepare"):
+        with mock.patch.object(trial, "HOPELESS", 3), self.assertRaisesRegex(history.NoTrial, "None of the first 3 changes.*its tests fail with the change too.*--prepare"):
             self.begun(test="false").look()
 
     def test_money_and_models(self):
@@ -534,7 +534,7 @@ class Report(unittest.TestCase):
     def test_it_says_so_if_hx_is_worse(self):
         self.assertIn("HX did worse than the small model alone: 1 passed with HX and 3 with the small model alone", proof.comparison(self.about(), self.rows("+++-", "+---"), "small"))
         self.assertIn("in 3% of such trials, so it probably is none".replace("none", "one"), proof.comparison(self.about(), self.rows("++++++", "------"), "small"))
-        self.assertIn("They passed and failed on the same ones", proof.comparison(self.about(), self.rows("+-", "+-"), "small"))
+        self.assertIn("Both passed and failed on the same changes", proof.comparison(self.about(), self.rows("+-", "+-"), "small"))
         self.assertNotIn("same ones", proof.comparison(self.about(), self.rows("++", "++"), "small"))
 
     def test_what_so_many_changes_can_show(self):

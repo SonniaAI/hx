@@ -108,7 +108,7 @@ class Hooks(Case):
         (self.project / "migrations" / "1.sql").write_text("x\n")
         got = call("PostToolUse", "run_command", {"CommandLine": "sh x.sh"}, result="Command exited with code 0.")
         self.assertTrue(got["overwriteResult"].startswith("Command exited with code 0."))
-        self.assertIn("put migrations/1.sql back", got["overwriteResult"])
+        self.assertIn("reverted migrations/1.sql", got["overwriteResult"])
 
     def test_freehand(self):
         self.own_rules(self.LOCK)
@@ -121,7 +121,7 @@ class Hooks(Case):
         self.assertEqual(call("post_bash", "sh x.sh", exit_code=0)[0], 0)
         code, _, why = call("pre_bash", "ls")
         self.assertEqual(code, 1, "what happened is told at the next command")
-        self.assertIn("put migrations/1.sql back", why)
+        self.assertIn("reverted migrations/1.sql", why)
         self.assertEqual(call("pre_bash", "ls")[0], 0)
 
     def test_a_guard_that_breaks_opens_no_door(self):

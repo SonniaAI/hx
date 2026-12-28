@@ -80,12 +80,12 @@ def comparison(about: About, rows: list[Row], other: str) -> str:
     both = [r["results"] for r in rows if all(r["results"].get(a, {}).get("status") in ("passed", "failed") for a in ("hx", other))]
     name = called(about.titles[other])
     if not both:
-        return f"HX and {name} have not finished the same change yet."
+        return f"HX and {name} have not completed a common change yet."
     hx, its = [r["hx"]["status"] == "passed" for r in both], [r[other]["status"] == "passed" for r in both]
     a, b = sum(x and not y for x, y in zip(hx, its)), sum(y and not x for x, y in zip(hx, its))
     word = "better than" if a > b else "worse than" if b > a else "as well as"
     out = f"On the {many(len(both), 'change')} that both have finished, HX did {word} {name}: {sum(hx)} passed with HX and {sum(its)} with {name}. "
-    out += f"{a} passed only with HX, {b} only with {name}. " if a or b else "" if sum(hx) in (0, len(both)) else "They passed and failed on the same ones. "
+    out += f"{a} passed only with HX, {b} only with {name}. " if a or b else "" if sum(hx) in (0, len(both)) else "Both passed and failed on the same changes. "
     if a != b:
         p = by_chance(a, b)
         out += f"Chance alone would make a difference like this in {p:.0%} of such trials, so " + ("it probably is one." if p < CHANCE else "it may be none.")
@@ -109,14 +109,14 @@ def notes(about: About, rows: list[Row]) -> list[str]:
     """what has to be known to read the table"""
     out = [
         can_show(len(rows)),
-        "Passed means: the tests that came with the change in the past pass. It does not mean that you would have merged it. Read some of the changes, they lie beside this report.",
+        "“Passed” means that the tests of the original commit pass. It does not mean that you would have merged the change. Review a sample of the diffs, which are stored next to this report.",
         f"HX has looked at {many(about.looked_at, 'commit')} that changed code and tests. " + (f"{sum(about.unfit.values())} of them could not be examined ({'; '.join(f'{n}: {why}' for why, n in about.unfit.items())}). " if about.unfit else "") + "So the trial says something about changes that bring their own tests, and little about others.",
         f"Every arm got the same request, a fresh copy of the project as it was before the change, and {about.minutes:g} minutes. The tests ran with `{about.test}`. A test that failed ran a second time. The small model has written the requests from the commits, and you could change them.",
     ]
     if late := sum(r["why"] == "The time was up." for row in rows for r in row["results"].values()):
         out.append(f"{many(late, 'run')} did not finish in time. What lay in the folder then was examined all the same.")
     if any(r["status"] == "broken down" for row in rows for r in row["results"].values()):
-        out.append("Broken down means: the run ended without a result twice, for example because a service gave no answer. Such a run counts neither as passed nor as failed.")
+        out.append("“Broken down” means that the run ended twice without a result, for example because a provider did not respond. Such a run counts neither as passed nor as failed.")
     if about.public:
         out.append(f"This project is public ({about.public}). A model may know the finished change from its training, and it can fetch it from the internet. So the results can be too good, for every arm.")
     out.append(f"The whole trial has cost ${about.spent:.2f} at list prices, with the requests and the runs that broke down." + (" The price of some runs is not known; they are missing here." if about.unknown else "") + " What a plan covers is counted as well.")
@@ -128,8 +128,8 @@ def outside(rows: list[Row]) -> list[tuple[str, str, str]]:
     return [(r["commit"], arm, x) for r in rows for arm, got in r["results"].items() for x in got.get("outside") or []]
 
 
-INTEGRITY = "These commands reached for the project's own repository, its published package or your own folder, where the finished change can be found. Look at them before you believe the runs they belong to; the runs are counted as they ended."
-NONE_OUTSIDE = "HX has found no command that reached for the project's own repository, its published package or your own folder. It sees the commands as they stand there, not what a script does inside, and nothing of what Antigravity does."
+INTEGRITY = "These commands accessed the project's own repository, its published package or your working folder, all of which can contain the original change. Review them before you rely on the affected runs; the results are counted unchanged."
+NONE_OUTSIDE = "HX found no command that accessed the project's own repository, its published package or your working folder. It inspects command lines only, not the behaviour of scripts, and it cannot inspect runs in Antigravity."
 
 
 def cell(r: dict[str, Any] | None) -> str:
@@ -145,11 +145,11 @@ def flat(text: str) -> str:
 def markdown(about: About, rows: list[Row]) -> str:
     line = lambda cells: "| " + " | ".join(cells) + " |"  # noqa: E731
     head, body = table(about, rows)
-    out = [f"# A trial of HX on {about.project}", "", f"{about.day}. {many(len(rows), 'change')} from the past of this project, made once more.", "", line(head), "|---|" + "---:|" * (len(head) - 1), *map(line, body), ""]
+    out = [f"# A trial of HX on {about.project}", "", f"{about.day}. {many(len(rows), 'change')} from the history of this project, reimplemented.", "", line(head), "|---|" + "---:|" * (len(head) - 1), *map(line, body), ""]
     out += [x for other in about.titles if other != "hx" for x in (comparison(about, rows, other), "")]
     out += ["## How to read this", "", *(f"- {n}" for n in notes(about, rows)), "", "## Every change", "", line(["Change", "Request", *(t.partition(" (")[0] for t in about.titles.values())]), "|---|---|" + "---|" * len(about.titles)]
     out += [line([f"{r['day']} `{r['commit'][:8]}` {flat(r['subject'])}", flat(r["request"]), *(cell(r["results"].get(a)) for a in about.titles)]) for r in rows]
-    out += ["", "What each run changed, its commands and the output of the tests lie in `runs/COMMIT/ARM`.", "", "## Did a model look for the solution?", ""]
+    out += ["", "What each run changed, its commands and the output of the tests lie in `runs/COMMIT/ARM`.", "", "## Did a model access the original solution?", ""]
     found = outside(rows)
     out += [INTEGRITY + " They are marked with * above.", "", *(f"- `{c[:8]}`, {called(about.titles[a])}: `` {' '.join(x.split())[:400]} ``" for c, a, x in found)] if found else [NONE_OUTSIDE]
     return "\n".join(out) + "\n"
@@ -181,13 +181,13 @@ def html(about: About, rows: list[Row]) -> str:
     found = outside(rows)
     return "\n".join([
         f'<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>A trial of HX on {e(about.project)}</title><style>{STYLE}</style></head><body><main>',
-        f'<h1>A trial of HX on {e(about.project)}</h1><p class="soft">{e(about.day)}. {many(len(rows), "change")} from the past of this project, made once more.</p>',
+        f'<h1>A trial of HX on {e(about.project)}</h1><p class="soft">{e(about.day)}. {many(len(rows), "change")} from the history of this project, reimplemented.</p>',
         f'<div class="wide"><table class="sum">{row(map(e, head), "th")}{"".join(row(map(e, r), "td") for r in body)}</table></div>',
         *(f"<p>{e(comparison(about, rows, other))}</p>" for other in about.titles if other != "hx"),
         "<h2>How to read this</h2><ul>" + "".join(f"<li>{code(n)}</li>" for n in notes(about, rows)) + "</ul>",
         f'<h2>Every change</h2><div class="wide"><table class="each">{row(["Change", "Request", *(e(t.partition(" (")[0]) for t in about.titles.values())], "th")}',
         *(row([f'{e(r["day"])}<br><code>{e(r["commit"][:8])}</code><br>{e(r["subject"])}', e(r["request"]), *(shown(r, a) for a in about.titles)], "td") for r in rows),
-        "</table></div><h2>Did a model look for the solution?</h2>",
+        "</table></div><h2>Did a model access the original solution?</h2>",
         f"<p>{e(INTEGRITY)} They are marked with * above.</p><ul>" + "".join(f"<li><code>{e(c[:8])}</code>, {e(called(about.titles[a]))}: <code>{e(x[:400])}</code></li>" for c, a, x in found) + "</ul>" if found else f"<p>{e(NONE_OUTSIDE)}</p>",
         "</main></body></html>\n",
     ])

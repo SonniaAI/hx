@@ -60,7 +60,7 @@ def variables(names: list[str]) -> dict[str, str]:
     """the values of the variables that a server needs; they are only ever read here"""
     missing = [n for n in names if n not in os.environ]
     if missing:
-        raise Failed(f"it needs {', '.join(missing)}, and that is not set in the environment of the gateway")
+        raise Failed(f"it needs {', '.join(missing)}, which is not set in the environment of the gateway")
     return {n: os.environ[n] for n in names}
 
 
@@ -87,7 +87,7 @@ class Server:
         try:
             got = self.request("initialize", {"protocolVersion": VERSIONS[0], "capabilities": {}, "clientInfo": {"name": "hx-gateway", "version": __version__}}, seconds=seconds)
             if got.get("protocolVersion") not in VERSIONS:
-                raise Failed(f"it speaks the version {str(got.get('protocolVersion'))[:40]!r} of MCP, which HX does not know")
+                raise Failed(f"it uses the protocol version {str(got.get('protocolVersion'))[:40]!r} of MCP, which HX does not support")
             self.version = got["protocolVersion"]
             self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
         except BaseException:
@@ -113,7 +113,7 @@ class Server:
             raise Said(waits.answer["error"])
         result = waits.answer.get("result")
         if not isinstance(result, dict):
-            raise Failed("its answer is not one that MCP knows", sent=True)
+            raise Failed("its response is not valid MCP", sent=True)
         return result
 
     def cancel(self, number: int, reason: str) -> None:
@@ -153,7 +153,7 @@ class Server:
             cursor = got.get("nextCursor")
             if not cursor:
                 return out
-        raise Failed("its list of tools does not end")
+        raise Failed("the pagination of its tool list does not terminate")
 
 
 class Program(Server):
@@ -225,12 +225,12 @@ def fine_address(url: str) -> str:
         at = urllib.parse.urlsplit(url)
         host = at.hostname
     except ValueError:
-        return "This is not an address."
+        return "This is not a valid URL."
     if at.scheme != "https" and not (at.scheme == "http" and host in LOCAL):
-        return "The address of a server has to begin with https:// (http:// only for this machine)."
+        return "A server URL must begin with https:// (http:// is accepted only for localhost)."
     if at.username or at.password:
-        return "Leave the password out of the address. Name the variable that holds it: --bearer NAME"
-    return "" if host else "This is not an address."
+        return "The URL must not contain credentials. Name the environment variable that holds the token: --bearer NAME"
+    return "" if host else "This is not a valid URL."
 
 
 class Web(Server):
@@ -263,7 +263,7 @@ class Web(Server):
         try:
             self._post(message, waits)
             if waits:
-                waits.end(failed=Failed("it has ended the connection without an answer", sent=True))
+                waits.end(failed=Failed("it closed the connection without a response", sent=True))
         except (Failed, Said) as exc:
             if waits:
                 waits.end(failed=exc)
@@ -285,14 +285,14 @@ class Web(Server):
         except urllib.error.HTTPError as exc:
             if exc.code == 404 and self.session:
                 self.open = False
-                raise Failed("it has forgotten this session", again=True) from None
+                raise Failed("it no longer knows this session", again=True) from None
             try:
                 error = json.loads(exc.read(200_000)).get("error")
             except (OSError, ValueError, AttributeError):
                 error = None
             if isinstance(error, dict) and isinstance(error.get("code"), int):
                 raise Said(error) from None
-            why = "it does not accept the sign-in (HX passes on a token from a variable: --bearer NAME)" if exc.code in (401, 403) else f"it answers with HTTP {exc.code}"
+            why = "it rejected the credentials (to pass a token from an environment variable: --bearer NAME)" if exc.code in (401, 403) else f"it returned HTTP {exc.code}"
             raise Failed(why, sent=exc.code >= 500) from None
         except (http.client.HTTPException, OSError, ValueError) as exc:
             reason = getattr(exc, "reason", exc)

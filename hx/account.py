@@ -48,7 +48,7 @@ def address() -> str:
     url = (os.environ.get("HX_URL") or "https://hx.sonnia.ai").rstrip("/")
     at = urllib.parse.urlsplit(url)
     if at.scheme != "https" and not (at.scheme == "http" and at.hostname in LOCAL):
-        raise AccountError("The address of the HX server has to begin with https://")
+        raise AccountError("The URL of the HX server must begin with https://")
     return url
 
 
@@ -71,8 +71,8 @@ def call(method: str, path: str, body: dict[str, Any] | None = None, seconds: fl
             x = json.loads(exc.read(200_000))
         except ValueError:
             x = {}
-        text = str(x.get("error") or f"the server answers with HTTP {exc.code}")
-        raise AccountError("This machine is not connected any more. Connect it again: hx login" if exc.code == 401 and key else text, exc.code, x) from None
+        text = str(x.get("error") or f"the server returned HTTP {exc.code}")
+        raise AccountError("This machine is no longer connected to an account. Reconnect it: hx login" if exc.code == 401 and key else text, exc.code, x) from None
     except (http.client.HTTPException, OSError, ValueError) as exc:
         raise AccountError(f"{address()} cannot be reached ({str(getattr(exc, 'reason', exc))[:120] or type(exc).__name__})") from None
 
@@ -82,7 +82,7 @@ def connect(tell: Callable[[str], None], browser: Callable[[str], Any], share_na
     """Opens the page where you allow this machine, and waits for it."""
     name = f"{platform.node().split('.')[0][:40] or 'machine'} ({platform.system()})"
     asked = call("POST", "/v1/connect", {"name": name}, key="")
-    tell(f"Allow this machine in your browser: {asked['url']}\nThe page has to show this code: {asked['code']}")
+    tell(f"Allow this machine in your browser: {asked['url']}\nCheck that the page shows this code: {asked['code']}")
     browser(asked["url"])
     until = time.time() + min(int(asked.get("until", 900)), 1800)
     while time.time() < until:
@@ -97,7 +97,7 @@ def connect(tell: Callable[[str], None], browser: Callable[[str], Any], share_na
             place.write(place.home() / "account.json", {"key": got["key"], "email": got.get("email", ""), "plan": got.get("plan", "free"), "share_names": share_names}, private=True)
             sync()
             return got
-    raise AccountError("Nobody has allowed this machine in time. Try again: hx login")
+    raise AccountError("The connection was not approved in time. Try again: hx login")
 
 
 def disconnect() -> None:
@@ -137,8 +137,8 @@ def fresh(tell: Callable[[str], None]) -> None:
     except AccountError as exc:
         required = any(p.get("required") for p in kept.get("packs") or [])
         if (required or not kept) and age > OLDEST_S:
-            raise AccountError(f"The rules of your team could not be fetched for more than a week, so HX does not work here for now. {exc}") from None
-        tell(f"Your rules could not be brought up to date, the last ones hold. {exc}")
+            raise AccountError(f"The rules of your team have not been updated for more than a week, so HX is blocked here until it can download them. {exc}") from None
+        tell(f"Your rules could not be updated; the previous version stays in force. {exc}")
 
 
 def packs(allow: list[str] | None = None, safety: bool = True) -> dict[str, Any]:
@@ -200,7 +200,7 @@ def report(rows: list[dict[str, Any]], tell: Callable[[str], None] = lambda _: N
     except AccountError as exc:
         place.write(path, "".join(json.dumps(r) + "\n" for r in rows), private=True)
         if exc.status:
-            tell(f"The overview could not be brought up to date: {exc}")
+            tell(f"The overview could not be updated: {exc}")
 
 
 # --------------------------------------------------------------------------------------------------------------------------------------- learning

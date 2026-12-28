@@ -113,7 +113,7 @@ def lay_out(project: Path, state: str, folder: Path, names: list[str] | None = N
         for name in names:
             path = folder / name
             if not path.parent.resolve().is_relative_to(folder.resolve()):
-                raise NoTrial(f"{name} would lie outside of the folder")
+                raise NoTrial(f"{name} would be outside the folder")
             if path.is_symlink() or path.is_file():
                 path.unlink()
         for name in (n for n in names if n in there):
@@ -137,7 +137,7 @@ def fresh(project: Path, state: str, folder: Path, prepare: str = "") -> None:
         with around(folder):
             out, code = shell(folder, prepare, 1800)
         if code:
-            raise NoTrial(f"`{prepare}` has failed in a fresh folder:\n{out[-1500:]}")
+            raise NoTrial(f"`{prepare}` failed in a clean checkout:\n{out[-1500:]}")
     else:
         bring_installed(project, folder)
 
@@ -274,10 +274,10 @@ def fits(project: Path, c: Change, command: str, seconds: int, prepare: str = ""
                 return "its tests pass without the change", out
             again, out = passes(folder, command, c.tests, seconds, 1)
             if again:
-                return "its tests come out differently each time", out
+                return "its tests are flaky", out
             lay_out(project, c.commit, folder, [*c.tests, *c.source, *c.other])
             good, out = passes(folder, command, c.tests, seconds)
-            return "" if good else "its tests fail with the change as well", out
+            return "" if good else "its tests fail with the change too", out
         except NoTrial as exc:
             return " ".join(str(exc).split())[:300], str(exc)
 

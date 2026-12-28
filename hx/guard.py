@@ -195,7 +195,7 @@ class Guard:
             now = self.marks.take()
             changes = self.marks.changed(s["tree"], now) if s["tree"] else []
         except NoMark as exc:
-            self.tell(f"The files could not be checked: {exc}")
+            self.tell(f"The changed files could not be checked: {exc}")
             return ""
         told, back = [], []
         for sort, name in changes:
@@ -203,7 +203,7 @@ class Guard:
             told += notes
             if why:
                 back.append((sort, name))
-                told.append(f"HX has put {name} back as it was. {why}")
+                told.append(f"HX reverted {name}. {why}")
         if back:
             self.marks.put_back(s["tree"], back, keep=self.home / "put-back")
             now = self.marks.take()

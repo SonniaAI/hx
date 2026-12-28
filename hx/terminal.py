@@ -288,6 +288,8 @@ class Terminal(ui.Interactive):
             return super().send(text, images)
         finally:
             self.now, self.form = "", None
+            self._wait_snapshot()  # a turn that was stopped has an end as well: without it, no other conversation in this folder could undo anything
+            self.finish_snapshot()
 
     def conduct(self, text: str, images: Any, on_cancel: Any) -> tuple[str, str]:
         from .cli import Wrong, only_one

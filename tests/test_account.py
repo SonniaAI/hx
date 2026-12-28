@@ -115,7 +115,7 @@ class Accounts(Case):
         said = []
         place.write(place.home() / "rules.json", kept | {"synced": time.time() - 86400})
         account.fresh(said.append)
-        self.assertIn("the last ones hold", said[0])
+        self.assertIn("the previous version stays in force", said[0])
         place.write(place.home() / "rules.json", kept | {"synced": time.time() - 8 * 86400})
         with self.assertRaises(AccountError):
             account.fresh(said.append)

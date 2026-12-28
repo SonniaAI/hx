@@ -56,7 +56,7 @@ def add(rest: list[str]) -> int:
             value = todo.pop(0) if todo else ""
             header, _, name = value.rpartition("=") if w == "--header" else ("", "", value)
             if not re.fullmatch(VARIABLE, name) or w == "--header" and not re.fullmatch(r"[A-Za-z0-9-]+", header):
-                return fail(f"{w} wants the name of a variable, not its value: HX does not write secrets into its files. For example: {w} {'X-Api-Key=SHOP_KEY' if w == '--header' else 'SHOP_TOKEN'}")
+                return fail(f"{w} expects the name of an environment variable, not its value, because HX does not store secrets in its configuration. Example: {w} {'X-Api-Key=SHOP_KEY' if w == '--header' else 'SHOP_TOKEN'}")
             if w == "--env":
                 new.setdefault("env", []).append(name)
             elif w == "--bearer":
@@ -69,28 +69,28 @@ def add(rest: list[str]) -> int:
         return fail("hx gateway add NAME -- COMMAND ARGS, or: hx gateway add NAME https://...")
     name = words[0]
     if not re.fullmatch(NAME, name):
-        return fail("The name of a server has small letters, digits, - and _, for example shop")
+        return fail("A server name consists of lowercase letters, digits, - and _, for example shop")
     there = gateway.servers()
     if name in there:
-        return fail(f"There is a server “{name}” already. Take it out first: hx gateway remove {name}")
+        return fail(f"A server named “{name}” already exists. Remove it first: hx gateway remove {name}")
     if command:
         if "bearer" in new or "headers" in new:
-            return fail("--bearer and --header are for servers on the web. A program gets its variables with --env NAME")
+            return fail("--bearer and --header apply to HTTP servers. Use --env NAME to pass variables to a local program")
         new |= {"command": command, "folder": os.getcwd()}
     else:
         why = mcp.fine_address(words[1])
         if why or "env" in new:
-            return fail(why or "--env is for a program. A server on the web gets its token with --bearer NAME")
+            return fail(why or "--env applies to local programs. Use --bearer NAME to pass a token to an HTTP server")
         new["url"] = words[1]
     place.write(gateway.path(), {"servers": there | {name: new}}, private=True)
     print(f"Added: {name}  {reached(new)}")
     b = look_at({name: new})[name]
     if b.trouble:
-        print(f"It cannot be used yet: {b.trouble}")
+        print(f"The server is not usable yet: {b.trouble}")
     else:
-        print(f"It has {len(b.tools)} tools. What rules can say about them: hx gateway tools {name}")
+        print(f"It has {len(b.tools)} tools. To list the vocabulary for rules: hx gateway tools {name}")
     on = [connect.places()[a][0] for a in connect.places() if connect.connected(a)]
-    print(f"{', '.join(on)} will see it after a new start." if on else "Now connect your agents: hx gateway on")
+    print(f"{', '.join(on)} loads it after a restart." if on else "Now connect your agents: hx gateway on")
     return 0
 
 
@@ -116,7 +116,7 @@ def show(rest: list[str]) -> int:
     for name, s in there.items():
         print(f"{name:14} {reached(s)}")
     if not there:
-        print("There is no server yet. hx gateway add NAME -- COMMAND ARGS")
+        print("No server is configured. Add one: hx gateway add NAME -- COMMAND ARGS")
     print()
     for agent, (title, _) in connect.places().items():
         print(f"{title:14} {'goes through the gateway' if connect.connected(agent) else 'does not use the gateway' if connect.used(agent) else 'not on this machine'}")
@@ -154,7 +154,7 @@ def tools(rest: list[str]) -> int:
         for b in behind.values():
             for t in b.tools:
                 print(f"{t.called}  ({b.name})")
-        print("\nRules about these tools, and the words for them, need an account: hx login")
+        print("\nRules for these tools and their vocabulary require an account: hx login")
         return 0
     for t in got.get("tools") or []:
         if t["server"] not in behind or wanted and t["server"] not in wanted and t["called"] not in wanted:
@@ -171,7 +171,7 @@ def tools(rest: list[str]) -> int:
 
 def looks(rows: list[dict[str, Any]]) -> None:
     if rows:
-        print("Until you have looked at these rules, only tools that read go through. Change the rules, or save them again as they are: hx rules edit")
+        print("Until you have reviewed these rules, the gateway passes only calls to read-only tools. Edit the rules, or save them unchanged to confirm them: hx rules edit")
         for r in rows:
             print(f"  {r['text']}\n      {r['why']}")
 
@@ -179,20 +179,20 @@ def looks(rows: list[dict[str, Any]]) -> None:
 def check(rest: list[str]) -> int:
     behind, got, of = sent(rest)
     if not account.mine().get("key"):
-        print("This machine has no account, so there are no rules for tools: every call goes through and is written down. hx login")
+        print("This machine is not connected to an account, so no rules for tools are in force. Every call is passed on and logged. To connect: hx login")
         return 1
     bad = any(b.trouble for b in behind.values()) or bool(got.get("look"))
     looks(got.get("look") or [])
     pack = next((p for p in account.kept_rules().get("packs") or [] if p.get("of") == of), None)
     if not pack:
-        print("There are no rules yet. What they can say: hx gateway tools")
+        print("No rules for tools are defined yet. To list their vocabulary: hx gateway tools")
         return int(bad)
     x = account.call("POST", "/v1/rules/check", {"text": pack.get("text") or "", "of": of})
     for f in x.get("findings") or []:
         print(f"{'line ' + str(f['line']) + ': ' if f.get('line') else ''}{f['text']}")
     bad = bad or not x.get("ok")
     n = sum(len(b.tools) for b in behind.values())
-    print("The rules need a look." if bad else f"The rules can be read, and they fit the {n} tools.")
+    print("The rules contain errors." if bad else f"The rules are valid and match the {n} tools.")
     for agent in connect.places():
         round_it(agent)
     return int(bad)
@@ -214,7 +214,7 @@ def waiting(rest: list[str]) -> int:
     calls = Waiting().list()
     for c in calls:
         tell_call(c)
-    print("\nhx gateway allow NUMBER, or refuse NUMBER" if calls else "No call waits for you.")
+    print("\nhx gateway allow NUMBER, or refuse NUMBER" if calls else "No call is waiting for approval.")
     return 0
 
 
@@ -224,16 +224,16 @@ def answer(rest: list[str], yes: bool) -> int:
         return fail("Which one? hx gateway waiting")
     c = next((c for c in Waiting().list() if c["number"] == int(rest[0])), None)
     if c is None:
-        return fail(f"No call waits under the number {rest[0]}: hx gateway waiting")
+        return fail(f"No waiting call has the number {rest[0]}: hx gateway waiting")
     if yes:
         if not (sys.stdin.isatty() and sys.stdout.isatty()):
-            return fail("A call can only be allowed at a terminal, by you and not by a program.")
+            return fail("A call can only be approved interactively in a terminal, not by a program.")
         tell_call(c)
         if input("Allow it once? [y/N] ").strip().lower() not in ("y", "yes", "j", "ja", "o", "oui", "s", "si", "sí"):
             print("It still waits.")
             return 1
     Waiting().answer(c["number"], yes)
-    print("Allowed once, for a day. Tell the agent to make the call again." if yes else "Refused.")
+    print("Approved for one call within the next 24 hours. Tell the agent to repeat the call." if yes else "Refused.")
     return 0
 
 
@@ -241,7 +241,7 @@ def answer(rest: list[str], yes: bool) -> int:
 def round_it(agent: str) -> None:
     names = connect.others(agent)
     if names and connect.connected(agent):
-        print(f"  {connect.places()[agent][0]} also reaches {', '.join(names)} without the gateway. No rule holds there. Add these servers to the gateway and take them out of {connect.places()[agent][1]}")
+        print(f"  {connect.places()[agent][0]} also reaches {', '.join(names)} directly, where no rule is enforced. Add these servers to the gateway and remove them from {connect.places()[agent][1]}")
 
 
 def switch(rest: list[str], on: bool) -> int:
@@ -250,13 +250,13 @@ def switch(rest: list[str], on: bool) -> int:
         return fail(f"hx gateway on | off, and if you like one of: {', '.join(known)}")
     there = gateway.servers()
     if on and not there:
-        return fail("There is no server yet. hx gateway add NAME -- COMMAND ARGS")
+        return fail("No server is configured. Add one: hx gateway add NAME -- COMMAND ARGS")
     for agent in rest or known:
         if rest or not on or connect.used(agent):
             if on or connect.connected(agent):
                 print(connect.switch(agent, on, there))
             round_it(agent)
     if on:
-        print("Start the agents again. Their settings are read when they start.")
+        print("Restart the agents: they read their configuration at startup.")
     return 0
 

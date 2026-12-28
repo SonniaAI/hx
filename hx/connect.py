@@ -46,7 +46,7 @@ def _json(old: str, on: bool, more: dict[str, Any]) -> str:
         raise Alone(f"it is not valid JSON ({exc})") from None
     there = d.get("mcpServers") or {}
     if "hx" in there and "gateway" not in (there["hx"].get("args") or []):
-        raise Alone("it has a server of its own with the name hx")
+        raise Alone("it already defines another server named hx")
     if on:
         d["mcpServers"] = there | {"hx": more | entry()}
     elif "hx" in there:
@@ -60,9 +60,9 @@ def _toml(old: str, on: bool, names: list[str]) -> str:
     """Python before 3.11 cannot read TOML, so the part of HX stands between two lines of its own at the end of the file"""
     rest = re.sub(rf"\n?{re.escape(BEGIN)}\n.*?{re.escape(END)}\n?", "", old, flags=re.S)
     if BEGIN in rest or END in rest:
-        raise Alone("the part of HX in it was changed by hand; take it out by hand")
+        raise Alone("the section written by HX was edited manually; remove it manually")
     if on and re.search(r"""^\s*\[\s*mcp_servers\s*\.\s*["']?hx["']?\s*[\].]""", rest, re.M):
-        raise Alone("it has a server of its own with the name hx")
+        raise Alone("it already defines another server named hx")
     if not on:
         return rest
     e = entry()
@@ -75,7 +75,7 @@ def _toml(old: str, on: bool, names: list[str]) -> str:
     except ImportError:
         pass
     except ValueError as exc:
-        raise Alone(f"it would not be valid TOML any more ({exc})") from None
+        raise Alone(f"the result would not be valid TOML ({exc})") from None
     return new
 
 

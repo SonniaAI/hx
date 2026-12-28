@@ -373,7 +373,7 @@ class Servers(Gateways):
     def test_one_on_the_web_that_refuses_the_token(self):
         os.environ["SHOP_TOKEN"] = "wrong"
         behind = gateway_cli.look_at({"shop": {"url": self.web(), "bearer": "SHOP_TOKEN"}})
-        self.assertIn("does not accept the sign-in", behind["shop"].trouble)
+        self.assertIn("rejected the credentials", behind["shop"].trouble)
 
 
 class Commands(Gateways):
@@ -385,7 +385,7 @@ class Commands(Gateways):
     def test_adding(self):
         code, text = self.run_("add", "shop", "--env", "SHOP_TOKEN", "--", *self.shop()["command"])
         self.assertEqual(code, 0)
-        self.assertIn("SHOP_TOKEN, and that is not set", text)
+        self.assertIn("SHOP_TOKEN, which is not set", text)
         self.assertEqual(self.run_("add", "shop", "--", "x")[0], 1, "there is one already")
         self.assertEqual(self.run_("remove", "shop")[0], 0)
         self.assertIn("It has 6 tools", self.run_("add", "shop", "--", *self.shop()["command"])[1])
@@ -411,7 +411,7 @@ class Commands(Gateways):
             path.write_text(old[agent])
         _, text = self.run_("on")
         self.assertEqual(text.count("goes through the gateway"), 3, text)
-        self.assertEqual(text.count("also reaches direct without the gateway"), 2)
+        self.assertEqual(text.count("also reaches direct directly, where no rule is enforced"), 2)
         self.run_("on")
         claude, codex, agy = (connect.places()[a][1] for a in ("claude", "codex", "antigravity"))
         d = json.loads(claude.read_text())

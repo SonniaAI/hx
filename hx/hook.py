@@ -340,7 +340,7 @@ def switch(agent: str, on: bool) -> str:
         os.replace(new, path)
     with contextlib.suppress(OSError):
         without_skill(agent)
-    return f"{title}: hooks {'installed' if on else 'removed'} ({path})" + ("\n  Codex runs new hooks only after you have trusted them: start codex, enter /hooks and trust the entries of HX." if on and agent == "codex" else "")
+    return f"{title}: hooks {'installed' if on else 'removed'} ({path})" + ("\n  Codex runs new hooks only after you have approved them: start codex, enter /hooks and trust the entries of HX." if on and agent == "codex" else "")
 
 
 def guarded(agent: str) -> bool:

@@ -112,17 +112,17 @@ def rules() -> list[Rules]:
     if files[0] is None and not os.environ.get("HX_KEY"):
         return []
     if files[1] is None or not isinstance(files[1].get("packs"), list):
-        raise Closed("the rules of your account have not been fetched yet. Try: hx rules sync")
+        raise Closed("the rules of your account have not been downloaded yet. Run: hx rules sync")
     out = []
     for p in files[1]["packs"]:
         try:
             if p.get("required") and time.time() - float(files[1].get("synced") or 0) > account.OLDEST_S:
-                raise Closed("the rules of your team could not be fetched for more than a week")
+                raise Closed("the rules of your team have not been updated for more than a week")
             used, about = spoken(p["program"])
             if "call" in about or p.get("look"):
                 out.append(Rules(str(p.get("name") or "yours"), p["program"], p.get("tools") or {}, p.get("look") or [], used))
         except (KeyError, TypeError, ValueError, AttributeError, IndexError):
-            raise Closed("a pack of rules is damaged. Try: hx rules sync") from None
+            raise Closed("a rule pack is corrupt. Run: hx rules sync") from None
     return out
 
 
@@ -215,7 +215,7 @@ class Behind:
             if mcp.usable(t) and t["name"] not in tools:
                 tools[t["name"]] = Tool(self.name, t["name"], t, described(t))
             else:
-                self.gateway.tell(f"{self.name}: a tool is left out, because its name or its description cannot be used: {str(t.get('name'))[:60]!r}")
+                self.gateway.tell(f"{self.name}: skipped a tool with an invalid name or description: {str(t.get('name'))[:60]!r}")
         self.tools = [*tools.values()]
 
     def dealt(self, upto: int) -> None:
@@ -301,7 +301,7 @@ class Gateway:
                 if account.mine().get("key"):
                     describe({b.name: [t.about for t in b.tools] for b in self.behind.values() if b.link})
             except account.AccountError as exc:
-                self.tell(f"The rules could not be brought up to date, the last ones hold. {exc}")
+                self.tell(f"The rules could not be updated; the previous version stays in force. {exc}")
 
     def changed(self) -> None:
         """tells the agent if its list of tools is not the present one"""
@@ -335,7 +335,7 @@ class Gateway:
         try:
             b.list()
         except (mcp.Failed, mcp.Said) as exc:
-            self.tell(f"{b.name}: its new list of tools could not be read: {exc}")
+            self.tell(f"{b.name}: the updated tool list could not be read: {exc}")
             if b.link:
                 b.link.close()  # the next call begins from the start
             return
@@ -519,7 +519,7 @@ class Gateway:
             try:
                 self.record(tool.called, arguments, outcome)
             except OSError as exc:  # the call has happened, so the agent has to hear its answer
-                self.tell(f"The end of a call could not be written down: {exc}")
+                self.tell(f"The result of a call could not be logged: {exc}")
         told = []
         with self.lock:
             for p, f in notes:

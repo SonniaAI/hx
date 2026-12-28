@@ -128,6 +128,16 @@ class Conversation(Interface):
         self.assertEqual((self.project / "a.py").read_text(), "x = 1\n")
         self.assertTrue(self.app.talk.past()[-1]["undone"])
 
+    def test_a_stopped_turn_has_an_end(self):
+        """else the library takes it for one that still runs, and no other conversation in this folder can undo"""
+        from freehand.runtime.agent import Cancelled
+        self.open(CHANGE, "unused")
+        with mock.patch.object(type(self.app.agent), "submit", side_effect=Cancelled()):
+            self.assertFalse(self.app.send("Please make x two in the file a.py"))
+        entries = self.app.snaps.entries()
+        self.assertEqual(len(entries), 1)
+        self.assertTrue(all(e.get("end") and e.get("end_time") for e in entries), entries)
+
     def test_small_talk_is_one_call(self):
         reviewer = Fake(self.project, name="strong")
         self.open(CHANGE, "It is one already.", "You are welcome.", reviewer=reviewer)
