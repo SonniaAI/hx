@@ -493,7 +493,7 @@ class Trial:
         whys = Counter(re.sub(r":.*", "", x["why"]) for x in self.state["checked"].values())
         about = proof.About(self.project.name, time.strftime("%Y-%m-%d"), self.titles(), self.test, self.minutes, len(self.state["checked"]), {k: n for k, n in whys.items() if k}, self.state.get("public") or "", self.state["spent"], self.unknown)
         if x:
-            about.examiner, about.helped, about.examined = x.name, self.helped(), x.state["dollars"]
+            about.examiner, about.helped, about.examined = x.name, self.helped(), None if x.state.get("unknown") else x.state["dollars"]
             about.worked = [arm for arm in self.arms if self.spec(arm).model == x.spec.model]
         page = proof.markdown(about, sorted(rows, key=lambda r: r["day"], reverse=True))
         write(self.home / "trial.md", page)

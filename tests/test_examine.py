@@ -317,6 +317,11 @@ class Page(unittest.TestCase):
         self.assertIn("<li>One | &lt;i&gt; (not there)</li>", web)
         self.assertNotIn("<i>", web)
 
+    def test_a_price_that_is_not_known_is_not_nothing(self):
+        note = proof.examination(self.about(examiner="judge", examined=None), self.rows("+", "+"))
+        self.assertIn("What the examiner has cost is not known.", note[-1])
+        self.assertIn("the two readings agreed everywhere", note[1])
+
     def test_tests_that_fail_are_not_merged_even_if_nothing_is_missing(self):
         row = self.rows("+", "+")[0]
         row["results"]["hx"]["status"] = "failed"

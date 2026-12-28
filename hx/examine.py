@@ -130,6 +130,7 @@ class Examiner:
         for _ in range(3):
             reply, used = model.ask(system, question.encode("utf-8", "replace").decode(), seconds=900)
             self.state["dollars"] += used["dollars"] or 0
+            self.state["unknown"] = self.state.get("unknown", False) or used["dollars"] is None
             self.state[kind][1] += used["dollars"] or 0
             self.trial.pay(used["dollars"])
             if reply is None:

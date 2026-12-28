@@ -28,7 +28,7 @@ class About:
     examiner: str = ""  # who has said whether a change is complete, or nothing if only the tests count
     helped: bool = False  # the examiner is also the reviewer of HX
     worked: list[str] = field(default_factory=list)  # the arms whose own model is the examiner
-    examined: float = 0.0  # dollars for the examiner. They are in `spent` as well
+    examined: float | None = 0.0  # dollars for the examiner, None if its price is not known. They are in `spent` as well
 
 
 def wilson(good: int, n: int) -> tuple[float, float]:
@@ -154,13 +154,13 @@ def examination(about: About, rows: list[Row]) -> list[str]:
     split, without = sum(len(v["readings"]) > 2 for v in every), sum(not row.get("must") for row in rows)
     out = [
         f"Could be merged means: the tests passed, and every must-have is met. The must-haves are what a maintainer would insist on. {about.examiner} has written them for each change from the real commit, before it saw any result, and a must-have that the real commit does not meet itself was dropped. They stand in `must-haves.md`, where you can correct them.",
-        f"This is the judgement of a model and not of a maintainer. It can ask for too much and overlook a fault. It was not told who had made a change, and it read each one twice" + (f"; for {split} of {many(len(every), 'must-have')} the two readings disagreed, and a third one decided." if every else "."),
+        f"This is the judgement of a model and not of a maintainer. It can ask for too much and overlook a fault. It was not told who had made a change, and it read each one twice" + (f"; for {split} of {many(len(every), 'must-have')} the two readings disagreed, and a third one decided." if split else ", and the two readings agreed everywhere." if every else "."),
     ]
     if about.worked:
         out.append(f"The examiner is the model that did the work itself in: {', '.join(called(about.titles[a]) for a in about.worked)}. It does not know that, but a model may overlook in a change what it would have forgotten itself.")
     if without:
         out.append(f"{many(without, 'change')} had no must-haves, and this measure leaves out what has none.")
-    return [*out, f"The examiner has cost ${about.examined:.2f}. That is in no arm's price."]
+    return [*out, ("What the examiner has cost is not known." if about.examined is None else f"The examiner has cost ${about.examined:.2f}.") + " That is in no arm's price."]
 
 
 def notes(about: About, rows: list[Row]) -> list[str]:
