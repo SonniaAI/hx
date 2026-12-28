@@ -1,17 +1,19 @@
 """HX: a small model does the work, rules that you can read decide around it.
 
-    hx                    opens it in this folder: ask about the code, order a change, give a job
+    hx                    opens it here: ask about the code, order a change, give a job
     hx "the request"      the same, and begins with this
-    hx -p "the request"   one request without the screen; prints the answer (scripts, pipes, CI)
-    hx -c                 goes on with the last conversation here (hx --resume [ID]: with another one)
+    hx -p "the request"   one request, prints the answer (scripts, pipes, CI)
+    hx -c                 goes on with the last conversation here
+    hx --resume [ID]      goes on with another one
 
-In the conversation: /rules what holds here, /why what a rule has decided, /model, /undo, /help for the rest.
+In the conversation: /rules shows what holds here, /why what a rule has decided,
+/undo takes a change back, /model and /reviewer choose the models, /help the rest.
 
 For scripts and other agents:
-    hx guard on           the same rules in FreeHand, Claude Code, Codex and Antigravity
+    hx guard on           the same rules in Claude Code, Codex, Antigravity, FreeHand
     hx check              do the changes of this branch keep to the rules? For your CI
-    hx trial              does a small model with HX do as well as what you use today?
-    hx gateway            the same rules in front of the tools of your company (MCP servers)
+    hx trial              does it do as well as what you use today? On past changes
+    hx gateway            the same rules in front of your company's tools (MCP)
     hx login              connects this machine to your account. Not needed
 
 hx help all shows every command and option.
@@ -39,17 +41,21 @@ COMMANDS = ("setup", "rules", "guard", "check", "trial", "learn", "login", "logo
 
 
 ALL = """
-Without the screen, with or without a request (each of these implies -p where it needs a request):
-    hx --more "..."       goes on from the last request       hx --resume    goes on with a request that broke off (-p)
-    hx --undo             takes the last change back          hx --list      what has been asked here
-    hx --good | --bad WHY how the last one turned out. What you criticise goes along with every further request
-    --kind, --full, --show, --alone, --hours, --note, --file: see hx request --help
+Without the screen (each of these prints and ends):
+    hx --more "..."       goes on from the last request
+    hx -p --resume        goes on with a request that broke off
+    hx --undo             takes the last change back
+    hx --list             what has been asked here
+    hx --good, --bad WHY  how the last one turned out. What you criticise goes along
+                          with every further request
+    hx request --help     more: --kind, --full, --show, --alone, --hours, --note, --file
 
 Other commands:
-    hx setup              which model does the work, and which one reviews it (asked for by scripts)
-    hx rules              the rules that hold here, in plain English: show, check, add, edit, from, push, sync
+    hx setup              which model does the work, and which one reviews it
+    hx rules              the rules in plain English: show, check, add, edit, from,
+                          push, sync
     hx learn              rules from what became of earlier changes in this project
-    hx account, hx logout who is connected, and disconnecting
+    hx account, logout    who is connected, and disconnecting
     hx freehand ...       FreeHand itself, with its own options
 """
 FOR_SCRIPTS = ("more", "undo", "force", "list", "good", "kind", "full", "show", "alone", "hours", "note", "file")  # a request with one of these prints its answer

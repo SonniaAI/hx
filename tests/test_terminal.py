@@ -1,0 +1,375 @@
+"""The interface: FreeHand's own, with a small server in the place of the small model. Nothing is drawn on a screen here."""
+import contextlib
+import io
+import json
+import sys
+import threading
+import time
+import unittest
+from unittest import mock
+
+from freehand import session as fh
+from rich.console import Console
+
+from base import Case, Fake, git
+from hx import cli, place, terminal
+from hx.setup import Setup
+from test_agent import CHANGE, JOB, QUESTION, remark
+from test_freehand import Model
+
+EDIT = {"bash": "printf 'x = 2\\n' > a.py"}
+
+
+class Replies:
+    """what the model says next. A function gets the request and decides by what stands in it"""
+
+    def __init__(self, model: Model, replies) -> None:
+        self.model, self.left = model, list(replies)
+
+    def pop(self, _):
+        return self.left(self.model.asked[-1]) if callable(self.left) else self.left.pop(0)
+
+
+class Interface(Case):
+    def open(self, *replies, reviewer=None, small=None, at=None, allow=()):
+        import os
+        os.environ["TEST_KEY"] = "secret-123"
+        fh.set_trust(self.project, True)
+        self.model = Model()
+        self.model.replies = Replies(self.model, replies)
+        if len(replies) == 1 and callable(replies[0]):
+            self.model.replies.left = replies[0]
+        self.addCleanup(self.model.server.shutdown)
+        s = Setup(self.model.spec(), terminal.Spec("claude", "strong") if reviewer else None, allow=list(allow))
+        s.write()
+        real = terminal.engine
+        patch = mock.patch.object(terminal, "engine", lambda spec, folder, tell=None: reviewer if spec.model == "strong" else small or real(spec, folder, tell))
+        patch.start()
+        self.addCleanup(patch.stop)
+        return self.window(at, s)
+
+    def window(self, at=None, s=None):
+        s = s or Setup.read()
+        at = at or fh.create(self.project, interactive=True, overrides=terminal.config(s.small))
+        self.app = terminal.Terminal(at, self.project, s, console=Console(file=io.StringIO(), width=110), overrides=terminal.config(s.small))
+        return self.app
+
+    def say(self, text, app=None, wait=True):
+        app = app or self.app
+        start = len(app.c.file.getvalue())
+        app.handle(text)
+        if wait:
+            self.done(app)
+        return app.c.file.getvalue()[start:]
+
+    def done(self, app=None):
+        app = app or self.app
+        for _ in range(400):
+            if not app.busy and not (app.worker and app.worker.is_alive()):
+                return
+            time.sleep(0.05)
+        self.fail("it does not end: " + app.c.file.getvalue()[-2000:])
+
+    def users(self):
+        """what the small model has got as words of the user, in its last call"""
+        return [str(m["content"]) for m in self.model.asked[-1]["messages"] if m["role"] == "user"]
+
+
+class Fits(unittest.TestCase):
+    def test_the_installed_freehand_has_what_hx_relies_on(self):
+        self.assertEqual(terminal.misfit(), "", "FreeHand has changed: look at every place in hx/terminal.py that uses this")
+
+    def test_what_is_gone_or_different_is_named(self):
+        with mock.patch.object(terminal.ui.Interactive, "undo", None):
+            self.assertIn("Interactive.undo is gone", terminal.misfit())
+        with mock.patch.object(terminal.ui.Interactive, "send", lambda self, words: None):
+            self.assertIn("Interactive.send takes words", terminal.misfit())
+
+
+class Straight(unittest.TestCase):
+    def test_what_goes_straight_to_the_model(self):
+        for text, talked, wanted in (("Thanks!", False, True), ("go on", True, True), ("why did you do that?", True, True), ("what is the next step?", True, True), ("run it again with -v", True, True),
+                                     ("do the same for with_vat", True, True), ("why does `total` round here?", True, False), ("Why does the import fail?", False, False),
+                                     ("Make x two", False, True), ("word " * 30, True, False)):
+            self.assertEqual(terminal.straight(text, talked), wanted, text)
+
+
+class HandIn(unittest.TestCase):
+    def test_the_form_stays_off_the_screen(self):
+        form = 'All done.\n```hand-in\n{"requirements": [{"what": "a"}]}\n```\nBye.'
+        for size in (1, 7, 500):
+            f = terminal.Form()
+            self.assertEqual("".join(f.feed(form[i:i + size]) for i in range(0, len(form), size)) + f.end(), "All done.\nBye.", size)
+
+    def test_other_code_goes_through(self):
+        f = terminal.Form()
+        text = "Look:\n```python\nx = {}\n```\nend"
+        self.assertEqual(f.feed(text) + f.end(), text)
+
+
+class Conversation(Interface):
+    def test_a_change_with_its_review_in_one_conversation(self):
+        reviewer = Fake(self.project, [json.dumps({"points": [remark("negative numbers", 4)]})], name="strong")
+        self.open(CHANGE, EDIT, "Made it two.", {"bash": "printf 'x = 3\\n' > a.py"}, "Also negative ones.", reviewer=reviewer)
+        said = self.say("Please make x two in the file a.py")
+        for line in ("Made it two.", "strong reads the change once", "rule “Review”", "negative numbers", "completes the work", "Also negative ones.", "Changed: a.py"):
+            self.assertIn(line, said)
+        self.assertEqual(said.count("Please make x two"), 1, "the user's words stand there once")
+        self.assertNotIn(self.app.kept["sent"][-1]["head"][:60], said, "what HX tells the model is not shown")
+        self.assertEqual(len(self.users()), 2, "the work and its completion are one conversation")
+        self.assertEqual((self.project / "a.py").read_text(), "x = 3\n")
+        self.assertGreater(self.app.cost(), 0.01)
+        why = self.say("/why")
+        self.assertIn("rule “Completion”", why)
+        self.assertIn("because", why)
+        with mock.patch.object(self.app, "select", lambda *a, **k: 1):
+            self.say("/undo")
+        self.assertEqual((self.project / "a.py").read_text(), "x = 1\n")
+        self.assertTrue(self.app.talk.past()[-1]["undone"])
+
+    def test_small_talk_is_one_call(self):
+        reviewer = Fake(self.project, name="strong")
+        self.open(CHANGE, "It is one already.", "You are welcome.", reviewer=reviewer)
+        self.say("Please make sure that x is one")
+        calls = len(self.model.asked)
+        said = self.say("Thanks!")
+        self.assertIn("You are welcome.", said)
+        self.assertNotIn("rule", said)
+        self.assertEqual((len(self.model.asked) - calls, reviewer.asked), (1, []))
+        self.assertEqual(self.app.talk.past()[-1]["kind"], "talk")
+
+    def test_a_follow_up_that_changes_files_gets_its_review(self):
+        reviewer = Fake(self.project, ['{"points": []}'], name="strong")
+        self.open("Hello.", EDIT, "Two now.", reviewer=reviewer)
+        self.say("Hello")
+        self.assertIn("strong reads the change once", self.say("make it two"))
+        self.assertEqual(len(reviewer.asked), 1)
+
+    def test_a_question_shows_one_part_and_keeps_the_rest(self):
+        def answers(asked):
+            text = json.dumps(asked["messages"])
+            if not asked.get("tools"):
+                return QUESTION
+            step = next((s for s in ("names", "trials") if f"PART-{s}" in text), "explain")
+            return {"explain": "x is one.", "names": "- `x`: 1\n" * 60, "trials": "I ran it: 1\n" * 40}[step]
+        from hx import agent
+        real = agent.text
+        with mock.patch.object(agent, "text", lambda name: real(name) + (f"\nPART-{name}" if name in ("names", "trials") else "")):
+            self.open(answers)
+            said = self.say("What is the value of x in the file a.py, and why is it that one?")
+        self.assertIn("x is one.", said)
+        self.assertNotIn("I ran it: 1", said)
+        self.assertIn("/all shows the rest", said)
+        self.assertIn("I ran it: 1", self.say("/all"))
+        self.assertEqual(len(self.app.talk.past()), 1)
+
+    def test_a_job_shows_requirements_and_not_the_form(self):
+        def form(*rows):
+            return "Handing in.\n\n```hand-in\n" + json.dumps({"requirements": [dict(zip(("what", "state", "command", "expect"), r)) for r in rows], "left_open": ""}) + "\n```"
+        self.open(JOB, form(("x is two", "met", "cat a.py", "x = 2")), EDIT, form(("x is two", "met", "cat a.py", "x = 2")), *[form(("x is two", "met", "cat a.py", "x = 2"))] * 4)
+        said = self.say("Bring the folder to the state that x is two and prove it with a command")
+        self.assertIn("○ x is two", said)
+        self.assertIn("so the job goes on", said)
+        self.assertIn("✓ x is two", said)
+        self.assertNotIn('"requirements"', said)
+
+    def test_esc_stops_a_review_and_go_on_takes_it_up_again(self):
+        class Slow(Fake):
+            gone = threading.Event()
+
+            def ask(self, *a, **k):
+                self.asked.append(a)
+                if len(self.asked) > 1:
+                    return '{"points": []}', {"in": 1, "cached": 0, "out": 1, "dollars": 0.0}
+                self.gone.wait(10)
+                raise terminal.Stopped("stopped by you")
+
+            def stop(self):
+                self.gone.set()
+
+        reviewer = Slow(self.project, name="strong")
+        self.open(CHANGE, EDIT, "Made it two.", reviewer=reviewer)
+        self.say("Please make x two in the file a.py", wait=False)
+        for _ in range(200):
+            if reviewer.asked:
+                break
+            time.sleep(0.05)
+        self.app.interrupt()
+        self.done()
+        said = self.app.c.file.getvalue()
+        self.assertNotIn("error:", said)
+        self.assertEqual((self.project / "a.py").read_text(), "x = 2\n", "what was done stays")
+        calls = len(self.model.asked)
+        self.assertIn("Changed: a.py", self.say("go on"))
+        self.assertEqual((len(reviewer.asked), len(self.model.asked)), (2, calls), "only the review runs again")
+
+    def test_a_model_that_breaks_off_is_said(self):
+        self.open(404)
+        self.assertIn("Say “go on” to go on", self.say("Hello"))
+
+
+class Asking(Interface):
+    PUSH = {"bash": "git push origin nowhere"}
+
+    def answer(self, words):
+        def later():
+            for _ in range(200):
+                if waiting := self.app.questions.snapshot():
+                    self.asked = waiting[0]
+                    self.app.questions.answer(waiting[0]["id"], [words])
+                    return
+                time.sleep(0.05)
+        threading.Thread(target=later, daemon=True).start()
+
+    def results(self):
+        return [m["content"] for m in self.model.asked[-1]["messages"] if m["role"] == "tool"]
+
+    def test_once_never_and_always(self):
+        self.open("Hello.", *[self.PUSH, "Tried."] * 4)
+        self.say("Hello")
+        self.answer("Not now")
+        self.assertIn("Not allowed by you · rule “Pushing”", self.say("push it"))
+        self.assertIn("the command was not run", self.results()[-1])
+        self.assertEqual(self.asked["questions"][0]["options"], ["Allow once", "Not now", "Always allow this"])
+        self.answer("Allow once")
+        self.say("push it now")
+        self.assertIn("If the user asks for it again", json.dumps(self.model.asked[-1], ensure_ascii=False))
+        self.assertNotIn("the command was not run", self.results()[-1])
+        self.assertEqual(Setup.read().allow, [])
+        self.answer("Always allow this")
+        self.assertIn("from now on", self.say("push it again"))
+        self.assertEqual(Setup.read().allow, ["Pushing"])
+        self.asked = None
+        self.say("and once more")  # nobody answers: it is not asked any more
+        self.assertIsNone(self.asked)
+
+    def test_words_of_your_own_are_a_no_and_reach_the_model(self):
+        self.open("Hello.", self.PUSH, "Fine, not that.", "Fine.")
+        self.say("Hello")
+        self.answer("no, to the branch docs")
+        self.say("push it")
+        self.assertIn("the command was not run", self.results()[-1])
+        self.assertIn("no, to the branch docs", json.dumps(self.model.asked[-1]))
+
+    def test_a_locked_command_is_said_at_its_place(self):
+        self.open({"bash": "git push --force"}, "I leave it to you.")
+        self.assertIn("Rewriting what others have", self.say("Hello there"))
+
+
+class Around(Interface):
+    def test_going_on_shows_the_words_of_the_user_only(self):
+        reviewer = Fake(self.project, [json.dumps({"points": [remark("negative numbers", 4)]})], name="strong")
+        app = self.open(CHANGE, EDIT, "Made it two.", "Completed.", "You are welcome.", reviewer=reviewer)
+        self.say("Please make x two in the file a.py")
+        again = self.window(app.dir)
+        again.banner()
+        shown = again.c.file.getvalue()
+        self.assertEqual(shown.count("Please make x two"), 1)
+        self.assertIn("HX: complete the work", shown)
+        self.assertNotIn(app.kept["sent"][-1]["head"][:60], shown)
+        self.assertEqual(again.cost(), app.cost())
+        self.assertIn("You are welcome.", self.say("Thanks!"))
+        self.assertGreater(len(self.users()), 2, "the model has the conversation before it")
+
+    def test_its_sessions_stay_out_of_freehands_list(self):
+        app = self.open("Hello.")
+        self.say("Hello")
+        self.assertEqual(fh.for_cwd(self.project), [])
+        self.assertEqual([x["path"] for x in terminal.conversations(self.project)], [app.dir])
+
+    def test_commands(self):
+        self.open()
+        shown = self.say("/help")
+        self.assertLessEqual(len(terminal.COMMANDS), 9)
+        for name in terminal.COMMANDS:
+            self.assertIn(name, shown)
+            self.assertIn(name, self.app.menu_commands([]))
+            self.assertTrue(hasattr(self.app, "hx_" + name[1:]), name)
+        self.assertIn("No rule has decided", self.say("/why"))
+        self.assertIn("There is no answer", self.say("/all"))
+        self.assertIn("nobody reviews", self.say("/reviewer nobody"))
+        self.assertIsNone(Setup.read().reviewer)
+        self.assertIn("claude-opus-5-6 reviews", self.say("/reviewer claude"))
+        self.assertIn("No rule speaks of", self.say("/rules qqqq"))
+        self.assertIn("hx login", self.say("/account"))
+        with mock.patch.object(self.app, "select", lambda *a, **k: 0):
+            self.assertIn("Never run `git push --force`", self.say("/rules push"))
+        with mock.patch.object(self.app, "select", lambda *a, **k: 1):
+            self.assertIn("hx trial", self.say("/trial"))
+        head, _, spent = self.app.footer_parts()
+        self.assertIn("reviewer claude-opus-5-6", head)
+        self.assertRegex(head, r"\d+ rules")
+        self.assertEqual(spent, "")
+
+    def test_the_pickers_begin_at_what_is_in_use(self):
+        self.open()
+        seen = []
+        with mock.patch.object(self.app, "select", lambda title, rows, initial=0, **k: seen.append(rows[initial][0]) or None):
+            self.say("/reviewer")
+        self.assertEqual(seen, ["nobody"])
+
+    def test_the_program_of_another_maker(self):
+        small = Fake(self.project, [CHANGE], [lambda job: "First reply.", lambda job: "Second reply."])
+        small.sees_commands = False
+        self.open(small=small)
+        self.assertIn("First reply.", self.say("Please say something about the file a.py"))
+        self.app.kept["outside"]["freehand"] = "abc"
+        self.assertIn("Second reply.", self.say("Thanks!"))
+        self.assertEqual(small.jobs[-1].session, "abc", "its own conversation goes on")
+
+
+class CommandLine(Interface):
+    def hx(self, *words, there=True):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), mock.patch.object(cli, "someone_there", lambda: there), mock.patch.object(out, "isatty", lambda: there):
+            code = cli.main(["--folder", str(self.project), *words] if words[:1] != ("help",) else list(words))
+        return code, out.getvalue(), err.getvalue()
+
+    def test_what_opens_the_interface(self):
+        for words, there, wanted in (([], True, ("", False, None, False)), (["fix", "it"], True, ("fix it", False, None, False)), (["-c"], True, ("", True, None, False)), (["--resume"], True, ("", False, None, True)),
+                                     (["--resume", "2026-x"], True, ("", False, "2026-x", False)), (["-p", "fix it"], True, None), (["fix it"], False, None), (["--alone", "fix it"], True, None), (["--list"], True, None)):
+            with mock.patch.object(terminal, "start", return_value=0) as start, mock.patch.object(cli, "cmd_request", return_value=0) as request:
+                self.hx(*words, there=there)
+            self.assertEqual(start.call_args and start.call_args.args[1:], wanted, words)
+            self.assertEqual(request.called, wanted is None, words)
+
+    def test_a_freehand_that_does_not_fit(self):
+        with mock.patch.object(terminal, "misfit", return_value="Interactive.send is gone"), mock.patch.object(cli, "cmd_request", return_value=0) as request:
+            _, _, err = self.hx()
+        self.assertIn("Interactive.send is gone", err)
+        self.assertEqual(len(err.splitlines()), 1)
+        self.assertTrue(request.called)
+
+    def test_help_fits_on_a_screen(self):
+        _, out, _ = self.hx("help")
+        self.assertLessEqual(len(out.splitlines()), 22)
+        self.assertLessEqual(max(map(len, self.hx("help", "all")[1].splitlines())), 88)
+        self.assertNotIn("hx setup", out)
+        self.assertIn("hx setup", self.hx("help", "all")[1])
+
+    def test_a_conversation_that_is_not_there(self):
+        fh.set_trust(self.project, True)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(terminal.start(self.project, which="nothing"), 2)
+        self.assertIn("There is no conversation", err.getvalue())
+
+    def test_the_first_start_chooses_the_models(self):
+        fh.set_trust(self.project, True)
+        with mock.patch.object(terminal, "suggestion", lambda: ("chatgpt", "claude")), mock.patch.object(terminal.Terminal, "run", lambda app: seen.append(app) or 0):
+            seen = []
+            terminal.start(self.project)
+        self.assertEqual(Setup.read().reviewer.engine, "claude")
+        self.assertIn("Chosen by HX", seen[0].said_first)
+
+    def test_nothing_is_signed_in(self):
+        fh.set_trust(self.project, True)
+        seen = []
+        with mock.patch.object(terminal, "suggestion", lambda: ("", "")), mock.patch.object(terminal.Terminal, "run", lambda app: seen.append(app) or 0):
+            terminal.start(self.project)
+        self.assertTrue(seen[0].setup_due, "FreeHand offers its sign-in")
+        self.assertIsNone(Setup.read())
+
+
+if __name__ == "__main__":
+    unittest.main()
