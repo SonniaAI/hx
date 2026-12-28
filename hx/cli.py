@@ -3,13 +3,13 @@ rules decide which steps run and which commands are allowed.
 
     hx                  open a conversation in this folder
     hx "REQUEST"        the same, starting with this request
-    hx -p "REQUEST"     one request without the interface; the answer goes to stdout
+    hx -p "REQUEST"     one request without the interface; prints the answer
     hx -c               continue the last conversation in this folder
 
     hx login            connect your account, or sign in to a model provider
     hx rules            print the rules that are in force; add or edit your own
     hx privacy          what HX shares, the last trace, opting out, deletion
-    hx trial            replay past commits here and compare HX with your current agent
+    hx trial            compare HX with your current agent on past commits
     hx gateway          enforce the rules in front of MCP servers
 
     hx help all         every command and option
@@ -102,7 +102,7 @@ def question(what: str, say: str) -> bool:
 def folder_of(a: argparse.Namespace) -> Path:
     path = Path(a.folder)
     if not path.is_dir():
-        raise Wrong(f"There is no folder {path}")
+        raise Wrong(f"No such folder: {path}")
     return path.resolve()
 
 
@@ -115,7 +115,7 @@ def only_one(home: Path) -> Iterator[None]:
             import fcntl
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise Wrong("HX is already at work in this folder. Wait until it is done.") from None
+            raise Wrong("Another HX process is working in this folder. Wait until it has finished.") from None
         except (ImportError, OSError):
             pass
         yield
@@ -135,7 +135,7 @@ def spec_from(a: argparse.Namespace, part: str, old: Spec | None) -> Spec | None
 
 def choose(part: str, wish: str, may_skip: bool) -> Spec | None:
     there = [k for k in OFFERS if getattr(OFFERS[k], part)]
-    print({"small": "\nWhich model does the work? A small one is enough.", "reviewer": "\nWhich model reviews a change or a job once before it is done? A strong one finds more."}[part])
+    print({"small": "\nWhich model executes requests? A small one is sufficient.", "reviewer": "\nWhich model reviews each change or job once? A strong model finds more defects."}[part])
     for n, k in enumerate(there, 1):
         o = OFFERS[k]
         spec = getattr(o, part)
@@ -150,7 +150,7 @@ def choose(part: str, wish: str, may_skip: bool) -> Spec | None:
         if got.isdigit() and 0 < int(got) <= len(there):
             key = there[int(got) - 1]
             if not ready(key):
-                print(f"Sign in first, in another window if you like: {OFFERS[key].sign_in}")
+                print(f"Sign in first, for example in another terminal: {OFFERS[key].sign_in}")
             return getattr(OFFERS[key], part)
         try:
             return spec_of(got, part)
@@ -164,12 +164,12 @@ def cmd_setup(a: argparse.Namespace) -> int:
     named = any(getattr(a, k) for k in ("small", "reviewer", "allow", "ask", "hours", "note"))
     if not named and someone_there():
         wish = suggestion()
-        print("HX uses two models: a small one does the work, a strong one looks at it once. Both run with your own sign-ins.")
+        print("HX uses two models: a small one executes the request, a strong one reviews the result once. Both use your own sign-ins.")
         small, reviewer = choose("small", wish[0], False), choose("reviewer", wish[1], True)
     elif not old and not small:
         wish = suggestion()
         if not wish[0]:
-            raise SetupError("HX has found no model here. Sign in with one of these, then call hx setup again:\n" + "\n".join(f"  {o.sign_in:26} {o.title}" for o in OFFERS.values()))
+            raise SetupError("HX has found no signed-in model provider. Sign in to one of these, then run hx setup again:\n" + "\n".join(f"  {o.sign_in:26} {o.title}" for o in OFFERS.values()))
         small, reviewer = OFFERS[wish[0]].small, reviewer or (OFFERS[wish[1]].reviewer if wish[1] and not a.reviewer else None)
     assert small is not None
     s = old or Setup(small)
@@ -177,11 +177,11 @@ def cmd_setup(a: argparse.Namespace) -> int:
     s.hours, s.note = a.hours or s.hours, s.note if a.note is None else a.note
     for name in [*(a.allow or []), *(a.ask or [])]:
         if not safety_question(name):
-            raise SetupError(f"There is no question {name!r} in the safety pack. There are: {', '.join(questions())}")
+            raise SetupError(f"Unknown question {name!r} in the safety pack. Available: {', '.join(questions())}")
     s.allow = sorted(({safety_question(q) for q in s.allow} | {safety_question(q) for q in a.allow or []}) - {safety_question(q) for q in a.ask or []} - {""})
     s.write()
     print(f"\nWork:    {s.small}\nReview:  {s.reviewer or 'nobody'}\nEnds after {s.hours:g} hours at the latest." + (f"\nAllowed without a question: {', '.join(s.allow)}" if s.allow else "") + f"\nWritten to {place.home() / 'setup.json'}")
-    print("\nNow go to a project and say what you want: hx \"why does the import fail?\"")
+    print("\nChange to a project and start a request: hx \"why does the import fail?\"")
     return 0
 
 
@@ -194,12 +194,12 @@ def trusted(folder: Path) -> None:
 
     if fh.trust(folder) is None and (someone_there() or fh.project_files(folder)):
         if someone_there():
-            tell(f"{folder}\nThe models run commands here with your rights. If you trust this project, they also get its AGENTS.md.")
+            tell(f"{folder}\nThe models execute commands here with your user's permissions. If you trust this project, they also read its AGENTS.md.")
             sys.stderr.write("Do you trust it? [Y/n] ")
             sys.stderr.flush()
             fh.set_trust(folder, sys.stdin.readline().strip().lower() not in ("n", "no", "nein"))
         else:
-            tell("This folder has not been trusted so far, so its AGENTS.md is not read. Start hx here once by hand to change that.")
+            tell("This folder is not trusted yet, so its AGENTS.md is ignored. Start hx here once at a terminal to change that.")
 
 
 def conversation(a: argparse.Namespace) -> bool:
@@ -211,7 +211,7 @@ def cmd_interface(a: argparse.Namespace) -> int:
     """the terminal agent, or today's plain conversation if the FreeHand that is installed does not fit"""
     here = folder_of(a)
     if here == Path.home():
-        tell("This is your home folder, and the models work in it. The folder of the project is the better place.")
+        tell("This is your home folder, and the models can modify everything in it. Start HX in a project folder instead.")
     if not bash():
         raise Wrong("HX needs bash and git on this machine.")
     try:
@@ -236,15 +236,15 @@ def cmd_request(a: argparse.Namespace) -> int:
         text = sys.stdin.read() if (a.file or "-") == "-" else Path(a.file).read_text(encoding="utf-8", errors="replace")
     text = text.strip().encode("utf-8", "replace").decode()
     if not (text or look or resume or someone_there()) or a.print and not (text or look or resume):
-        raise Wrong('Say what you want: hx -p "the question, the change or the job"')
+        raise Wrong('A request is missing, for example: hx -p "the question, the change or the job"')
     here = folder_of(a)
     if here == Path.home() and not look:
-        tell("This is your home folder, and the models work in it. The folder of the project is the better place.")
+        tell("This is your home folder, and the models can modify everything in it. Start HX in a project folder instead.")
     if not bash():
         raise Wrong("HX needs bash and git on this machine.")
     s = Setup.read()
     if not s and not look:
-        tell("There is no setup yet.")
+        tell("No model is configured.")
         cmd_setup(parser().parse_args(["setup"]))
         s = Setup.read()
     if not look:
@@ -283,17 +283,17 @@ def cmd_request(a: argparse.Namespace) -> int:
                 return session.talk(talk, tell, lambda: rules_text("", colourful()), plan)
             got = talk.resume() if resume else talk.ask(text, a.kind, a.more)
         except KeyboardInterrupt:
-            tell("\nStopped. `hx --undo` takes back what was changed so far, `hx --resume` goes on.")
+            tell("\nInterrupted. `hx --undo` reverts the changes made so far, `hx --resume` continues.")
             return 130
         except (Trouble, Stopped, RuntimeError) as exc:
             last = (talk.past() or [None])[-1]
-            raise Wrong(f"{exc}\n" + (f"What was changed so far is in the folder: {', '.join(last['files'][:12])}. `hx --undo` takes it back." if last and last["files"] else "Nothing was changed.")
-                        + " `hx --resume` goes on from the last finished step.") from None
+            raise Wrong(f"{exc}\n" + (f"The changes made so far are in the folder: {', '.join(last['files'][:12])}. `hx --undo` reverts them." if last and last["files"] else "Nothing was changed.")
+                        + " `hx --resume` continues from the last completed step.") from None
         finally:
             for t in waiting:
                 t.join(timeout=8)
     if got is None:
-        tell("No request has broken off here.")
+        tell("There is no interrupted request in this folder.")
         return 1
     past, done = got
     print(done.text if a.full else done.short or done.text, flush=True)
@@ -308,17 +308,17 @@ def cmd_request(a: argparse.Namespace) -> int:
 def look_back(s: session.Session, a: argparse.Namespace) -> int:
     """about earlier requests, without any model"""
     if a.list:
-        print("\n".join(p.line() for p in s.past()) or 'Nothing has been asked here so far. Start with: hx "the request"')
+        print("\n".join(p.line() for p in s.past()) or 'No requests in this folder yet. Start with: hx "the request"')
     if a.undo:
         back, since = s.undo(a.force)
         if since and not back:
-            raise Wrong(f"These files have been changed since: {', '.join(since)}. With --force they are put back all the same.")
-        print(f"Put back: {', '.join(back)}" if back else "There is nothing to put back.")
+            raise Wrong(f"These files were edited since: {', '.join(since)}. --force reverts them anyway.")
+        print(f"Put back: {', '.join(back)}" if back else "There is no change to revert.")
     if a.good or a.bad is not None:
         p = s.judge("good" if a.good else "bad", a.bad or "")
         if not p:
-            raise Wrong("There is no finished request here.")
-        print(p.line() + (f"\nThis goes along with every further request here: {s.home / 'notes.txt'}" if a.bad else ""))
+            raise Wrong("There is no completed request in this folder.")
+        print(p.line() + (f"\nAdded to the context of later requests in this project: {s.home / 'notes.txt'}" if a.bad else ""))
     return 0
 
 
@@ -335,7 +335,7 @@ def colourful() -> bool:
 def rules_text(which: str = "", colours: bool = False) -> str:
     packs = [p for p in all_packs() if not which or which in (p["name"], p["name"].split(".")[-1])]
     line = (lambda t: f"\x1b[2m{t}\x1b[0m") if colours else (lambda t: t)
-    return "\n\n".join(f"{line('─── ' + p['name'] + ', ' + p['of'] + ' ───')}\n{painted(p['text'], p.get('marks') or [], colours).strip()}" for p in packs) or f"There is no pack {which!r}. There are: {', '.join(p['name'] for p in all_packs())}"
+    return "\n\n".join(f"{line('─── ' + p['name'] + ', ' + p['of'] + ' ───')}\n{painted(p['text'], p.get('marks') or [], colours).strip()}" for p in packs) or f"Unknown pack {which!r}. Available: {', '.join(p['name'] for p in all_packs())}"
 
 
 def show_understood(got: dict[str, Any]) -> None:
@@ -399,13 +399,13 @@ def cmd_rules(a: argparse.Namespace) -> int:
         show_understood(got)
         return 0 if got.get("ok") else 1
     if what == "from":
-        return rules_from(Path(rest[0]), a.yes) if rest else fail("Which file? hx rules from AGENTS.md")
+        return rules_from(Path(rest[0]), a.yes) if rest else fail("No file given. Usage: hx rules from AGENTS.md")
     if what == "sync":
         got = account.sync()
         print(f"{sum(len(p.get('rules') or []) for p in got['packs'])} rules in {len(got['packs'])} packs of your account, and the coding pack")
         return 0
     if what == "push":
-        return save_rules(Path(rest[0]).read_text(encoding="utf-8"), a.yes) if rest else fail("Which file? hx rules push my.rules")
+        return save_rules(Path(rest[0]).read_text(encoding="utf-8"), a.yes) if rest else fail("No file given. Usage: hx rules push my.rules")
     if what == "edit":
         import shlex
         path = place.home() / "my.rules"
@@ -424,7 +424,7 @@ def cmd_rules(a: argparse.Namespace) -> int:
     if what == "add":
         wish = " ".join(rest).strip()
         if not wish:
-            return fail('Say it in a sentence: hx rules add "ask me before anything under migrations is changed"')
+            return fail('A sentence is missing, for example: hx rules add "ask me before anything under migrations is changed"')
         try:
             rule, _ = wishes.phrase(wish, rule_writer)
         except wishes.NoRule as exc:
@@ -440,12 +440,12 @@ def rules_from(path: Path, yes: bool) -> int:
     sentences = [s for s in (re.sub(r"^\s*(?:[-+*]|\d+[.)])\s+|\*\*", "", x).strip() for line in text.splitlines() if not line.lstrip().startswith(("#", ">", "```", "|")) for x in re.split(r"(?<=[.!])\s+(?=[A-Z`])", line)) if len(s) > 8]
     got = account.call("POST", "/v1/rules/check", {"text": "\n\n".join(sentences)[:38_000]})
     good = [r["text"] + ("" if r["text"].endswith(".") else ".") for r in got.get("rules") or []]
-    print(f"{len(good)} of {len(sentences)} sentences in {path.name} are rules as they stand." + (" The others stay advice for the agent; say one again with hx rules add." if len(good) < len(sentences) else ""))
+    print(f"{len(good)} of {len(sentences)} sentences in {path.name} are valid rules without changes." + (" The others remain instructions without enforcement; `hx rules add` can rephrase one." if len(good) < len(sentences) else ""))
     if not good:
         return 0
     print()
     show_understood(got)
-    if yes or someone_there() and input("\nShall HX enforce them from now on? [y/N] ").strip().lower() in ("y", "yes"):
+    if yes or someone_there() and input("\nSave and enforce these rules? [y/N] ").strip().lower() in ("y", "yes"):
         return save_rules(f"{wishes.own().rstrip()}\n\n## From {path.name}\n" .lstrip() + "\n".join(good) + "\n", True)
     return 0
 
@@ -481,7 +481,7 @@ def cmd_check(a: argparse.Namespace) -> int:
     base = a.base or next((b for b in ("origin/main", "origin/master", "main", "master") if git("rev-parse", "-q", "--verify", b).returncode == 0), "")
     out = git("diff", "--name-status", "--no-renames", "-z", f"{base}...HEAD")
     if not base or out.returncode:
-        raise Wrong(f"There is no branch to compare with. Name one: hx check --base origin/main {out.stderr.strip()[-200:]}")
+        raise Wrong(f"No base branch found. Specify one: hx check --base origin/main {out.stderr.strip()[-200:]}")
     fields = out.stdout.split("\0")
     changes = list(zip(fields[::2], fields[1::2]))
     import tempfile
@@ -494,10 +494,10 @@ def cmd_check(a: argparse.Namespace) -> int:
                 why, notes = g.file(s, name, new=sort == "A", deleted=sort == "D")
                 if why:
                     wrong += 1
-                    print(f"{name}: {why.split(' Do not look for')[0].replace(', and nobody is here to answer', '')}")
+                    print(f"{name}: {why.split(' Do not look for')[0].replace(', and there is no terminal to ask at', '')}")
                 for n in notes:
                     print(f"{name}: {n}")
-    print(f"{len(changes)} files against {base}: " + ("all keep to the rules" if not wrong else f"{wrong} do not keep to the rules"))
+    print(f"{len(changes)} files against {base}: " + ("no violations" if not wrong else f"{wrong} violate a rule"))
     return 1 if wrong else 0
 
 
@@ -519,18 +519,18 @@ def cmd_trial(a: argparse.Namespace) -> int:
         try:
             datetime.date.fromisoformat(a.since)
         except ValueError:
-            raise Wrong(f"{a.since!r} is no date. Write it like this: --since 2026-01-31") from None
+            raise Wrong(f"{a.since!r} is not a valid date. Expected format: --since 2026-01-31") from None
     if a.changes is not None and a.changes < 1 or a.most_dollars <= 0 or a.minutes is not None and a.minutes <= 0:
-        raise Wrong("--changes, --most-dollars and --minutes have to be larger than 0")
+        raise Wrong("--changes, --most-dollars and --minutes must be greater than 0")
     if not bash():
         raise Wrong("HX needs bash and git on this machine.")
     s = Setup.read()
     if not s and not a.list:
-        raise Wrong("There is no setup yet. Call hx setup first.")
+        raise Wrong("No model is configured. Run hx setup first.")
     try:
         here = Path(history.git(here, "rev-parse", "--show-toplevel").strip())
     except history.NoTrial:
-        raise Wrong("A trial needs the history of the project, and this folder is not in a git repository.") from None
+        raise Wrong("A trial needs a Git history, and this folder is not in a Git repository.") from None
     if not a.list:
         account.fresh(tell)
         trusted(here)
@@ -542,39 +542,39 @@ def cmd_trial(a: argparse.Namespace) -> int:
         try:
             t.begin(changes=a.changes, since=a.since, test=a.test, arms=a.with_, most=a.most_dollars, minutes=a.minutes, prepare=a.prepare)
             if not t.test:
-                t.test = history.guessed(here) or (input("Which command runs the tests of this project? ").strip() if someone_there() else "")
+                t.test = history.guessed(here) or (input("Test command of this project: ").strip() if someone_there() else "")
                 if not t.test:
-                    raise Wrong('HX cannot tell how the tests of this project are run. Say it: hx trial --test "npm test"')
+                    raise Wrong('HX could not detect the test command of this project. Specify it: hx trial --test "npm test"')
                 t.state["options"]["test"] = t.test
             if not a.list:
                 t.ready()
-            tell(f"Looking for {t.many} past changes that the tests can judge. The tests run with: {t.test}")
+            tell(f"Looking for {t.many} past changes that the tests can evaluate. Test command: {t.test}")
             found = t.look()
             if a.list or not found:
                 print("\n".join(f"{c.day}  {c.commit[:12]}  {c.lines:4} lines  {session.short(c.subject, 90)}" for c in found))
-                tell(f"{len(found)} of {len(t.state['checked'])} commits can be examined. No model was asked.")
+                tell(f"{len(found)} of {len(t.state['checked'])} commits qualify. No model was called.")
                 return 0 if found else 1
             if len(found) < t.many:
-                tell(f"There are only {len(found)} changes here that can be examined, not {t.many}.")
+                tell(f"There are only {len(found)} qualifying changes here, not {t.many}.")
             if t.open() or any(c.commit not in t.state["written"] for c in found):
                 tell(f"\n{t.plan()}")
                 if not a.yes and not agreed("Begin?"):
-                    tell("Nothing has run. " + ("" if someone_there() else "Say --yes if nobody is there to answer. "))
+                    tell("Nothing has run. " + ("" if someone_there() else "Pass --yes to run without a terminal. "))
                     return 1
                 t.requests()
-                tell(f"\nThe requests stand in {home / 'requests.md'}. You can read and change them now.")
+                tell(f"\nThe requests are in {home / 'requests.md'}. Review and correct them now.")
                 if not a.yes and not agreed("Go on with them?"):
-                    tell("The requests are kept. hx trial goes on from here.")
+                    tell("The requests are kept. `hx trial` continues from here.")
                     return 1
                 t.run()
         except trial.Pause as exc:
-            tell(f"\nThe trial stops here. {exc}\nWhat is finished is kept. To go on: hx trial")
+            tell(f"\nThe trial has stopped. {exc}\nCompleted runs are kept. To continue: hx trial")
             if any(home.glob("runs/*/*/result.json")):
                 t.report()
                 tell(f"So far: {home / 'trial.md'}")
             return 1
         except KeyboardInterrupt:
-            tell("\nStopped. What is finished is kept, the run that was cut off begins anew. To go on: hx trial")
+            tell("\nStopped. Completed runs are kept, the interrupted one starts over. To continue: hx trial")
             return 130
         except history.NoTrial as exc:
             raise Wrong(str(exc)) from None
@@ -607,11 +607,11 @@ def cmd_learn(a: argparse.Namespace) -> int:
     names = account.Names()
     rows = account.cases(s.past(), names)
     if len(rows) < 5:
-        print(f"So far {len(rows)} changed files in this project have a known fate. Learning begins to make sense with about ten.")
+        print(f"So far {len(rows)} changed files in this project have a known outcome. Learning needs about ten.")
         return 0
     got = account.call("POST", "/v1/learn", {"cases": rows}, seconds=60)
     found = got.get("proposals") or []
-    print(f"{len(rows)} changed files, {sum(r['bad'] for r in rows)} of them taken back or called bad. " + ("Nothing in them says beforehand which ones." if not found else ""))
+    print(f"{len(rows)} changed files, {sum(r['bad'] for r in rows)} of them reverted or rated bad. " + ("No attribute predicts which ones." if not found else ""))
     for p in found:
         rule = account.in_words(p, names)
         print(f"\n{rule}")
@@ -633,15 +633,15 @@ def cmd_login(a: argparse.Namespace) -> int:
             return 0
         return library("login", *([] if service == "chatgpt" else [service]))
     import webbrowser
-    share = someone_there() and input("Show the names of your projects in the overview? Otherwise they appear as numbers. [y/N] ").strip().lower() in ("y", "yes")
+    share = someone_there() and input("Show the names of your projects in the overview? Otherwise they appear as hashes. [y/N] ").strip().lower() in ("y", "yes")
     got = account.connect(tell, webbrowser.open if someone_there() and not a.no_browser else lambda _: None, share)
-    print(f"Connected as {got.get('email', '')}, plan: {got.get('plan', 'free')}. What is sent, and what is not: https://hx.sonnia.ai/docs/privacy/")
+    print(f"Connected as {got.get('email', '')}, plan: {got.get('plan', 'free')}. What HX sends: https://hx.sonnia.ai/docs/privacy/")
     return 0
 
 
 def cmd_account(a: argparse.Namespace) -> int:
     if not account.mine().get("key"):
-        print("This machine is not connected to an account. HX works without one. To connect it: hx login")
+        print("This machine is not connected to an account, and HX does not require one. To connect it: hx login")
         return 0
     me = account.call("GET", "/v1/me")
     print(f"{me.get('email', '')}, plan: {me.get('plan', 'free')}" + (f", team: {me['team']['name']} ({me['team']['role']})" if me.get("team") else "") + f"\n{account.address()}/app/")
@@ -679,8 +679,8 @@ def cmd_logout(a: argparse.Namespace) -> int:
     try:
         account.disconnect()
     except account.AccountError as exc:
-        tell(f"The key could not be taken back on the server, do that at {account.address()}/app/. {exc}")
-    print("This machine is not connected any more. Your own rules do not hold here now, the coding pack does.")
+        tell(f"The key could not be revoked on the server; revoke it at {account.address()}/app/. {exc}")
+    print("This machine is disconnected from your account. Your own rules are no longer in force here; the coding pack still is.")
     return 0
 
 
@@ -700,49 +700,49 @@ def parser() -> argparse.ArgumentParser:
         return q
 
     q = command("request", lambda a: (cmd_interface if conversation(a) else cmd_request)(a), "a conversation, or one request with -p", "REQUEST")
-    q.add_argument("-p", "--print", action="store_true", help="one request without the screen; prints the answer")
-    q.add_argument("-c", "--continue", dest="go_on", action="store_true", help="go on with the last conversation here; with -p from the last request")
-    q.add_argument("--resume", nargs="?", const="", metavar="ID", help="go on with another conversation; with -p with a request that broke off")
-    q.add_argument("--more", action="store_true", help="go on from the last request")
-    q.add_argument("--undo", action="store_true", help="take the last change back")
-    q.add_argument("--force", action="store_true", help="with --undo: also files that were changed since")
-    q.add_argument("--list", action="store_true", help="what has been asked here")
-    q.add_argument("--good", action="store_true", help="the last one turned out well")
-    q.add_argument("--bad", metavar="WHY", help="the last one did not. This goes along with every further request")
-    q.add_argument("--kind", choices=("question", "change", "job"), default="", help="what the request is. Otherwise HX finds out")
-    q.add_argument("--full", action="store_true", help="print the whole answer to a question")
+    q.add_argument("-p", "--print", action="store_true", help="run one request without the interface and print the answer")
+    q.add_argument("-c", "--continue", dest="go_on", action="store_true", help="continue the last conversation in this folder; with -p, the last request")
+    q.add_argument("--resume", nargs="?", const="", metavar="ID", help="continue another conversation; with -p, resume an interrupted request")
+    q.add_argument("--more", action="store_true", help="continue from the last request")
+    q.add_argument("--undo", action="store_true", help="revert the files of the last change")
+    q.add_argument("--force", action="store_true", help="with --undo: also revert files that were edited since")
+    q.add_argument("--list", action="store_true", help="list the requests made in this folder")
+    q.add_argument("--good", action="store_true", help="rate the last result as good")
+    q.add_argument("--bad", metavar="WHY", help="rate the last result as bad; the reason is added to the context of later requests")
+    q.add_argument("--kind", choices=("question", "change", "job"), default="", help="the class of the request; detected if omitted")
+    q.add_argument("--full", action="store_true", help="print the complete findings of a question")
     q.add_argument("--show", action="store_true", help="show every command")
     q.add_argument("--alone", action="store_true", help="without the reviewer")
     q.add_argument("--hours", type=float, help="end after this time")
-    q.add_argument("--note", default="", help="something the models should know")
-    q.add_argument("--file", help="read the request from a file, - for the standard input")
-    q = command("setup", cmd_setup, "which model does the work, and which one reviews it")
-    for part, text in (("small", "the model that does the work"), ("reviewer", "the model that reviews it, or none")):
+    q.add_argument("--note", default="", help="additional context for the models")
+    q.add_argument("--file", help="read the request from a file; - for standard input")
+    q = command("setup", cmd_setup, "choose the working model and the reviewer")
+    for part, text in (("small", "the working model"), ("reviewer", "the reviewer, or none")):
         q.add_argument(f"--{part}", metavar="WHICH", help=f"{text}: {', '.join(OFFERS)}, or ENGINE/MODEL:EFFORT")
         q.add_argument(f"--{part}-provider", metavar="NAME", help="built-in engine: the API, openai-chat, openai-responses or anthropic")
-        q.add_argument(f"--{part}-base", metavar="URL", help="built-in engine: base URL of the service")
-        q.add_argument(f"--{part}-key-env", metavar="NAME", help="built-in engine: environment variable that holds the key")
-    q.add_argument("--allow", action="append", metavar="RULE", help="a question of the safety pack that is answered with yes from now on, for example push")
+        q.add_argument(f"--{part}-base", metavar="URL", help="built-in engine: base URL")
+        q.add_argument(f"--{part}-key-env", metavar="NAME", help="built-in engine: name of the environment variable that contains the key")
+    q.add_argument("--allow", action="append", metavar="RULE", help="answer a question of the safety pack with yes permanently, for example push")
     q.add_argument("--ask", action="append", metavar="RULE", help="ask it again")
-    q.add_argument("--hours", type=float, help="a request ends after this time")
-    q.add_argument("--note", help="something that goes along with every request")
+    q.add_argument("--hours", type=float, help="time limit per request")
+    q.add_argument("--note", help="a note that is added to every request")
     q = command("rules", cmd_rules, "show, check FILE, edit, add \"SENTENCE\", from AGENTS.md, push FILE, sync", "WHAT")
     q.add_argument("--yes", action="store_true", help="do not ask")
     command("hooks", cmd_hooks, "on, off or status: enforce your rules in Claude Code, Codex and Antigravity as well", "WHAT")
-    command("check", cmd_check, "do the changes of this branch keep to the rules?").add_argument("--base", help="the branch to compare with (origin/main)")
-    q = command("trial", cmd_trial, "does a small model with HX do as well as what you use today? On past changes of this project")
-    q.add_argument("--changes", type=int, metavar="N", help="so many past changes (10)")
-    q.add_argument("--since", metavar="DATE", help="only changes from this day on, like 2026-01-31")
-    q.add_argument("--test", metavar="COMMAND", help="what runs the tests, for example \"npm test\". {files} stands for the test files of a change. Otherwise HX finds out")
-    q.add_argument("--prepare", metavar="COMMAND", help="what a fresh copy of the project needs before that, for example \"npm ci\". Otherwise node_modules and .venv are copied")
-    q.add_argument("--with", dest="with_", action="append", metavar="WHAT", help="also what you use today: claude, codex or strong (the reviewer of your setup, alone)")
-    q.add_argument("--most-dollars", type=float, default=10, metavar="N", help="this call ends once so much is spent, at list prices (10)")
-    q.add_argument("--minutes", type=float, metavar="N", help="the time for one run (45)")
-    q.add_argument("--list", action="store_true", help="only show which changes could be used. No model is asked")
-    q.add_argument("--again", action="store_true", help="begin a new trial. The old one is kept beside it")
+    command("check", cmd_check, "check the files changed on this branch against the rules (for CI)").add_argument("--base", help="base branch (default: origin/main)")
+    q = command("trial", cmd_trial, "compare HX with the small model alone, or with your current agent, on past commits of this repository")
+    q.add_argument("--changes", type=int, metavar="N", help="number of changes (default: 10)")
+    q.add_argument("--since", metavar="DATE", help="only commits from this date on, for example 2026-01-31")
+    q.add_argument("--test", metavar="COMMAND", help="the test command, for example \"npm test\". {files} is replaced with the test files of the change. Detected if omitted")
+    q.add_argument("--prepare", metavar="COMMAND", help="command that prepares a new copy of the project, for example \"npm ci\". By default node_modules and .venv are copied")
+    q.add_argument("--with", dest="with_", action="append", metavar="WHAT", help="additional arm: claude, codex or strong (the configured reviewer alone)")
+    q.add_argument("--most-dollars", type=float, default=10, metavar="N", help="budget of this invocation at list prices (default: 10)")
+    q.add_argument("--minutes", type=float, metavar="N", help="minutes per run (default: 45)")
+    q.add_argument("--list", action="store_true", help="only list the commits that qualify; calls no model")
+    q.add_argument("--again", action="store_true", help="start a new trial and keep the previous one")
     q.add_argument("--yes", action="store_true", help="do not ask")
-    command("learn", cmd_learn, "rules from what became of earlier changes in this project")
-    command("login", cmd_login, "connect this machine to your account; or sign in to a model service: chatgpt, openai, anthropic", "SERVICE").add_argument("--no-browser", action="store_true")
+    command("learn", cmd_learn, "propose rules from changes that were reverted or edited")
+    command("login", cmd_login, "connect this machine to your account, or sign in to a model provider: chatgpt, openai, anthropic", "SERVICE").add_argument("--no-browser", action="store_true")
     command("logout", cmd_logout, "disconnect this machine", "SERVICE")
     command("account", cmd_account, "who is connected")
     q = command("privacy", cmd_privacy, "what HX shares, the last trace, opting out, deletion", "on|off|last|delete")

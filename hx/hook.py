@@ -328,7 +328,7 @@ def switch(agent: str, on: bool) -> str:
         if not isinstance(data, dict):
             raise ValueError("no object")
     except ValueError as exc:
-        return f"{title}: {path} is not valid JSON ({exc}), so HX leaves it alone"
+        return f"{title}: {path} is not valid JSON ({exc}), so HX did not modify it"
     before = json.dumps(data, sort_keys=True)
     change(data, on)
     if json.dumps(data, sort_keys=True) != before:
@@ -340,7 +340,7 @@ def switch(agent: str, on: bool) -> str:
         os.replace(new, path)
     with contextlib.suppress(OSError):
         without_skill(agent)
-    return f"{title}: hooks {'installed' if on else 'removed'} ({path})" + ("\n  Codex runs new hooks only once you trust them: start codex, type /hooks, and trust the ones of HX." if on and agent == "codex" else "")
+    return f"{title}: hooks {'installed' if on else 'removed'} ({path})" + ("\n  Codex runs new hooks only after you have trusted them: start codex, enter /hooks and trust the entries of HX." if on and agent == "codex" else "")
 
 
 def guarded(agent: str) -> bool:

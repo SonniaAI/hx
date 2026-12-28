@@ -51,7 +51,7 @@ class Cli(Case):
             return "Committed."
         with self.models(Fake(self.project, [CHANGE], [commits])):
             _, _, err = self.hx("--folder", str(self.project), "Make x two and commit it")
-        self.assertIn("It is committed, as you asked", err)
+        self.assertIn("Committed, as requested", err)
 
     def test_a_question(self):
         with self.models(Fake(self.project, [QUESTION], lambda job: f"The {job.step} part names `value_{job.step}`.")):
@@ -59,8 +59,8 @@ class Cli(Case):
         self.assertEqual(out, "The explain part names `value_explain`.\n", err)
 
     def test_what_goes_wrong_is_said(self):
-        self.assertIn("HX has found no model here", self.setup_without_models()[2])
-        self.assertIn("There is no folder", self.hx("--folder", str(self.root / "nothing"), "x")[2])
+        self.assertIn("HX has found no signed-in model provider", self.setup_without_models()[2])
+        self.assertIn("No such folder", self.hx("--folder", str(self.root / "nothing"), "x")[2])
         with self.models(Fake(self.project)):
             code, _, err = self.hx("--folder", str(self.project), "x")
         self.assertEqual(code, 2)
@@ -78,7 +78,7 @@ class Cli(Case):
         self.assertEqual((s.small.engine, s.reviewer.model, s.allow, s.hours), ("muse", "claude-opus-5-6", ["Pushing"], 1))
         self.hx("setup", "--ask", "push", "--reviewer", "none")
         self.assertEqual((Setup.read().allow, Setup.read().reviewer), ([], None))
-        self.assertIn("There is no question", self.hx("setup", "--allow", "rewrite_server")[2])
+        self.assertIn("Unknown question", self.hx("setup", "--allow", "rewrite_server")[2])
         self.hx("setup", "--small", "my-model", "--small-provider", "openai-chat", "--small-base", "http://localhost:8000/v1", "--small-key-env", "MY_KEY")
         self.assertEqual(Setup.read().small.options, {"provider": "openai-chat", "api_base": "http://localhost:8000/v1", "api_key_env": "MY_KEY"})
 
@@ -97,7 +97,7 @@ class Cli(Case):
         (self.project / "a.py").write_text("x = 2\n")
         git(self.project, "commit", "-qam", "fine")
         code, out, _ = self.hx("check", "--base", "base", "--folder", str(self.project))
-        self.assertEqual((code, out), (0, "1 files against base: all keep to the rules\n"))
+        self.assertEqual((code, out), (0, "1 files against base: no violations\n"))
         (self.project / "migrations/1.sql").write_text("changed\n")
         git(self.project, "commit", "-qam", "not fine")
         code, out, _ = self.hx("check", "--base", "base", "--folder", str(self.project))
@@ -111,7 +111,7 @@ class Cli(Case):
         with open(self.project / ".hx" / "lock", "w") as f:
             fcntl.flock(f, fcntl.LOCK_EX)
             with self.models(Fake(self.project)):
-                self.assertIn("already at work", self.hx("--folder", str(self.project), "x")[2])
+                self.assertIn("Another HX process is working", self.hx("--folder", str(self.project), "x")[2])
 
 
 if __name__ == "__main__":

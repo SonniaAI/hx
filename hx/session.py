@@ -250,8 +250,8 @@ class Session:
         return done[-1]
 
 
-HELP = """  /undo            puts the files of the last change back      /undo!  also if you have changed them since
-  /good  /bad WHY  how the last one turned out. What you criticise goes along with every further request
+HELP = """  /undo            revert the files of the last change      /undo!  also if they were edited since
+  /good  /bad WHY  rate the last result. Your criticism is added to the context of later requests
   /list            what has been asked in this folder          /all    the whole last answer
   /resume          goes on with a request that broke off       /new    forget what was said in this conversation
   /rules           the rules that hold here                    /quit"""
@@ -261,11 +261,11 @@ def report(p: Past, done: Outcome, plan: str = "") -> list[str]:
     """the lines under an answer"""
     out = []
     if p["files"]:
-        out.append(f"Changed: {', '.join(p['files'][:12])}{' …' if len(p['files']) > 12 else ''}. " + ("It is committed, as you asked." if p["committed"] else "Nothing is committed."))
+        out.append(f"Changed: {', '.join(p['files'][:12])}{' …' if len(p['files']) > 12 else ''}. " + ("Committed, as requested." if p["committed"] else "Nothing is committed."))
     if any(s.get("step") == "review" and not s.get("answered") for s in done.steps):
-        out.append("The reviewer did not answer, so nobody has read this change.")
+        out.append("The reviewer did not answer, so this change has not been reviewed.")
     if len(done.text) > len(done.short or done.text) + 200:
-        out.append(f"More (all names and values, and what was tried): {p.at / 'answer.md'}")
+        out.append(f"Complete findings (names, values, experiments): {p.at / 'answer.md'}")
     cost = f", ${p['dollars']:.2f}" + (f" at list prices ({plan})" if plan else "") if p["dollars"] is not None else ""
     out.append(f"A {done.kind}, " + duration(p["minutes"]) + cost + f". Everything the models did: {p.at}")
     return out
@@ -273,7 +273,7 @@ def report(p: Past, done: Outcome, plan: str = "") -> list[str]:
 
 def talk(s: Session, tell: Callable[[str], None], rules: Callable[[], str] = lambda: "", plan: str = "", show: Callable[[str], None] = print, read: Callable[[str], str] = input) -> int:
     """A conversation at the terminal. Each request goes on from the last ones."""
-    tell("Ask about the code here, order a change, or give a job. /help shows the commands.")
+    tell("Ask about the code, request a change or describe a job. /help lists the commands.")
     while True:
         try:
             line = read("\nhx> ").strip()
@@ -298,17 +298,17 @@ def talk(s: Session, tell: Callable[[str], None], rules: Callable[[], str] = lam
                 tell(rules())
             elif word in ("/undo", "/undo!"):
                 back, since = s.undo(word.endswith("!"))
-                tell(f"Put back: {', '.join(back)}" if back else f"You have changed these since: {', '.join(since)}. /undo! puts them back all the same." if since else "There is nothing to put back.")
+                tell(f"Put back: {', '.join(back)}" if back else f"These files were edited since: {', '.join(since)}. /undo! reverts them anyway." if since else "There is no change to revert.")
             elif word in ("/good", "/bad"):
                 p = s.judge(word[1:], rest.strip())
-                tell(f"Kept: {word[1:]}." if p else "There is no finished request.")
+                tell(f"Rated {word[1:]}." if p else "There is no completed request to rate.")
             elif word == "/all":
                 show((s.past()[-1].at / "answer.md").read_text(encoding="utf-8") if s.past() else "")
             elif word == "/new":
                 s.here = []
                 tell("A new conversation.")
             elif word.startswith("/") and word != "/resume":
-                tell("There is no such command. /help shows them.")
+                tell("Unknown command. /help lists the commands.")
             else:
                 got = s.resume() if word == "/resume" else s.ask(line)
                 if got is None:
@@ -318,6 +318,6 @@ def talk(s: Session, tell: Callable[[str], None], rules: Callable[[], str] = lam
                 for x in report(*got, plan):
                     tell(x)
         except KeyboardInterrupt:
-            tell("\nStopped. /undo takes back what was changed so far, /resume goes on.")
+            tell("\nInterrupted. /undo reverts the changes made so far, /resume continues.")
         except Exception as exc:  # noqa: BLE001  a conversation goes on
-            tell(f"It broke off: {exc}\nWhat was done so far is in the folder. /resume goes on from the last finished step, /undo takes it back.")
+            tell(f"The request failed: {exc}\nCompleted work is still in the folder. /resume continues from the last completed step, /undo reverts it.")

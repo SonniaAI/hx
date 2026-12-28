@@ -150,7 +150,7 @@ class Hooks(Case):
             hook.switch(agent, False)
             self.assertEqual(json.loads(path.read_text()), text)
         path.write_text("{broken")
-        self.assertIn("leaves it alone", hook.switch("antigravity", True))
+        self.assertIn("did not modify it", hook.switch("antigravity", True))
         self.assertEqual(path.read_text(), "{broken")
 
     def test_the_line_works_from_any_folder(self):

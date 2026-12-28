@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
 import os
+from pathlib import Path
 import re
 import stat
 import threading
@@ -113,6 +114,12 @@ class Content(Traces):
         self.assertTrue(all(set(s) == {"step", "seconds", "dollars", "tokens"} and set(s["tokens"]) == {"in", "cached", "out"} for s in t["steps"]))
         self.assertEqual(t["steps"][1]["tokens"]["in"], 1000)
         self.assertTrue(any("printf" in c["input"] and c["step"] == "work" for c in t["calls"]), t["calls"])
+        page = (Path(__file__).resolve().parent.parent / "docs" / "privacy.md").read_text(encoding="utf-8")
+        example = json.loads(page.split("```json\n", 1)[1].split("```", 1)[0])
+        self.assertEqual(list(example), list(t), "docs/privacy.md shows every field")
+        for part in ("steps", "calls", "files", "remarks"):
+            self.assertEqual({k for x in example[part] for k in x}, {k for x in t[part] for k in x}, part)
+        self.assertEqual(set(example["outcome"]), set(t["outcome"]))
         self.assertEqual([(f["path"], f["how"]) for f in t["files"]], [("a.py", "changed")])
         self.assertIn("+x = 3", t["patch"])
         self.assertEqual([(r["text"], r["sure"], r["counted"], r["resolved"]) for r in t["remarks"]], [("negative numbers", 4, True, True), ("maybe a comment", 1, False, False)])

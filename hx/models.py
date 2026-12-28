@@ -299,7 +299,7 @@ class FreeHand(Engine):
         except Cancelled:
             used = self._spent(agent, before)
             if late.is_set():
-                raise Trouble(f"{self.name} was stopped, because the time is up", used, final=True) from None
+                raise Trouble(f"{self.name} was stopped at the time limit", used, final=True) from None
             raise Stopped("stopped by you") from None
         finally:
             timer.cancel()
@@ -326,7 +326,7 @@ class FreeHand(Engine):
 
         at = session.create(self.folder, interactive=False, overrides=self._config(self.effort))
         agent = self._agent(at, job.system, "", job)
-        (job.home / "session.txt").write_text(f"{at.name}\nEvery request and answer of it: hx engine trace {at.name}\n", encoding="utf-8")
+        (job.home / "session.txt").write_text(f"{at.name}\nRequests and responses of this session: hx engine trace {at.name}\n", encoding="utf-8")
         asked = [self.effort]
         first = [session.context_block(self.folder, project=agent.cfg.get("project_instructions") is True)]
 
@@ -390,7 +390,7 @@ class Program(Engine):
                     self.running.discard(p)
                 self._end(p)
             if late.is_set():
-                raise Trouble(f"{self.name} was stopped, because the time is up", final=True)
+                raise Trouble(f"{self.name} was stopped at the time limit", final=True)
             if stopped:
                 raise Stopped("stopped by you")
             size = errors.seek(0, os.SEEK_END)
@@ -417,7 +417,7 @@ class Program(Engine):
 
 
 class Claude(Program):
-    title, program, install = "Claude Code", "claude", "Install it from claude.com/claude-code and sign in there."
+    title, program, install = "Claude Code", "claude", "Install it from claude.com/claude-code and sign in."
     tells_ends = True
 
     def _call(self, argv: list[str], text: str, seconds: float, watch: Callable[[str], None] = lambda _: None, env: dict[str, str] | None = None, folder: Path | None = None, ended: Callable[[str, str, bool], None] = lambda *_: None,
@@ -458,7 +458,7 @@ class Claude(Program):
         if not self.spec.model and isinstance(last.get("modelUsage"), dict) and last["modelUsage"]:  # the one that your own settings name
             self.name = max(last["modelUsage"], key=lambda m: (last["modelUsage"][m] or {}).get("costUSD") or 0)
         if not last:
-            raise Trouble(f"Claude Code gave no answer. {' '.join(errors.split())[-300:]}")
+            raise Trouble(f"Claude Code returned no answer. {' '.join(errors.split())[-300:]}")
         if last.get("is_error") or last.get("subtype") != "success":
             why = " ".join(str(last.get("result") or last.get("subtype") or "").split())[:400]
             raise Trouble(f"Claude Code: {why}", used, final=any(x in why.lower() for x in ("login", "log in", "usage limit", "limit reached", "api key")))
@@ -487,7 +487,7 @@ class Claude(Program):
             with answered(job):
                 reply, used, session[0] = self._call(argv, text, job.left(), lambda c: job.watch(job.step, c), env, ended=job.ended, ran=job.ran)
             job.session = session[0]
-            (job.home / "session.txt").write_text(f"{session[0]}\nTo look at it or go on with it in Claude Code: claude --resume {session[0]}\n", encoding="utf-8")
+            (job.home / "session.txt").write_text(f"{session[0]}\nTo inspect or continue it in Claude Code: claude --resume {session[0]}\n", encoding="utf-8")
             return reply, used
 
         return say
@@ -519,7 +519,7 @@ class Antigravity(Program):
         def say(text: str) -> tuple[str, Used]:
             reply, used, conversation[0] = self._call(text if conversation[0] else f"{job.system}\n\n# The request\n\n{text}", self.effort, job.left(), conversation[0], job.home)
             job.session = conversation[0]
-            (job.home / "session.txt").write_text(f"{conversation[0]}\nTo look at it or go on with it in Antigravity: agy --conversation {conversation[0]}\n", encoding="utf-8")
+            (job.home / "session.txt").write_text(f"{conversation[0]}\nTo inspect or continue it in Antigravity: agy --conversation {conversation[0]}\n", encoding="utf-8")
             return reply, used
 
         return say
@@ -571,7 +571,7 @@ class Muse(Program):
             got = self._call(text if begun else f"{job.system}\n\n# The request\n\n{text}", self.effort, job.left(), session, job.home, self.folder, lambda c: job.watch(job.step, c), ran=job.ran)
             begun.append(1)
             job.session = session
-            (job.home / "session.txt").write_text(f"{session}\nTo look at it or go on with it in Muse Code: muse resume {session}\n", encoding="utf-8")
+            (job.home / "session.txt").write_text(f"{session}\nTo inspect or continue it in Muse Code: muse resume {session}\n", encoding="utf-8")
             return got
 
         return say

@@ -101,7 +101,7 @@ class WithFreeHand(Case):
         e = self.engine({"bash": "sleep 60"}, "never")
         with self.assertRaises(Trouble) as c:
             e.work(self.job(left=lambda: 2.0))
-        self.assertIn("time is up", str(c.exception))
+        self.assertIn("at the time limit", str(c.exception))
 
 
 if __name__ == "__main__":

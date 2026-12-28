@@ -112,7 +112,7 @@ class Conversation(Interface):
         reviewer = Fake(self.project, [json.dumps({"points": [remark("negative numbers", 4)]})], name="strong")
         self.open(CHANGE, EDIT, "Made it two.", {"bash": "printf 'x = 3\\n' > a.py"}, "Also negative ones.", reviewer=reviewer)
         said = self.say("Please make x two in the file a.py")
-        for line in ("Made it two.", "strong reads the change once", "rule “Review”", "negative numbers", "completes the work", "Also negative ones.", "Changed: a.py"):
+        for line in ("Made it two.", "strong reads the change once", "rule “Review”", "negative numbers", "resolves the findings", "Also negative ones.", "Changed: a.py"):
             self.assertIn(line, said)
         self.assertEqual(said.count("Please make x two"), 1, "the user's words stand there once")
         self.assertNotIn(self.app.kept["sent"][-1]["head"][:60], said, "what HX tells the model is not shown")
@@ -122,8 +122,9 @@ class Conversation(Interface):
         why = self.say("/why")
         self.assertIn("rule “Completion”", why)
         self.assertIn("because", why)
-        with mock.patch.object(self.app, "select", lambda *a, **k: 1):
+        with mock.patch.object(self.app, "select", lambda *a, **k: 1), mock.patch.object(self.app.talk, "share") as share:
             self.say("/undo")
+        self.assertEqual([c.args[0]["undone"] for c in share.call_args_list], [True], "the trace is sent again")
         self.assertEqual((self.project / "a.py").read_text(), "x = 1\n")
         self.assertTrue(self.app.talk.past()[-1]["undone"])
 
@@ -176,7 +177,7 @@ class Conversation(Interface):
             said = self.say("What is the value of x in the file a.py, and why is it that one?")
         self.assertIn("x is one.", said)
         self.assertNotIn("I ran it: 1", said)
-        self.assertIn("/all shows the rest", said)
+        self.assertIn("/all shows the complete findings", said)
         self.assertIn("I ran it: 1", self.say("/all"))
         self.assertEqual(len(self.app.talk.past()), 1)
 
@@ -186,7 +187,7 @@ class Conversation(Interface):
         self.open(JOB, form(("x is two", "met", "cat a.py", "x = 2")), EDIT, form(("x is two", "met", "cat a.py", "x = 2")), *[form(("x is two", "met", "cat a.py", "x = 2"))] * 4)
         said = self.say("Bring the folder to the state that x is two and prove it with a command")
         self.assertIn("○ x is two", said)
-        self.assertIn("so the job goes on", said)
+        self.assertIn("the job continues", said)
         self.assertIn("✓ x is two", said)
         self.assertNotIn('"requirements"', said)
 
@@ -222,7 +223,7 @@ class Conversation(Interface):
 
     def test_a_model_that_breaks_off_is_said(self):
         self.open(404)
-        self.assertIn("Say “go on” to go on", self.say("Hello"))
+        self.assertIn("Enter “go on” to continue", self.say("Hello"))
 
 
 class Asking(Interface):
@@ -302,12 +303,12 @@ class Around(Interface):
             self.assertIn(name, shown)
             self.assertIn(name, self.app.menu_commands([]))
             self.assertTrue(hasattr(self.app, "hx_" + name[1:]), name)
-        self.assertIn("No rule has decided", self.say("/why"))
+        self.assertIn("No rule has made a decision", self.say("/why"))
         self.assertIn("There is no answer", self.say("/all"))
         self.assertIn("nobody reviews", self.say("/reviewer nobody"))
         self.assertIsNone(Setup.read().reviewer)
         self.assertIn("claude-opus-5-6 reviews", self.say("/reviewer claude"))
-        self.assertIn("No rule speaks of", self.say("/rules qqqq"))
+        self.assertIn("No rule matches", self.say("/rules qqqq"))
         self.assertIn("hx login", self.say("/account"))
         with mock.patch.object(self.app, "select", lambda *a, **k: 0):
             self.assertIn("Never run `git push --force`", self.say("/rules push"))
@@ -424,7 +425,7 @@ class CommandLine(Interface):
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             self.assertEqual(terminal.start(self.project, which="nothing"), 2)
-        self.assertIn("There is no conversation", err.getvalue())
+        self.assertIn("Unknown conversation", err.getvalue())
 
     def test_the_first_start_chooses_the_models(self):
         fh.set_trust(self.project, True)
@@ -432,7 +433,7 @@ class CommandLine(Interface):
             seen = []
             terminal.start(self.project)
         self.assertEqual(Setup.read().reviewer.engine, "claude")
-        self.assertIn("Chosen by HX", seen[0].said_first)
+        self.assertIn("Selected from the providers", seen[0].said_first)
 
     def test_nothing_is_signed_in(self):
         fh.set_trust(self.project, True)

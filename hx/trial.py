@@ -54,7 +54,7 @@ class ClaudeToday(Claude):
 class Codex(Program):
     """Codex with your own settings. It does not say what a run costs, so HX counts its tokens."""
 
-    title, program, install = "Codex", "codex", "Install it from openai.com/codex and sign in there."
+    title, program, install = "Codex", "codex", "Install it from openai.com/codex and sign in."
 
     def _call(self, said: str, seconds: float, sandbox: str, folder: Path, watch: Callable[[str], None] = lambda _: None) -> tuple[str, Used]:
         used, reply, wrong = dict(NOTHING), [""], [""]
@@ -175,7 +175,7 @@ class Trial:
         if changed and not self.has_results() and changed != ["minutes"]:
             self.state["checked"] = {}  # other tests may judge other changes
         elif changed and self.has_results():
-            raise NoTrial("This trial has begun with another test command, preparation or time limit, and its results could not be compared. Begin a new one: hx trial --again ...")
+            raise NoTrial("This trial was started with a different test command, preparation or time limit, so the results would not be comparable. Start a new one: hx trial --again ...")
 
     def has_results(self) -> bool:
         """Before the first result everything can still be said differently, for example after --list."""
@@ -202,7 +202,7 @@ class Trial:
         """Looks for changes until there are enough. Costs nothing but the time for the tests."""
         found = history.spread(history.changes(self.project, self.since), self.many)
         if not found and not self.chosen():
-            raise NoTrial(f"There is no commit here that changes both the code and its tests, with {history.LINES[0]} to {history.LINES[1]} changed lines" + (f", since {self.since}" if self.since else "") + ". A trial needs such commits.")
+            raise NoTrial(f"No commit here changes both code and tests, with {history.LINES[0]} to {history.LINES[1]} changed lines" + (f", since {self.since}" if self.since else "") + ". A trial needs such commits.")
         for c in found:
             if len(self.chosen()) >= self.many:
                 break
@@ -284,7 +284,7 @@ class Trial:
         name, _, model = arm.partition("/")
         if name == "strong":
             if not self.setup.reviewer:
-                raise NoTrial("Your setup has no strong model. Name one: hx setup --reviewer claude")
+                raise NoTrial("No reviewer is configured. Specify one: hx setup --reviewer claude")
             return self.setup.reviewer
         return Spec("claude", model) if name == "claude" else Spec("codex", model or codex_model()) if name == "codex" else self.setup.small
 
@@ -338,11 +338,11 @@ class Trial:
         about = sum(n * self.expected(arm) for arm, n in todo.items()) + WRITING * sum(c.commit not in written for c in chosen)
         dark = [self.titles()[a] for a in self.arms if not price_known(self.spec(a))]
         return "\n".join([
-            f"{len(chosen)} changes, {runs} runs still to be made, one after the other, each for {self.minutes:g} minutes at most ({runs * self.minutes / 60:.0f} hours if all of them take that long):",
+            f"{len(chosen)} changes, {runs} runs still to be made, executed sequentially, each limited to {self.minutes:g} minutes at most ({runs * self.minutes / 60:.0f} hours if all of them take that long):",
             *(f"  {n:3}  {self.titles()[arm]}" for arm, n in todo.items()),
-            f"At list prices that will be about ${about:.2f}, if the changes here are like those that we have made in other projects." + (" For what you use today that is only a guess." if len(self.arms) > 2 else "") + f" No run begins that is likely to cost more than what is left of ${self.most:g}; the last one can still go a little beyond. Call it again to go on from there." if not dark else
+            f"Expected cost at list prices: about ${about:.2f}, extrapolated from trials in other projects." + (" The figure for the additional arm is a rough estimate." if len(self.arms) > 2 else "") + f" No run starts if its expected cost exceeds what is left of ${self.most:g}; the last run can exceed the budget slightly. Run the command again to continue." if not dark else
             f"HX does not know what this costs: {', '.join(dark)}. So it cannot hold it to ${self.most:g}.",
-            "The models run commands with your rights, in copies of the project outside of it, and nobody is asked in between. The safety rules of HX hold only where HX itself works.",
+            "The models execute commands with your user's permissions in copies outside the project, without confirmation. The safety rules apply only to the arm that uses HX.",
         ])
 
     def run(self) -> None:
@@ -356,7 +356,7 @@ class Trial:
                 if self.result(c, arm, asked[c.commit]):
                     continue
                 if self.most - self.now < self.dearest(arm):
-                    raise Pause(f"${self.now:.2f} of ${self.most:g} are spent, and the next run could cost more than what is left.")
+                    raise Pause(f"${self.now:.2f} of ${self.most:g} are spent, and the next run could exceed the remaining budget.")
                 self.tell(f"{n} of {len(self.chosen())}, {self.titles()[arm]}: {short(c.subject, 60)}")
                 r = self.one(c, arm, asked[c.commit])
                 self.tell(f"  {r['status']}, {r['minutes']:.1f} minutes" + (f", ${r['dollars']:.2f}" if r["dollars"] is not None else "") + (f". {r['why']}" if r["why"] else ""))

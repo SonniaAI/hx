@@ -61,13 +61,13 @@ def spec_of(words: str, part: str) -> Spec:
     if words in OFFERS:
         spec = getattr(OFFERS[words], part)
         if spec is None:
-            raise SetupError(f"{OFFERS[words].title} has no model that HX would take as a reviewer. Name one: ENGINE/MODEL:EFFORT")
+            raise SetupError(f"{OFFERS[words].title} has no default reviewer. Specify one: ENGINE/MODEL:EFFORT")
         return spec
     m = re.fullmatch(r"(?:([a-z]+)/)?([A-Za-z0-9](?:[\w./@-]*[\w@-])?)(?::([a-z]+))?", words)
     if m and m[1] and m[1] not in (*ENGINES, "freehand"):  # openai/gpt-oss-120b is the name of a model
         m = re.fullmatch(r"()([\w./@-]+?)(?::([a-z]+))?", words) if len(words) > 3 else None
     if not m:
-        raise SetupError(f"HX does not know {words!r}. Write one of {', '.join(OFFERS)}, or ENGINE/MODEL:EFFORT with one of {', '.join(ENGINES)}, for example claude/claude-opus-5-6:medium")
+        raise SetupError(f"Unknown model or engine: {words!r}. Use one of {', '.join(OFFERS)}, or ENGINE/MODEL:EFFORT with one of {', '.join(ENGINES)}, for example claude/claude-opus-5-6:medium")
     return Spec(m[1] or "builtin", m[2], m[3] or "")
 
 
@@ -86,7 +86,7 @@ class Setup:
             raise SetupError(f'"{part}" in {place.home() / "setup.json"} needs "engine" (one of {", ".join(ENGINES)}) and "model"')
         for key, value in x.get("options", {}).items():
             if key.endswith("key_env") and value and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,60}", str(value)):
-                raise SetupError(f'"{key}" has to be the name of an environment variable, and not the key itself')
+                raise SetupError(f'"{key}" must be the name of an environment variable, not the key itself')
         return Spec(x["engine"], x["model"], str(x.get("effort") or ""), x.get("options") or {})
 
     @classmethod
@@ -96,7 +96,7 @@ class Setup:
             return None
         hours = d.get("hours", 2.5)
         if type(hours) not in (int, float) or not 0 < hours <= 48:
-            raise SetupError('"hours" has to be a number from 0 to 48')
+            raise SetupError('"hours" must be a number from 0 to 48')
         return cls(cls._spec(d["small"], "small"), cls._spec(d["reviewer"], "reviewer") if d.get("reviewer") else None, hours, str(d.get("note") or ""), [str(x) for x in d.get("allow") or []], d.get("safety", True) is not False)
 
     def write(self) -> None:

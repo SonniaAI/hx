@@ -318,7 +318,7 @@ class Running(Models):
         path.write_text(path.read_text().replace("Please add a function quad", "Do add a function quad"))
         self.whole(changes=None)
         self.assertEqual({n for _, n in self.runs}, {"quad"}, "a request that has changed is asked again")
-        with self.assertRaisesRegex(history.NoTrial, "another test command"):
+        with self.assertRaisesRegex(history.NoTrial, "a different test command"):
             self.begun(test="make test")
         with self.assertRaisesRegex(history.NoTrial, "another setup"):
             self.begun(Setup(Spec("freehand", "other"), Spec("claude", "strong"))).ready()
@@ -438,7 +438,7 @@ class Running(Models):
         self.assertEqual(t.requests()[self.five], "Add five.\n\nThese have to be exactly so:\n- five(x)")
 
     def test_time_that_is_up_is_a_result(self):
-        self.how = {("small", "five"): Trouble("the time is up", final=True)}
+        self.how = {("small", "five"): Trouble("the at the time limit", final=True)}
         t = self.whole(changes=1, minutes=0.1)
         self.assertEqual(self.status()[self.five[:12], "small"], "failed")
         self.assertIn("1 run did not finish in time", t.report())
@@ -455,7 +455,7 @@ class Running(Models):
         self.assertIn("acme/calc/pull/5</code>", (t.home / "trial.html").read_text())
 
     def test_nothing_to_examine(self):
-        with self.assertRaisesRegex(history.NoTrial, "no commit here that changes both"):
+        with self.assertRaisesRegex(history.NoTrial, "No commit here changes both"):
             self.begun(since="2027-01-01").look()
         with mock.patch.object(trial, "HOPELESS", 3), self.assertRaisesRegex(history.NoTrial, "None of the first 3 changes.*its tests fail with the change as well.*--prepare"):
             self.begun(test="false").look()
@@ -567,9 +567,9 @@ class Line(Models):
     def test_the_whole_way(self):
         code, out, err = self.call("--changes", "2", "--test", TEST, "--yes")
         self.assertEqual(code, 0, err)
-        self.assertIn("2 changes, 4 runs still to be made, one after the other", err)
+        self.assertIn("2 changes, 4 runs still to be made, executed sequentially", err)
         self.assertIn("about $0.70", err)
-        self.assertIn("more than what is left of $10", err)
+        self.assertIn("exceeds what is left of $10", err)
         self.assertIn("| HX (small, reviewed by strong) | 2 of 2 |", out)
         self.assertTrue((self.project / ".hx/trial/trial.html").is_file())
         self.runs.clear()
@@ -582,27 +582,27 @@ class Line(Models):
     def test_nothing_runs_without_a_yes(self):
         code, _, err = self.call("--changes", "1", "--test", TEST)
         self.assertEqual((code, self.runs, self.calls), (1, [], []))
-        self.assertIn("Say --yes", err)
+        self.assertIn("Pass --yes", err)
         with mock.patch.object(cli, "someone_there", lambda: True), mock.patch.object(cli, "trusted", lambda f: None), mock.patch("sys.stdin", mock.Mock(readline=mock.Mock(side_effect=["y\n", "n\n"]))):
             code, _, err = self.call("--changes", "1", "--test", TEST)
         self.assertEqual((code, self.runs, len(self.calls)), (1, [], 1), err)
-        self.assertIn("You can read and change them now", err)
+        self.assertIn("Review and correct them now", err)
 
     def test_the_list_asks_no_model(self):
         code, out, err = self.call("--list", "--changes", "9", "--test", TEST)
         self.assertEqual((code, out.count("\n"), self.calls), (0, 4, []), err)
-        self.assertIn("4 of 6 commits can be examined", err)
+        self.assertIn("4 of 6 commits qualify", err)
 
     def test_what_goes_wrong_is_said(self):
-        self.assertIn("cannot tell how the tests", self.call("--yes")[2])
-        self.assertIn("is no date", self.call("--since", "yesterday")[2])
+        self.assertIn("could not detect the test command", self.call("--yes")[2])
+        self.assertIn("is not a valid date", self.call("--since", "yesterday")[2])
         self.assertIn("--with takes", self.call("--with", "gemini")[2])
-        self.assertIn("larger than 0", self.call("--changes", "0")[2])
-        self.assertIn("not in a git repository", self.hx("trial", "--list", "--folder", str(self.root))[2])
+        self.assertIn("greater than 0", self.call("--changes", "0")[2])
+        self.assertIn("not in a Git repository", self.hx("trial", "--list", "--folder", str(self.root))[2])
         self.how, self.dead = {("small", "five"): [Trouble("limit", final=True)]}, True
         code, _, err = self.call("--changes", "1", "--test", TEST, "--yes")
         self.assertEqual(code, 1)
-        self.assertIn("The trial stops here. small does not answer", err)
+        self.assertIn("The trial has stopped. small does not answer", err)
         self.assertEqual(cli.words_of(["trial", "the", "new", "importer"])[0], "request")
 
 
