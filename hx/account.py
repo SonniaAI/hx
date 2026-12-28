@@ -6,6 +6,7 @@ What is sent, and nothing else:
     a request that has ended      when, what sort, how long, what it cost, which models, how many files and remarks, which rules spoke, your verdict
     learning                      for every changed file what became of it, with numbers in the place of folders and names (d1, e2)
     rules                         the text of your own rules, because you keep them there
+    tools behind hx gateway       names and types of their arguments, no values
 
 Your requests, your code, commands, file names and answers stay here. https://hx.sonnia.ai/docs/privacy/ has an example of each.
 """
