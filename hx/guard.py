@@ -80,7 +80,7 @@ class Guard:
             os.replace(new, path)
 
     def _known(self, s: dict[str, Any]) -> list[Fact]:
-        facts: list[Fact] = [("did", x) for x in s["did"]] + [("passed", x) for x in s["passed"]] + [("changed", x) for x in s["changed"]]
+        facts: list[Fact] = [("run", x) for x in s["did"]] + [("passed", x) for x in s["passed"]] + [("changed", x) for x in s["changed"]]
         facts += [("files_changed", len(s["changed"])), ("minutes", int((time.time() - s["began"]) / 60))]
         if self.kind:
             facts.append(("request.kind", self.kind))
@@ -149,7 +149,7 @@ class Guard:
     def after(self, command: str, code: int) -> str:
         """what the agent hears after a command, for example that a file was put back"""
         with self._state() as s:
-            runs = read(command, self.folder).runs if self.facts & {"did", "passed"} else []
+            runs = read(command, self.folder).runs if self.facts & {"run", "passed"} else []
             s["did"] = list(dict.fromkeys([*s["did"], *runs]))[-3000:]
             told = self._files(s)
             if code == 0:

@@ -7,7 +7,7 @@ What is sent, and nothing else:
     learning                      for every changed file what became of it, with numbers in the place of folders and names (d1, e2)
     rules                         the text of your own rules, because you keep them there
 
-Your requests, your code, commands, file names and answers stay here. docs/privacy.md has an example of each.
+Your requests, your code, commands, file names and answers stay here. https://hx.sonnia.ai/docs/privacy/ has an example of each.
 """
 from __future__ import annotations
 
@@ -235,10 +235,15 @@ def cases(past: list[Any], names: Names) -> list[dict[str, Any]]:
 
 def in_words(proposal: dict[str, Any], names: Names) -> str:
     """a learned rule as text, with the real names put back in"""
-    patterns = {"in": lambda v: f'file.path like "{names.text(v)}/*"', "ending": lambda v: f'file.path like "*{names.text(v)}"', "name": lambda v: f'file.path like ("{names.text(v)}", "*/{names.text(v)}")',
-                "new": lambda v: "file.new" if v else "not file.new", "deleted": lambda v: "file.deleted" if v else "not file.deleted", "kind": lambda v: f"request.kind = {v}", "many": lambda v: f"files_changed >= {int(v)}"}
-    when = [patterns[c["what"]](c["is"]) for c in proposal["when"]]
-    words = [names.text(c["is"]) for c in proposal["when"] if c["what"] in ("in", "ending", "name")]
+    def path(name: str) -> str:
+        """a name inside a pattern: quotation marks are written with a backslash, and a star in a name becomes ?, which stands for one character"""
+        return re.sub(r'(["\\\\])', r"\\\1", name).replace("*", "?")
+
+    patterns = {"in": lambda v: [f'"{path(names.text(v))}/*"'], "ending": lambda v: [f'"*{path(names.text(v))}"'], "name": lambda v: [f'"{path(names.text(v))}"', f'"*/{path(names.text(v))}"']}
+    others = {"new": lambda v: "the file is new" if v else "the file is not new", "deleted": lambda v: "the file is deleted" if v else "the file is not deleted", "kind": lambda v: f"request.kind is {v}", "many": lambda v: f"files_changed >= {int(v)}"}
+    places = [" or ".join(patterns[c["what"]](c["is"])) for c in proposal["when"] if c["what"] in patterns]
+    when = [f"the agent changes {places[0] if places else 'a file'}", *(f"file.path is {p}" for p in places[1:]), *(others[c["what"]](c["is"]) for c in proposal["when"] if c["what"] in others)]
+    words = [names.text(c["is"]) for c in proposal["when"] if c["what"] in patterns]
     name = re.sub(r"_+", "_", re.sub(r"[^a-z0-9]+", "_", " ".join(["changes", *words]).lower())).strip("_")[:50]
     say = f"{proposal['bad']} of {proposal['bad'] + proposal['good']} changes like this were taken back so far."
-    return f'ask {name} "Learned from what became of earlier changes"\n  on edit\n  when {" and ".join(when)}\n  say "{say}"\n'
+    return f'rule {name} "Learned from what became of earlier changes"\n  if {" and ".join(when)}\n  then ask "{say}"\n'

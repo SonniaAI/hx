@@ -73,7 +73,7 @@ def join(drafts: list[str]) -> str:
         facts: list[Fact] = []
         head = None
         for i, (kind, t) in enumerate(blocks):
-            facts += [("block", i), ("block.is", i, kind)]
+            facts += [("block", i), ("block.kind", i, kind)]
             if kind == "heading":
                 head = i
                 continue

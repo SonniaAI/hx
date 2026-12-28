@@ -84,9 +84,9 @@ class Cli(Case):
 
     def test_the_rules_can_be_read(self):
         _, out, _ = self.hx("rules")
-        self.assertIn("this is not allowed if the command runs “git push --force”", out)
+        self.assertIn("HX refuses if the command runs “git push --force”", out)
         _, out, _ = self.hx("rules", "code", "safety")
-        self.assertIn("lock rewrite_server", out)
+        self.assertIn("rule rewrite_server", out)
         self.assertNotIn("rule share_question", out)
 
     def test_check_for_a_pull_request(self):

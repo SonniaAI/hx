@@ -113,9 +113,9 @@ class Keeper:
             output, code = "", None
             if command and time.time() - began < 900:
                 output, code = self.shell(command, 150)
-                facts += [("point.command", i), ("point.exit", i, code)]
+                facts += [("point.testable", i), ("point.exit", i, code)]
                 if expect and expect.lower() in output.lower():
-                    facts.append(("point.found", i))
+                    facts.append(("point.confirmed", i))
                     shown += says == "met" and code == 0
             if isinstance(row.get("remark"), int) and 0 < row["remark"] <= len(self.remarks):
                 facts.append(("point.answers", i, row["remark"]))
@@ -127,7 +127,7 @@ class Keeper:
                 self.best[goal] = min(self.best.get(goal, float("inf")), abs(now - goal))
         facts += [("remark", n) for n in range(1, len(self.remarks) + 1)]
         if len(rest) > 3 and rest.lower().rstrip(".") not in ("none", "nothing", "n/a"):
-            facts.append(("form.leaves_open", "form"))
+            facts.append(("form.incomplete", "form"))
         facts += [(name,) for name, true in (("time_short", self.left() < 900), ("reviewer", self.review is not None), ("reviewed", self.was_read)) if true]
         a = decide("ending", facts)
         points, owed, whole = dict(a.all("point.open")), [n for n, in a.all("remark.open")], [why for _, why in a.all("form.open")]

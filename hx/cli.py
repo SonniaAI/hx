@@ -294,7 +294,7 @@ def save_rules(text: str, yes: bool = False) -> int:
     return 0
 
 
-ADD = """You turn a wish into a rule of the rule language described below. Reply with the text of the rule alone, without a code block and without an explanation. Take `lock` if it must never happen, `ask` if the user wants to be asked, `remind` if the agent should only hear something. The text after `say` is for the agent (lock, remind) or for the user (ask). If the wish cannot be said with these facts, reply with one line that begins with CANNOT: and says why.
+ADD = """You turn a wish into a rule of the rule language described below. Reply with the text of the rule alone, without a code block and without an explanation. The rule ends in `then refuse` if it must never happen, in `then ask` if the user wants to be asked, and in `then remind` if the agent should only hear something. The text behind refuse and remind is for the agent, the one behind ask is for the user. If the wish cannot be said with these conditions, reply with one line that begins with CANNOT: and says why.
 
 """
 
@@ -320,7 +320,7 @@ def cmd_rules(a: argparse.Namespace) -> int:
         import shlex
         path = place.home() / "own.rules"
         old = own_rules()
-        place.write(path, old or '# Rules of your own. docs/rules.md explains the language.\n\nlock old_migrations "Written migrations are history"\n  on edit\n  when file.path like "migrations/*"\n  unless file.new\n  say "Write a new migration instead of changing an old one."\n')
+        place.write(path, old or '# Rules of your own. https://hx.sonnia.ai/docs/rules/ explains the language.\n\nrule old_migrations "Written migrations are history"\n  if the agent changes "migrations/*"\n  then refuse "Write a new migration instead of changing an old one."\n  unless the file is new\n')
         while True:
             subprocess.call([*shlex.split(os.environ.get("VISUAL") or os.environ.get("EDITOR") or "vi"), str(path)])
             text = path.read_text(encoding="utf-8")
@@ -438,7 +438,7 @@ def cmd_login(a: argparse.Namespace) -> int:
     import webbrowser
     share = someone_there() and input("Show the names of your projects in the overview? Otherwise they appear as numbers. [y/N] ").strip().lower() in ("y", "yes")
     got = account.connect(tell, webbrowser.open if someone_there() and not a.no_browser else lambda _: None, share)
-    print(f"Connected as {got.get('email', '')}, plan: {got.get('plan', 'free')}. What is sent, and what is not: docs/privacy.md")
+    print(f"Connected as {got.get('email', '')}, plan: {got.get('plan', 'free')}. What is sent, and what is not: https://hx.sonnia.ai/docs/privacy/")
     return 0
 
 

@@ -142,6 +142,8 @@ def apply(program: dict[str, Any], given: list[Fact], action: str = "") -> Answe
     """What follows from the facts. action: what the agent is about to do; locks and reminders that are about it speak if their conditions hold."""
     if program.get("language") != 1:
         raise ValueError("these rules need a newer version of HX")
+    if program.get("plan"):
+        raise ValueError("these rules make a plan, and this version of HX applies only rules that decide")
     facts: dict[str, set[tuple]] = {}
     for name, args in program["things"]:
         facts.setdefault(name, set()).add(tuple(args))

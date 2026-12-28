@@ -134,7 +134,7 @@ class Accounts(Case):
         for letter, text in (("d", "db"), ("d", "db/migrations"), ("e", ".sql")):
             names.number(letter, text)
         rule = account.in_words({"when": [{"what": "in", "is": "d2"}, {"what": "new", "is": False}], "bad": 4, "good": 1}, names)
-        self.assertEqual(rule, 'ask changes_db_migrations "Learned from what became of earlier changes"\n  on edit\n  when file.path like "db/migrations/*" and not file.new\n  say "4 of 5 changes like this were taken back so far."\n')
+        self.assertEqual(rule, 'rule changes_db_migrations "Learned from what became of earlier changes"\n  if the agent changes "db/migrations/*" and the file is not new\n  then ask "4 of 5 changes like this were taken back so far."\n')
 
     def test_logging_out(self):
         self.signed_in()
