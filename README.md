@@ -73,6 +73,8 @@ hx guard off
 
 In Claude Code and Codex this includes the end of the work, for example "`npm test` must pass before finishing". Codex runs new hooks only once you trust them: type `/hooks` there.
 
+These agents also get a [skill](hx/skills/hx-rules/SKILL.md) that teaches them the grammar of the rules. Ask one of them: "Turn the conventions in our AGENTS.md into HX rules." `hx rules check team.rules` checks any file of rules, without an account.
+
 ## Guardrails for your company's tools
 
 An agent that refunds orders or sends e-mails works with tools that speak MCP. `hx gateway` stands in front of them and holds every call to your rules:
@@ -89,7 +91,7 @@ More in [Guardrails in front of your company's tools](docs/gateway.md). Rules of
 
 ## With an account
 
-The agent, the coding rules and the safety rules are free and stay on your machine. An account at [hx.sonnia.ai](https://hx.sonnia.ai) adds what needs a server: rules of your own (`hx rules add "never touch old migrations"`), rules learned from what became of earlier changes, an overview, and rules for a whole team, also in the CI (`hx check`).
+The agent, the coding rules and the safety rules are free and stay on your machine. An account at [hx.sonnia.ai](https://hx.sonnia.ai) adds an overview of all your machines. With the Pro plan come rules of your own (`hx rules add "never touch old migrations"`), rules learned from what became of earlier changes, and your rules in the CI (`hx check`) and in front of [tools that your agents use](docs/gateway.md). Rules and records for a whole company are part of Enterprise.
 
 ## Built on FreeHand
 
