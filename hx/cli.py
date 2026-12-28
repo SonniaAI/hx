@@ -8,7 +8,7 @@
 
     hx setup                which model does the work, and which one reviews it
     hx rules                the rules that hold here, in plain English
-    hx guard on             the same rules hold in FreeHand, Claude Code and Antigravity
+    hx guard on             the same rules hold in FreeHand, Claude Code, Codex and Antigravity
     hx check                do the changes of this branch keep to the rules? For your CI
     hx login                connects this machine to your account (rules of your own, learning, overview). Not needed
 """
@@ -531,7 +531,7 @@ def parser() -> argparse.ArgumentParser:
     q.add_argument("--note", help="something that goes along with every request")
     q = command("rules", cmd_rules, "show, check FILE, edit, add \"SENTENCE\", from AGENTS.md, push FILE, sync", "WHAT")
     q.add_argument("--yes", action="store_true", help="do not ask")
-    command("guard", cmd_guard, "on, off or status: the same rules in FreeHand, Claude Code and Antigravity", "WHAT")
+    command("guard", cmd_guard, "on, off or status: the same rules in FreeHand, Claude Code, Codex and Antigravity", "WHAT")
     command("check", cmd_check, "do the changes of this branch keep to the rules?").add_argument("--base", help="the branch to compare with (origin/main)")
     command("learn", cmd_learn, "rules from what became of earlier changes in this project")
     command("login", cmd_login, "connect this machine to your account; or sign in to a model service: chatgpt, openai, anthropic", "SERVICE").add_argument("--no-browser", action="store_true")

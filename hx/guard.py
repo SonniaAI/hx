@@ -28,6 +28,7 @@ from .shell import Read, read
 Ask = Callable[[str, str], bool]  # (what it is about, the question) -> yes
 ANYWAY = "Do not look for a way round it. If the task cannot be done without it, say so in your answer."
 HIDDEN = "It has run in a line that does not say how it ended, because of a pipe, `;`, `||` or `&`. Run it by itself."
+END = "This message comes from HX, which checks the work in this folder against rules that the user has set. The work cannot end yet."
 MOST_REFUSALS = 4  # so often the end of a run is refused by the same rule
 
 
@@ -115,6 +116,8 @@ class Guard:
             if f.kind == "lock":
                 self._record(action, what, pack, f, "refused")
                 self.tell(f"refused by the rule “{f.rule}”  {' '.join(what.split())[:100]}")
+                if action == "finish":
+                    return f"{END} {f.say if f.say.startswith(f.rule.removesuffix(' …')) else f'The rule “{f.rule}” says: {f.say}'} {ANYWAY}", []
                 return f"{heard('Not allowed', f)} {ANYWAY}", []
         for pack, f in fired:
             if f.kind == "ask" and [f"{pack}/{f.rule}", what] not in s["agreed"]:
@@ -155,17 +158,33 @@ class Guard:
             why, notes = self._speak(s, "command", command, *([*(("command.runs", x) for x in r.runs), *(("command.names", x) for x in r.names), *known] for r in ([got] if len(got.parts) < 2 else [got, *got.parts])))
             return why, "\n".join(notes)
 
-    def after(self, command: str, code: int) -> str:
-        """what the agent hears after a command, for example that a file was put back"""
+    def after(self, command: str, code: int | None, key: str = "") -> str:
+        """what the agent hears after a command, for example that a file was put back. code: how it ended; None if that is not known yet, then settle() says so later"""
         with self._state() as s:
             got = read(command, self.folder) if self.facts & {"run", "passed"} else Read()
             s["did"] = list(dict.fromkeys([*s["did"], *got.runs]))[-3000:]
             tree = s["tree"]
             told = self._files(s)
-            passed = [] if code else got.sure if s["tree"] == tree else got.last  # what ran before files were changed says nothing about them
-            s["passed"] = list(dict.fromkeys([*s["passed"], *passed]))[-3000:]
-            s["hidden"] = [x for x in dict.fromkeys([*s.get("hidden", []), *(got.runs if not code else [])]) if x not in s["passed"]][-1000:]
+            passed = got.sure if s["tree"] == tree else got.last  # what ran before files were changed says nothing about them
+            if code is None:
+                s["unsure"] = [*s.get("unsure", []), [key, passed, got.runs, s["tree"]]][-50:]
+                return told
+            self._ended(s, passed if not code else [], got.runs if not code else [])
             return told
+
+    def settle(self, codes: Callable[[set[str]], dict[str, int]]) -> None:
+        """how commands have ended of which that was not known. codes: key -> exit code, for those that are known by now"""
+        with self._state() as s:
+            waiting = s.get("unsure", [])
+            known = codes({w[0] for w in waiting}) if waiting else {}
+            for key, passed, runs, tree in waiting:
+                if known.get(key) == 0:
+                    self._ended(s, passed if tree == s["tree"] else [], runs)
+            s["unsure"] = [w for w in waiting if w[0] not in known]
+
+    def _ended(self, s: dict[str, Any], passed: list[str], runs: list[str]) -> None:
+        s["passed"] = list(dict.fromkeys([*s["passed"], *passed]))[-3000:]
+        s["hidden"] = [x for x in dict.fromkeys([*s.get("hidden", []), *runs]) if x not in s["passed"]][-1000:]
 
     def _files(self, s: dict[str, Any]) -> str:
         if not self.watch_files:
@@ -203,6 +222,17 @@ class Guard:
         with self._state() as s:
             why, notes = self.file(s, name, new=not (self.folder / name).exists())
             return why, "\n".join(notes)
+
+    def edits(self, files: list[tuple[str, bool, bool]]) -> tuple[str, str]:
+        """the same for several files at once: (path, is it new, is it deleted)"""
+        with self._state() as s:
+            told: list[str] = []
+            for name, new, deleted in files:
+                why, notes = self.file(s, name, new=new, deleted=deleted)
+                told += notes
+                if why:
+                    return why, ""
+            return "", "\n".join(told)
 
     def ending(self) -> str:
         """why the work cannot end yet, or nothing"""

@@ -65,6 +65,7 @@ Stop when the request has cost more than $5.
 | the file is new; it has been deleted; its path is `src/*` | the file that has just changed. *It* is always the first thing that the sentence names |
 | `src/*` has changed | a file that was changed in this request |
 | more than 20 files have changed | how many files were changed in this request |
+| any file has changed | whether there is a change at all; the opposite is “no file has changed” |
 | `npm install` has been run | something that was run in this request |
 | `npm test` has passed | something that ran without an error since the last change to a file |
 | the request is a question | a question, a change or a job |

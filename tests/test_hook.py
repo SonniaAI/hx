@@ -43,6 +43,58 @@ class Hooks(Case):
         self.assertIn("migrations/1.sql", got["reason"])
         self.assertEqual((self.project / "migrations" / "1.sql").read_text(), "create table a;\n")
 
+    TESTS = {"rule": "tests", "kind": "lock", "on": ["finish"], "say": "Run the tests.", "when": [["not", "passed", ["npm test"]], ["is", "files_changed", ["?n"]], ["cmp", ">", "?n", 0]]}
+
+    def test_the_end_in_claude_code(self):
+        self.own_rules(self.TESTS)
+        self.assertEqual(self.claude("Stop", "", {}), {})
+        self.claude("PreToolUse", "Bash", {"command": "ls"})
+        (self.project / "a.js").write_text("1\n")
+        self.claude("PostToolUse", "Edit", {"file_path": str(self.project / "a.js")})
+        got = self.claude("Stop", "", {})
+        self.assertEqual(got["decision"], "block")
+        self.assertIn("Run the tests.", got["reason"])
+        self.claude("PostToolUse", "Bash", {"command": "npm test 2>&1 | tail"})
+        self.assertIn("Run it by itself", self.claude("Stop", "", {})["reason"])
+        self.claude("PostToolUseFailure", "Bash", {"command": "npm test"})
+        self.assertEqual(self.claude("Stop", "", {})["decision"], "block")
+        self.claude("PostToolUse", "Bash", {"command": "npm test"})
+        self.assertEqual(self.claude("Stop", "", {}), {})
+
+    def test_codex(self):
+        self.own_rules(self.LOCK, self.TESTS)
+        record = self.root / "rollout.jsonl"
+        record.write_text("")
+        def call(event, tool="", command="", key="exec-1"):
+            code, out, _ = self.call("codex", {"hook_event_name": event, "session_id": "c", "cwd": str(self.project), "transcript_path": str(record), "tool_name": tool, "tool_input": {"command": command}, "tool_use_id": key, "tool_response": ""})
+            self.assertEqual(code, 0)
+            return json.loads(out)
+        def ended(key, code):
+            with open(record, "a") as f:
+                f.write(json.dumps({"type": "event_msg", "payload": {"type": "item_completed", "item": {"type": "CommandExecution", "id": key, "exit_code": code}}}, separators=(",", ":")) + "\n")
+        self.assertEqual(call("PreToolUse", "Bash", "ls"), {})
+        got = call("PreToolUse", "Bash", "git push")["hookSpecificOutput"]
+        self.assertEqual(got["permissionDecision"], "deny", "Codex does not let a hook ask")
+        self.assertIn("let him run it", got["permissionDecisionReason"])
+        patch = "*** Begin Patch\n*** Add File: new.js\n+1\n*** Update File: migrations/1.sql\n@@\n-a\n+b\n*** End Patch"
+        self.assertIn("Write a new one.", call("PreToolUse", "apply_patch", patch)["hookSpecificOutput"]["permissionDecisionReason"])
+        self.assertEqual(call("PreToolUse", "apply_patch", "*** Begin Patch\n*** Add File: migrations/2.sql\n+x\n*** End Patch"), {}, "a new file is fine")
+        (self.project / "migrations" / "2.sql").write_text("x\n")
+        self.assertEqual(call("PostToolUse", "apply_patch", patch), {})
+        self.assertEqual(call("Stop")["decision"], "block")
+        call("PostToolUse", "Bash", "npm test", "exec-2")
+        self.assertEqual(call("Stop")["decision"], "block", "how it ended is not known yet")
+        ended("exec-2", 1)
+        self.assertEqual(call("Stop")["decision"], "block", "it has failed")
+        call("PostToolUse", "Bash", "npm test", "exec-3")
+        ended("exec-3", 0)
+        self.assertEqual(call("Stop"), {})
+
+    def test_a_broken_guard_does_not_hold_the_end_for_ever(self):
+        with mock.patch.object(hook, "guard_of", side_effect=OSError("disk full")):
+            self.assertIn("systemMessage", self.claude("Stop", "", {}))
+            self.assertEqual(self.claude("PreToolUse", "Bash", {"command": "ls"})["hookSpecificOutput"]["permissionDecision"], "deny")
+
     def test_antigravity(self):
         self.own_rules(self.LOCK)
         def call(event, name, args, **more):

@@ -65,9 +65,11 @@ So look at every change before you merge it. These are our own tests and no offi
 ## The same rules in your other agents
 
 ```bash
-hx guard on             # FreeHand, Claude Code and Antigravity ask HX before a command runs or a file is changed
+hx guard on             # FreeHand, Claude Code, Codex and Antigravity ask HX before a command runs or a file is changed
 hx guard off
 ```
+
+In Claude Code and Codex this includes the end of the work, for example "`npm test` must pass before finishing". Codex runs new hooks only once you trust them: type `/hooks` there.
 
 ## With an account
 

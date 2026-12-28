@@ -1,7 +1,7 @@
-"""Lets the rules speak in other agents as well. FreeHand, Claude Code and Antigravity can call a program before a command runs or a file is
-written; `hx guard on` makes that program HX, so the same rules hold whichever agent you work with.
+"""Lets the rules speak in other agents as well. FreeHand, Claude Code, Codex and Antigravity can call a program before a command runs or a file
+is written, Claude Code and Codex also before the work ends; `hx guard on` makes that program HX, so the same rules hold whichever agent you work with.
 
-    hx hook freehand | claude | antigravity       is what they call: an event as JSON comes in, the decision goes out
+    hx hook freehand | claude | codex | antigravity       is what they call: an event as JSON comes in, the decision goes out
 
 If HX itself fails here, the command does not run and the reason says so. `hx guard off` takes the calls out again.
 """
@@ -75,7 +75,12 @@ def guard_of(agent: str, session: str, folder: str) -> Guard:
     if home:  # HX itself has started this agent
         return Guard(os.environ.get("HX_FOLDER") or folder, packs(), Path(home), kind=os.environ.get("HX_REQUEST_KIND", ""), ask=over_there(Path(home)) if os.environ.get("HX_ASKS") else None)
     at = place.home() / "guard" / f"{agent}-{re.sub(r'[^A-Za-z0-9_-]', '', session)[:80] or 'session'}"
-    return Guard(folder, packs(), at, ask=None if agent == "freehand" else defer)
+    return Guard(folder, packs(), at, ask=None if agent in ("freehand", "codex") else defer)
+
+
+def to_user(why: str) -> str:
+    """for agents that cannot put a question of ours to their user"""
+    return why.replace("and nobody is here to answer: ", "so tell him what you want to run and why, and let him run it: ")
 
 
 def inside(path: str, folder: Path) -> str:
@@ -100,25 +105,72 @@ def freehand(e: dict[str, Any]) -> int:
         return 1
     why, _ = g.before(command)
     if why:
-        print(why.replace("and nobody is here to answer: ", "so tell him what you want to run and why, and let him run it: "), file=sys.stderr)
+        print(to_user(why), file=sys.stderr)
         return 1
     return 0
+
+
+def decided(decision: str, why: str) -> dict[str, Any]:
+    """before a tool runs: deny or ask with a reason, or only something to hear"""
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", **({"permissionDecision": decision, "permissionDecisionReason": why} if decision else {"additionalContext": why})}}
 
 
 def claude(e: dict[str, Any]) -> dict[str, Any]:
     event, tool, given = str(e.get("hook_event_name")), str(e.get("tool_name")), e.get("tool_input") or {}
     g = guard_of("claude", str(e.get("session_id") or ""), str(e.get("cwd") or "."))
-    say = lambda decision, why: {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": why}}  # noqa: E731
+    if event == "Stop":
+        why = g.ending()
+        return {"decision": "block", "reason": why} if why else {}
     if event == "PreToolUse":
         g.begin()
         try:
             why, note = g.before(str(given.get("command") or "")) if tool == "Bash" else g.edit(inside(str(given.get("file_path") or given.get("notebook_path") or ""), g.folder))
         except AskUser as exc:
-            return say("ask", str(exc))
-        if why:
-            return say("deny", why)
-        return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": note}} if note else {}
+            return decided("ask", str(exc))
+        return decided("deny", why) if why else decided("", note) if note else {}
     told = g.after(str(given.get("command") or ""), 0 if event == "PostToolUse" else 1) if tool == "Bash" else g.whole_run()
+    return {"decision": "block", "reason": told} if told else {}
+
+
+def exit_codes(path: str, keys: set[str]) -> dict[str, int]:
+    """Codex does not tell a hook how a command ended, but it writes that into its record of the session"""
+    out: dict[str, int] = {}
+    try:
+        with open(path, "rb") as f:
+            f.seek(max(0, os.path.getsize(path) - 8_000_000))
+            for row in f.read().splitlines():
+                if b'"exit_code"' in row and b'"CommandExecution"' in row:
+                    try:
+                        item = json.loads(row)["payload"]["item"]
+                        if item["id"] in keys and isinstance(item["exit_code"], int):
+                            out[item["id"]] = item["exit_code"]
+                    except (ValueError, KeyError, TypeError):
+                        continue
+    except OSError:
+        pass
+    return out
+
+
+def patched(patch: str) -> list[tuple[str, bool, bool]]:
+    """the files that a patch of Codex is about: (path, is it new, is it deleted)"""
+    out = [(m[2].strip(), m[1] == "Add", m[1] == "Delete") for m in re.finditer(r"^\*\*\* (Add|Update|Delete) File: (.+)$", patch, re.M)]
+    return out + [(m[1].strip(), True, False) for m in re.finditer(r"^\*\*\* Move to: (.+)$", patch, re.M)]
+
+
+def codex(e: dict[str, Any]) -> dict[str, Any]:
+    event, tool, given = str(e.get("hook_event_name")), str(e.get("tool_name")), e.get("tool_input") or {}
+    command = str(given.get("command") or "") if isinstance(given, dict) else str(given)
+    g, record = guard_of("codex", str(e.get("session_id") or ""), str(e.get("cwd") or ".")), str(e.get("transcript_path") or "")
+    g.settle(lambda keys: exit_codes(record, keys))
+    if event == "Stop":
+        why = g.ending()
+        return {"decision": "block", "reason": why} if why else {}
+    if event == "PreToolUse":
+        g.begin()
+        why, note = g.before(command) if tool == "Bash" else g.edits([(inside(p, g.folder), new, gone) for p, new, gone in patched(command)]) if tool == "apply_patch" else ("", "")
+        return decided("deny", to_user(why)) if why else decided("", note) if note else {}
+    key = str(e.get("tool_use_id") or "")
+    told = g.after(command, exit_codes(record, {key}).get(key), key) if tool == "Bash" else g.whole_run()
     return {"decision": "block", "reason": told} if told else {}
 
 
@@ -141,18 +193,20 @@ def antigravity(e: dict[str, Any]) -> dict[str, Any]:
 
 
 def main(agent: str) -> int:
+    event: dict[str, Any] = {}
     try:
         event = json.load(sys.stdin)
         if agent == "freehand":
             return freehand(event)
-        print(json.dumps({"claude": claude, "antigravity": antigravity}[agent](event)))
+        print(json.dumps({"claude": claude, "codex": codex, "antigravity": antigravity}[agent](event)))
         return 0
     except Exception as exc:  # noqa: BLE001  a guard that breaks must not open the door
         why = f"HX could not check this against the rules ({type(exc).__name__}: {str(exc)[:200]}). The user can switch the guard off with: hx guard off"
         if agent == "freehand":
             print(why, file=sys.stderr)
             return 1
-        print(json.dumps({"decision": "deny", "reason": why} if agent == "antigravity" else {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": why}}))
+        ends = agent != "antigravity" and isinstance(event, dict) and event.get("hook_event_name") == "Stop"  # the end cannot open a door; blocking it without need would never end
+        print(json.dumps({"systemMessage": why} if ends else {"decision": "deny", "reason": why} if agent == "antigravity" else decided("deny", why)))
         return 0
 
 
@@ -173,9 +227,17 @@ def _freehand(d: dict[str, Any], on: bool) -> None:
 
 
 def _claude(d: dict[str, Any], on: bool) -> None:
+    _events(d, on, "claude", {"PreToolUse": "Bash|Edit|Write|NotebookEdit", "PostToolUse": "Bash|Edit|Write|NotebookEdit", "PostToolUseFailure": "Bash|Edit|Write|NotebookEdit", "Stop": ""})
+
+
+def _codex(d: dict[str, Any], on: bool) -> None:
+    _events(d, on, "codex", {"PreToolUse": "Bash|apply_patch", "PostToolUse": "Bash|apply_patch", "Stop": ""})
+
+
+def _events(d: dict[str, Any], on: bool, agent: str, events: dict[str, str]) -> None:
     hooks = d.setdefault("hooks", {})
-    for event in ("PreToolUse", "PostToolUse", "PostToolUseFailure"):
-        hooks[event] = [x for x in hooks.get(event) or [] if not _mine(x)] + [{"matcher": "Bash|Edit|Write|NotebookEdit", "hooks": [{"type": "command", "command": line("claude"), "timeout": 60}]}] * on
+    for event, tools in events.items():
+        hooks[event] = [x for x in hooks.get(event) or [] if not _mine(x)] + [{**({"matcher": tools} if tools else {}), "hooks": [{"type": "command", "command": line(agent), "timeout": 60}]}] * on
         if not hooks[event]:
             del hooks[event]
     if not hooks:
@@ -194,6 +256,7 @@ def places() -> dict[str, tuple[str, Path, Callable[[dict[str, Any], bool], None
     return {
         "freehand": ("FreeHand", Path(os.environ.get("FREEHAND_HOME") or home / ".freehand") / "config.json", _freehand),
         "claude": ("Claude Code", Path(os.environ.get("CLAUDE_CONFIG_DIR") or home / ".claude") / "settings.json", _claude),
+        "codex": ("Codex", Path(os.environ.get("CODEX_HOME") or home / ".codex") / "hooks.json", _codex),
         "antigravity": ("Antigravity", home / ".gemini" / "config" / "hooks.json", _antigravity),
     }
 
@@ -222,7 +285,7 @@ def switch(agent: str, on: bool) -> str:
         new = path.with_name(path.name + ".new")
         new.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         os.replace(new, path)
-    return f"{title}: {'guarded' if on else 'not guarded'}  ({path})"
+    return f"{title}: {'guarded' if on else 'not guarded'}  ({path})" + ("\n  Codex runs new hooks only once you trust them: start codex, type /hooks, and trust the ones of HX." if on and agent == "codex" else "")
 
 
 def guarded(agent: str) -> bool:
