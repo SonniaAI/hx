@@ -23,7 +23,7 @@ from rich.table import Table
 from rich.text import Text
 
 from . import __version__, account, hook, place, stay
-from .agent import Coder
+from .agent import STEPS, Coder
 from .engine import Fact
 from .models import ENGINES, Engine, FreeHand, Job, Spec, Stopped, Trouble, Used, _worker, engine
 from .rules import coding, painted
@@ -55,7 +55,7 @@ NEEDS: list[tuple[Any, str, str]] = [
     (ui.Interactive, "command", "text"), (ui.Interactive, "menu_commands", "skills"), (ui.Interactive, "observe", "kind data"), (ui.Interactive, "interrupt", ""), (ui.Interactive, "undo", ""),
     (ui.Interactive, "help", ""), (ui.Interactive, "login", ""), (ui.Interactive, "print_banner", "c"), (ui.Interactive, "footer_parts", ""), (ui.Interactive, "goodbye", ""),
     (ui.Interactive, "select", "title rows initial subtitle filterable"), (ui.Interactive, "wait", "label work"), (ui.Interactive, "say", "text style_"), (ui.Interactive, "set_config", "key value"),
-    (ui.Interactive, "set_session_config", "key value"), (ui.Interactive, "refresh", ""), (ui.Interactive, "run", ""), (ui.Renderer, "replay", "entry"), (ui.Renderer, "doing", ""), (ui.Renderer, "notice", "text style_"),
+    (ui.Interactive, "set_session_config", "key value"), (ui.Interactive, "refresh", ""), (ui.Interactive, "run", ""), (ui.Interactive, "resume", ""), (ui.Interactive, "start_over", ""), (ui.Interactive, "forget_inputs", ""), (ui, "session_rows", "found"), (ui.Renderer, "replay", "entry"), (ui.Renderer, "doing", ""), (ui.Renderer, "notice", "text style_"),
     (ui.Renderer, "info", "renderable"), (ui.Renderer, "reply", "text"), (ui.Renderer, "command", "text"), (ui.Renderer, "user", "text"), (ui.Renderer, "__call__", "kind data"), (ui.Md, "__init__", "text"),
     (ui.questions.Questions, "__call__", "args check_cancel"), (Agent, "submit", "text images clear_cancel on_cancel"), (Agent, "load_prompt", ""), (Agent, "take_inbox", ""), (Agent, "save_transcript", ""),
     (Agent, "_append_user", "text"), (Agent, "journal", "kind"), (Agent, "_check_cancel", ""), (Agent, "tool_bash", "args k"), (fh, "create", "cwd interactive overrides"), (fh, "for_cwd", "cwd"), (fh, "find", "prefix"),
@@ -194,11 +194,13 @@ class Terminal(ui.Interactive):
         self.block, self.now, self.form = False, "", None
         self.asking_lock, self.later, self.speakers = threading.Lock(), [], set()
         self.kept: dict[str, Any] = {}
+        self.said_first = ""  # one line in the banner: what HX has chosen by itself, or why this is a new conversation
         super().__init__(session_dir, cwd, **more)
 
     # the session
 
     def open(self, session_dir: Path, *, cwd: Path | None = None) -> None:
+        apart(session_dir)
         super().open(session_dir, cwd=cwd)
         a = self.agent
         a.__class__ = Front
@@ -339,6 +341,7 @@ class Terminal(ui.Interactive):
 
     def told(self, line: str) -> None:
         """what HX says on the way. A run in the background waits with it until nobody is writing"""
+        line = line.replace(", 0 of them count", ", none of them counts")
         if threading.current_thread() in self.speakers:
             self.renderer.notice(line.strip(), "warn" if line.startswith(("refused", "The ")) else "dim")
         else:
@@ -483,14 +486,18 @@ class Terminal(ui.Interactive):
         s, room = self.setup, self.c.width
         count = f"{sum(len(p.get('rules') or []) for p in packs())} rules"
         head = " · ".join(([s.small.model + (f" {s.small.effort}" if s.small.effort and room > 90 else ""), f"reviewer {s.reviewer.model}" if s.reviewer else "no reviewer"] if s else []) + [count])
-        spent = self.cost()
-        return head, self.context_level(), f"${spent:.2f}" if spent >= 0.005 else ""
+        spent = f"${self.cost():.2f}" if self.cost() >= 0.005 else ""
+        if spent and room < 110:  # FreeHand gives up the right side first in a small window
+            return f"{head} · {spent}", self.context_level(), ""
+        return head, self.context_level(), spent
 
     def print_banner(self, c: Any) -> None:
         c.print()
         c.print(Text.assemble((" HX ", "accent.bold"), (f"{__version__} · rules decide, a small model works", "dim")), no_wrap=True, overflow="ellipsis")
         for line in (self.models_line(), ui.short_path(self.cwd), "Ask about the code, order a change or give a job. /rules /why /help"):
             c.print(Text(f" {line}", style="dim"), no_wrap=True, overflow="ellipsis")
+        if self.said_first:
+            c.print(Text(f" {self.said_first}", style="accent"))
 
     def goodbye(self) -> str:
         spent = self.cost()
@@ -572,13 +579,25 @@ class Terminal(ui.Interactive):
     def login(self) -> bool:
         done = super().login()
         if done and not self.chosen:
-            self.setup = first_setup()
+            cfg = self.agent.cfg
+            self.setup = first_setup() or Setup(Spec("freehand", str(cfg["model"]), str(cfg.get("reasoning_effort") or ""), {k: cfg[k] for k in ("provider", "auth", "api_base", "api_key_env") if cfg.get(k)}), None)
             if self.setup:
                 self.setup.write()
                 self.chosen, self.overrides = True, config(self.setup.small)
                 self.open(fh.create(self.cwd, interactive=True, overrides=self.overrides))
                 self.say(self.models_line() + ". /model and /reviewer change that.", "dim")
         return done
+
+    def resume(self) -> None:
+        """the conversations of HX in this folder; FreeHand's own are its own affair"""
+        found = [x for x in conversations(self.cwd) if x["path"] != self.dir]
+        if not found:
+            return self.say("No earlier conversation here.", "dim")
+        n = self.select("Go on with a conversation", ui.session_rows(found))
+        if n is not None:
+            self.open(found[n]["path"], cwd=self.cwd)
+            self.forget_inputs()
+            self.start_over()
 
     def undo(self) -> None:
         super().undo()
@@ -595,8 +614,8 @@ class Terminal(ui.Interactive):
         rows.add_column(style="dim")
         for name, about in COMMANDS.items():
             rows.add_row(Text("  " + name, style="accent"), about)
-        self.renderer.info(Group(Text("HX", style="title"), rows, Text("")))
-        super().help()
+        super().help()  # it is longer than a small window, so what HX adds stands last
+        self.renderer.info(Group(Text("HX", style="title"), rows))
 
     def hx_rules(self, arg: str) -> None:
         all_ = [(p, r) for p in packs() for r in p.get("rules") or []]
@@ -617,7 +636,12 @@ class Terminal(ui.Interactive):
         reads = {r["name"]: r["reads"] for p in packs() for r in p.get("rules") or []}
         rows: list[tuple[str, str, list[Any]]] = []
         for p in map(Past, self.talk.here[-3:]):
-            rows += [(f"Step: {s['step']}", s["rule"], s["because"]) for s in p.state().get("log") or [] if s.get("rule")]
+            for s in p.state().get("log") or []:
+                step = STEPS.get(s["step"].split()[-1], s["step"])
+                if s.get("rule") and rows and rows[-1][1] == s["rule"] and rows[-1][0].startswith("Step: "):  # the three parts of a question
+                    rows[-1] = (f"{rows[-1][0]}, {step}", s["rule"], [f for f in rows[-1][2] if f in s["because"]])
+                elif s.get("rule"):
+                    rows.append((f"Step: {step}", s["rule"], s["because"]))
             try:
                 rows += [(f"{d['outcome'].capitalize()}: {short(d['what'], 80)}", d["rule"], d["because"]) for d in map(json.loads, (p.at / "decisions.jsonl").read_text(encoding="utf-8").splitlines())]
             except OSError:
@@ -695,24 +719,38 @@ def first_setup() -> Setup | None:
     return Setup(OFFERS[small].small, OFFERS[reviewer].reviewer if reviewer else None) if small else None  # type: ignore[arg-type]
 
 
-def start(here: Path, first: str = "", go_on: bool = False, which: str | None = None) -> int:
-    """opens the interface. which: the conversation to go on with"""
+def apart(at: Path) -> None:
+    """keeps a conversation of HX out of FreeHand's own list, as models.py does with its runs"""
+    told = place.read(at / "session.json")
+    if told.get("interactive"):
+        place.write(at / "session.json", told | {"interactive": False})
+
+
+def conversations(here: Path) -> list[dict[str, Any]]:
+    return [x for x in fh.for_cwd(here, interactive_only=False) if (x["path"] / "hx.json").is_file()]
+
+
+def start(here: Path, first: str = "", go_on: bool = False, which: str | None = None, choose: bool = False) -> int:
+    """opens the interface. go_on: with the last conversation here. which: with this one. choose: with one from the list"""
     from freehand.cli import ask_trust
 
+    note, at = "", None
+    if which:
+        at = fh.find(which)
+        if at is None or not (at / "hx.json").is_file():
+            print(f"There is no conversation {which!r}. `hx --resume` shows those of this folder.", file=sys.stderr)
+            return 2
+    elif go_on:
+        at = next((x["path"] for x in conversations(here)), None)
+        note = "" if at else "There is no earlier conversation here, so this is a new one."
+    if fh.trust(here) is None and ask_trust(here) is None:
+        return 0
     s = Setup.read()
-    new = None if s else first_setup()
-    if new:
-        new.write()
-    s = s or new
-    at = fh.find(which) if which else next((x["path"] for x in fh.for_cwd(here) if (x["path"] / "hx.json").is_file()), None) if go_on else None
-    if (which or go_on) and at is None:
-        print("There is no such conversation here. A new one begins.", file=sys.stderr)
+    if s is None and (s := first_setup()):
+        s.write()
+        note = "Chosen by HX from what is signed in here. /model and /reviewer change it."
     if at is None:
-        if fh.trust(here) is None and ask_trust(here) is None:
-            return 0
-        over = config(s.small if s else OFFERS["chatgpt"].small)  # type: ignore[arg-type]
-        at = fh.create(here, interactive=True, overrides=over)
-    app = Terminal(at, here, s, first=first or None, overrides=config(s.small) if s else {})
-    if new:
-        app.first_line = f"{app.models_line()}. /model and /reviewer change that."
+        at = fh.create(here, interactive=True, overrides=config(s.small if s else OFFERS["chatgpt"].small))  # type: ignore[arg-type]
+    app = Terminal(at, here, s, first="/resume" if choose else first or None, overrides=config(s.small) if s else {})
+    app.said_first = note
     return app.run()
