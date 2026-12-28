@@ -48,6 +48,7 @@ LONG = 25  # words: a message as long as this is a request of its own, also in a
 GO_ON = {"go on", "continue", "go on please", "please go on", "please continue", "carry on"}
 CODE = re.compile(r"`[^`]+`|\b[\w/-]+\.[a-z]{1,5}\b|\b\w+\(\)|\b[a-z0-9]+_\w+\b|\b[a-z]+[A-Z]\w+\b")
 TALK = re.compile(r"\b(you|your|that|this|it|again)\b", re.I)
+ADDED = "\n\n# What the user has added while the work was under way. Where it differs from the words above, it counts"
 OPEN = ("the request now", "# The request now\n\n")
 
 # What HX relies on in FreeHand: the parameters that it passes or gets, in their order. FreeHand may add others behind them.
@@ -58,7 +59,7 @@ NEEDS: list[tuple[Any, str, str]] = [
     (ui.Interactive, "select", "title rows initial subtitle filterable"), (ui.Interactive, "wait", "label work"), (ui.Interactive, "say", "text style_"), (ui.Interactive, "set_config", "key value"),
     (ui.Interactive, "set_session_config", "key value"), (ui.Interactive, "refresh", ""), (ui.Interactive, "run", ""), (ui.Interactive, "resume", ""), (ui.Interactive, "start_over", ""), (ui.Interactive, "forget_inputs", ""), (ui, "session_rows", "found"), (ui.tui.InputArea, "_open_question", "request"), (ui.tui.InputArea, "_pending_questions", ""), (ui.Renderer, "replay", "entry"), (ui.Renderer, "doing", ""), (ui.Renderer, "notice", "text style_"),
     (ui.Renderer, "info", "renderable"), (ui.Renderer, "reply", "text"), (ui.Renderer, "command", "text"), (ui.Renderer, "user", "text"), (ui.Renderer, "__call__", "kind data"), (ui.Md, "__init__", "text"),
-    (ui.questions.Questions, "__call__", "args check_cancel"), (Agent, "submit", "text images clear_cancel on_cancel"), (Agent, "load_prompt", ""), (Agent, "take_inbox", ""), (Agent, "save_transcript", ""),
+    (ui.questions.Questions, "__call__", "args check_cancel"), (Agent, "submit", "text images clear_cancel on_cancel"), (Agent, "load_prompt", ""), (Agent, "take_inbox", ""), (Agent, "take_pending", "limit"), (Agent, "steered", "texts"), (Agent, "save_transcript", ""),
     (Agent, "_append_user", "text"), (Agent, "journal", "kind"), (Agent, "_check_cancel", ""), (Agent, "tool_bash", "args k"), (fh, "create", "cwd interactive overrides"), (fh, "for_cwd", "cwd"), (fh, "find", "prefix"),
     (fh, "context_block", "cwd"), (fh, "set_title", "d title"), (ui, "said_item", "provider text"), (ui, "short_path", "p")]
 FIELDS = ("agent", "renderer", "questions", "queued", "queue_lock", "fresh", "busy", "stopping", "cwd", "dir", "overrides", "resumed", "c")
@@ -103,6 +104,21 @@ class Front(_worker()):  # type: ignore[misc]
     conduct: Callable[..., tuple[str, str]] | None = None
     given: Any = None  # your images, for the first step
     on_cancel: Any = None
+    added: Callable[[str], None] | None = None  # hears what you typed meanwhile, once the model has got it
+
+    def steered(self, texts: list[str]) -> None:
+        super().steered(texts)
+        self._heard(texts)
+
+    def take_pending(self, limit: int | None = None) -> list[tuple[str, list[dict[str, Any]]]]:
+        got = super().take_pending(limit)
+        self._heard([text for text, _ in got])
+        return got
+
+    def _heard(self, texts: list[str]) -> None:
+        if self.job is not None and self.added is not None:  # after a step, what is left is the next message and not a part of this one
+            for text in texts:
+                self.added(text)
 
     def submit(self, text: Any, images: Any = None, clear_cancel: bool = True, on_cancel: Any = None, *, interactive: bool = True) -> tuple[str, str]:
         if self.job is None and self.conduct is not None:
@@ -190,6 +206,7 @@ class Terminal(ui.Interactive):
     def __init__(self, session_dir: Path, cwd: Path, setup: Setup | None, **more: Any) -> None:
         self.setup, self.chosen, self.known = setup, setup is not None, account
         self.coder: Coder | None = None
+        self.decided = 0  # decisions of hooks that have been shown
         self.small: Engine | None = None
         self.reviewer: Engine | None = None
         self.block, self.now, self.form = False, "", None
@@ -274,6 +291,7 @@ class Terminal(ui.Interactive):
         t.small, t.reviewer, t.note, t.hours, t.packs = self.small, self.reviewer, s.note, s.hours, account.packs(s.allow, s.safety)
         t.over = self.over
         a = self.agent
+        a.added = self.added
         a.given, a.on_cancel, self.front_stopped = images, lambda: (setattr(self, "front_stopped", True), on_cancel and on_cancel()), False
         self.request, self.straight = text, bool(images) or straight(text, bool(t.here))
         last = (t.past() or [None])[-1]
@@ -297,6 +315,11 @@ class Terminal(ui.Interactive):
             self.keep()
         self.closing(p, done)
         return "replied", done.short or done.text
+
+    def added(self, text: str) -> None:
+        """What you say while the model works belongs to the request: a reviewer who does not know it takes it back."""
+        if self.coder is not None and text.strip():
+            self.coder.request += f"{'' if ADDED in self.coder.request else ADDED}\n\n{text.strip()}"
 
     def closing(self, p: Past, done: Any) -> None:
         """the lines under an answer"""
@@ -346,6 +369,7 @@ class Terminal(ui.Interactive):
         """what HX says on the way. A run in the background waits with it until nobody is writing"""
         if line.strip() == "job: second pair of eyes" and self.reviewer:
             line = f"{self.reviewer.name} looks for what is missing"
+        line = re.sub(r"\b0 remarks, 0 of them count$", "No remarks", re.sub(r"\b1 remarks, 1 of them count$", "1 remark, and it counts", re.sub(r"\b1 remarks, 0 of them count$", "1 remark, and it does not count", line)))
         line = line.replace(", 0 of them count", ", none of them counts").replace(", 1 of them count", ", 1 of them counts")
         if threading.current_thread() in self.speakers:
             self.renderer.notice(line.strip(), "warn" if line.startswith(("refused", "The ")) else "dim")
@@ -360,7 +384,28 @@ class Terminal(ui.Interactive):
         """a command of another maker's program. FreeHand shows its own"""
         if step in FRONT and not isinstance(self.small.inner, FreeHand):  # type: ignore[union-attr]
             self.renderer("tool_start", {"name": "bash", "args": {"command": command}})
-            self.renderer("tool_end", {"name": "bash", "args": {"command": command}, "result": ""})
+            if not getattr(self.small.inner, "tells_ends", False):  # type: ignore[union-attr]
+                self.renderer("tool_end", {"name": "bash", "args": {"command": command}, "result": "[exit 0, no outcome reported]"})
+
+    def ended(self, command: str, out: str, wrong: bool) -> None:
+        """how a command of another maker's program ended, and what a rule has said to it over there"""
+        code = re.match(r"(?:Error: )?Exit code (\d+)\n?", out) if wrong else None
+        self.renderer("tool_end", {"name": "bash", "args": {"command": command}, "result": f"{out[code.end():]}\n[exit {code[1]}]" if code else out.replace("\n[", "\n [") if wrong else f"{out}\n[exit 0]"})
+        found = self.coder.guard.decisions() if self.coder and self.coder.guard else []
+        for d in found[self.decided:]:
+            if d["outcome"] == "refused" or d["outcome"].startswith("refused, nobody"):
+                self.told(f"refused by the rule “{d['rule']}”")
+            elif d["outcome"] == "reminded":
+                self.told(f"reminded by the rule “{d['rule']}”")
+        self.decided = len(found)
+
+    def may_there(self, what: str, say: str, pack: str = "", rule: str = "") -> bool:
+        """a question from a hook. It comes from a thread that only waits for questions"""
+        self.speakers.add(threading.current_thread())
+        try:
+            return self.may(what, say, pack, rule)
+        except (KeyboardInterrupt, Stopped, Cancelled):
+            return False
 
     def observe(self, kind: str, data: dict[str, Any]) -> None:
         if self.form is not None and kind == "stream":
@@ -385,7 +430,8 @@ class Terminal(ui.Interactive):
             a.load_prompt()
             (job.home / "session.txt").write_text(f"{self.dir.name}\nTo look at it or go on with it: hx --resume {self.dir.name}\n", encoding="utf-8")
         else:
-            job.session = self.kept["outside"].get(inner.spec.engine, "")
+            job.session, job.ended, job.asks = self.kept["outside"].get(inner.spec.engine, ""), self.ended, self.may_there
+            self.decided = len(job.guard.decisions()) if job.guard else 0
             outside = inner._begin(job)
 
         def say(text: str) -> tuple[str, Used]:
@@ -413,6 +459,7 @@ class Terminal(ui.Interactive):
                 self.queued.clear()
             for m in more:
                 self.renderer.user(m)
+                self.added(m)
             a._append_user(text)
             a.journal("user", text=text)
             self.renderer("model_call", {})
@@ -457,26 +504,27 @@ class Terminal(ui.Interactive):
 
     # a rule asks
 
-    def may(self, what: str, say: str) -> bool:
+    def may(self, what: str, say: str, pack: str = "", rule: str = "") -> bool:
         with self.asking_lock:
             guard = self.coder.guard if self.coder else None
-            pack, fired = guard.asked if guard and guard.asked else ("", None)
+            if not rule and guard and guard.asked:
+                pack, rule = guard.asked[0], guard.asked[1].rule
             always = "Always allow this" if pack == "coding.safety" else ""
             title = short("".join(c if c.isprintable() else " " for c in f"Allow `{short(what, 200)}`? {say}"), 480)
             threading.Thread(target=self.unfold, daemon=True).start()
             got = json.loads(self.questions({"questions": [{"title": title, "options": [x for x in ("Allow once", "Not now", always) if x]}], "wait": True}, self.agent._check_cancel))
             answer = (got.get("answers") or [{}])[0].get("answer", "")
             yes = answer in ("Allow once", always) and bool(answer)
-            if yes and answer == always and fired and self.setup and guard:
+            if yes and answer == always and rule and self.setup and guard:
                 s = Setup.read() or self.setup
-                s.allow = self.setup.allow = sorted({*s.allow, fired.rule})
+                s.allow = self.setup.allow = sorted({*s.allow, rule})
                 s.write()
                 guard.packs = self.talk.packs = account.packs(s.allow, s.safety)
             if answer and answer not in ("Allow once", "Not now", always):
                 self.handle(answer)  # words of your own reach the model at its next step, like every message
             if not yes:  # a small model takes one no for a no for ever
                 self.agent.notes.append("[harness] The user has answered “not now” to one command. That holds for that moment. If the user asks for it again, run it again: the rule then asks the user once more.")
-            self.told(f"{'Allowed' if yes else 'Not allowed'} by you{', from now on' if yes and answer == always else ''} · rule “{fired.rule if fired else ''}”")
+            self.told(f"{'Allowed' if yes else 'Not allowed'} by you{', from now on' if yes and answer == always else ''} · rule “{rule}”")
             return yes
 
     def unfold(self) -> None:

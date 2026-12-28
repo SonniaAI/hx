@@ -34,11 +34,12 @@ def defer(what: str, question: str) -> bool:
     raise AskUser(question)
 
 
-def over_there(home: Path) -> Callable[[str, str], bool]:
-    """asks through the HX that started this program: it sits at the terminal"""
+def over_there(home: Path, asked: Callable[[], Any] = lambda: None) -> Callable[[str, str], bool]:
+    """asks through the HX that started this program: it sits at the terminal. asked: the pack and the rule that ask"""
     def ask(what: str, question: str) -> bool:
+        by = asked()
         name = f"question-{os.getpid()}"
-        (home / f"{name}.new").write_text(json.dumps([what, question]), encoding="utf-8")
+        (home / f"{name}.new").write_text(json.dumps([what, question, *([by[0], by[1].rule] if by else [])]), encoding="utf-8")
         os.replace(home / f"{name}.new", home / f"{name}.json")
         until = time.time() + 900
         while time.time() < until:
@@ -53,14 +54,14 @@ def over_there(home: Path) -> Callable[[str, str], bool]:
     return ask
 
 
-def answer_questions(home: Path, ask: Callable[[str, str], bool], over: Callable[[], bool]) -> None:
+def answer_questions(home: Path, ask: Callable[..., bool], over: Callable[[], bool]) -> None:
     """the other end of over_there"""
     while not over():
         for path in home.glob("question-*.json"):
             try:
-                what, question = json.loads(path.read_text(encoding="utf-8"))
+                asked = json.loads(path.read_text(encoding="utf-8"))
                 path.unlink()
-                yes = ask(what, question)
+                yes = ask(*asked)
                 (home / f"{path.stem}.part").write_text("yes" if yes else "no", encoding="utf-8")
                 os.replace(home / f"{path.stem}.part", home / f"{path.stem}.answer")
             except (OSError, ValueError):
@@ -73,7 +74,9 @@ def guard_of(agent: str, session: str, folder: str) -> Guard:
 
     home = os.environ.get("HX_REQUEST", "")
     if home:  # HX itself has started this agent
-        return Guard(os.environ.get("HX_FOLDER") or folder, packs(), Path(home), kind=os.environ.get("HX_REQUEST_KIND", ""), ask=over_there(Path(home)) if os.environ.get("HX_ASKS") else None)
+        g = Guard(os.environ.get("HX_FOLDER") or folder, packs(), Path(home), kind=os.environ.get("HX_REQUEST_KIND", ""))
+        g.ask = over_there(Path(home), lambda: g.asked) if os.environ.get("HX_ASKS") else None
+        return g
     at = place.home() / "guard" / f"{agent}-{re.sub(r'[^A-Za-z0-9_-]', '', session)[:80] or 'session'}"
     return Guard(folder, packs(), at, ask=None if agent in ("freehand", "codex") else defer)
 

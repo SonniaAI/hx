@@ -145,6 +145,23 @@ class Conversation(Interface):
         self.assertIn("strong reads the change once", self.say("make it two"))
         self.assertEqual(len(reviewer.asked), 1)
 
+    def test_what_you_add_meanwhile_reaches_the_reviewer_too(self):
+        reviewer = Fake(self.project, ['{"points": []}'], name="strong")
+        left = [CHANGE, EDIT, "Made it."]
+
+        def answers(asked):
+            if len(left) == 2:
+                self.app.handle("take three and not two")
+            return left.pop(0)
+        self.open(answers, reviewer=reviewer)
+        said = self.say("Please make x two in the file a.py")
+        self.assertTrue(any("take three" in u for u in self.users()), "the small model has got it")
+        read = str(reviewer.asked[0])
+        self.assertIn("take three and not two", read)
+        self.assertEqual(read.count("What the user has added"), 1)
+        self.assertNotIn("What the user has added", said, "this is for the models")
+        self.assertEqual(len(self.app.talk.past()), 1, "it is a part of the request and no second one")
+
     def test_a_question_shows_one_part_and_keeps_the_rest(self):
         def answers(asked):
             text = json.dumps(asked["messages"])
@@ -317,6 +334,43 @@ class Around(Interface):
         self.assertIn("Second reply.", self.say("Thanks!"))
         self.assertEqual(small.jobs[-1].session, "abc", "its own conversation goes on")
 
+
+    def test_claude_code_asks_through_the_picker(self):
+        """A small program in the place of Claude Code calls the hook, as the real one does, and says how its commands ended."""
+        import os
+        import stat
+        program = self.root / "bin" / "claude"
+        program.parent.mkdir()
+        program.write_text(f"#!{sys.executable}\n" + """
+import json, shlex, subprocess, sys
+sys.stdin.read()
+hooks = json.loads(sys.argv[sys.argv.index("--settings") + 1])["hooks"]["PreToolUse"][0]["hooks"][0]
+say = lambda **e: print(json.dumps(e), flush=True)
+def bash(n, command, out):
+    say(type="assistant", message={"content": [{"type": "tool_use", "id": n, "name": "Bash", "input": {"command": command}}]})
+    e = {"hook_event_name": "PreToolUse", "session_id": "s", "cwd": ".", "tool_name": "Bash", "tool_input": {"command": command}}
+    got = json.loads(subprocess.run(shlex.split(hooks["command"].replace(" -I ", " ")), input=json.dumps(e), capture_output=True, text=True).stdout)
+    why = got.get("hookSpecificOutput", {}).get("permissionDecisionReason")
+    say(type="user", message={"content": [{"type": "tool_result", "tool_use_id": n, "content": why or out, "is_error": bool(why) or out.startswith("Exit")}]})
+    return "refused" if why else "ran"
+got = [bash("1", "ls", "a.py"), bash("2", "false", "Exit code 1\\nbad"), bash("3", "git push", "pushed"), bash("4", "git push --force", "pushed")]
+say(type="result", subtype="success", result=" ".join(got), usage={}, total_cost_usd=0.01, session_id="abc")
+""", encoding="utf-8")
+        program.chmod(program.stat().st_mode | stat.S_IXUSR)
+        from pathlib import Path
+        with mock.patch.dict(os.environ, {"PATH": f"{program.parent}:{os.environ['PATH']}", "PYTHONPATH": str(Path(terminal.__file__).parents[1])}):
+            self.open()
+            self.app.setup.small = terminal.Spec("claude", "claude-haiku-5-5")
+            for answer, wanted in (("Allow once", "ran ran ran refused"), ("Not now", "ran ran refused refused")):
+                asked = []
+                with mock.patch.object(type(self.app.questions), "__call__", lambda _, args, check=None: asked.append(args) or json.dumps({"answers": [{"answer": answer}]})), mock.patch.object(self.app, "unfold", lambda: None):
+                    said = self.say("push it")
+                self.assertIn(wanted, said)
+                self.assertEqual(len(asked), 1, "a locked command is not asked about")
+                self.assertIn("Always allow this", asked[0]["questions"][0]["options"])
+                self.assertIn("rule “Pushing”", said)
+                self.assertIn("refused by the rule “Rewriting what others have”", said)
+                self.assertIn("exit 1", said)
 
 class CommandLine(Interface):
     def hx(self, *words, there=True):

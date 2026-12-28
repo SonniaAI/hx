@@ -10,6 +10,8 @@ asked, which commands it may run, and whether its work is done.
 """
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 import functools
 import json
@@ -71,7 +73,23 @@ class Job:
     guard: Guard | None = None
     watch: Callable[[str, str], None] = lambda *_: None  # hears of every command
     left: Callable[[], float] = lambda: 3600.0  # seconds
+    ended: Callable[[str, str, bool], None] = lambda *_: None  # hears how a command ended, from a program that tells: the command, what came out, was it an error
+    asks: Callable[..., bool] | None = None  # puts the question of a rule to the user, for a program whose commands are looked at in a process of their own
     session: str = ""  # a conversation of the program that this goes on from; afterwards the one that it was
+
+
+@contextmanager
+def answered(job: Job) -> Iterator[None]:
+    """While a program runs, the questions that rules have in its hooks are put to the user."""
+    from .hook import answer_questions
+
+    over = threading.Event()
+    if job.guard and job.asks:
+        threading.Thread(target=answer_questions, args=(job.guard.home, job.asks, over.is_set), daemon=True).start()
+    try:
+        yield
+    finally:
+        over.set()
 
 
 def add(a: Used, b: Used) -> Used:
@@ -380,16 +398,27 @@ class Program(Engine):
 
 class Claude(Program):
     title, program, install = "Claude Code", "claude", "Install it from claude.com/claude-code and sign in there."
+    tells_ends = True
 
-    def _call(self, argv: list[str], text: str, seconds: float, watch: Callable[[str], None] = lambda _: None, env: dict[str, str] | None = None, folder: Path | None = None) -> tuple[str, Used, str]:
+    def _call(self, argv: list[str], text: str, seconds: float, watch: Callable[[str], None] = lambda _: None, env: dict[str, str] | None = None, folder: Path | None = None, ended: Callable[[str, str, bool], None] = lambda *_: None) -> tuple[str, Used, str]:
         last: dict[str, Any] = {}
+        under_way: dict[str, str] = {}
 
         def hear(e: dict[str, Any]) -> None:
-            if e.get("type") == "assistant":
+            if e.get("type") == "user":
+                said = (e.get("message") or {}).get("content")
+                for block in said if isinstance(said, list) else []:
+                    if isinstance(block, dict) and block.get("tool_use_id") in under_way:
+                        out = block.get("content")
+                        out = "\n".join(str(x.get("text") or "") for x in out if isinstance(x, dict)) if isinstance(out, list) else str(out or "")
+                        ended(under_way.pop(block["tool_use_id"]), out, bool(block.get("is_error")))
+            elif e.get("type") == "assistant":
                 for block in (e.get("message") or {}).get("content") or []:
                     if isinstance(block, dict) and block.get("type") == "tool_use":
                         given = block.get("input") or {}
-                        watch(str(given.get("command") or f"{str(block.get('name')).lower()} {given.get('file_path') or given.get('url') or given.get('query') or given.get('pattern') or ''}"))
+                        what = str(given.get("command") or f"{str(block.get('name')).lower()} {given.get('file_path') or given.get('url') or given.get('query') or given.get('pattern') or ''}")
+                        under_way[str(block.get("id"))] = what
+                        watch(what)
             elif e.get("type") == "result":
                 last.update(e)
 
@@ -417,14 +446,17 @@ class Claude(Program):
         line = [sys.executable, "-I", "-m", "hx", "hook", "claude"]
         import shlex
 
-        hook = [{"matcher": "Bash|Edit|Write|NotebookEdit", "hooks": [{"type": "command", "command": shlex.join(line), "timeout": 60}]}]
+        hook = [{"matcher": "Bash|Edit|Write|NotebookEdit", "hooks": [{"type": "command", "command": shlex.join(line), "timeout": 960 if job.asks else 60}]}]  # a user may take his time
         settings = json.dumps({"hooks": {"PreToolUse": hook, "PostToolUse": hook}})
         env = {"HX_REQUEST": str(job.guard.home), "HX_REQUEST_KIND": job.guard.kind, "HX_FOLDER": str(self.folder)} if job.guard else {}
+        if job.guard and job.asks:
+            env["HX_ASKS"] = "1"
         session = [job.session]
 
         def say(text: str) -> tuple[str, Used]:
             argv = ["--append-system-prompt", job.system, "--tools", tools, "--allowedTools", tools, *(["--effort", self.effort] if self.effort else []), *(["--settings", settings] if job.guard else []), *(["--resume", session[0]] if session[0] else [])]
-            reply, used, session[0] = self._call(argv, text, job.left(), lambda c: job.watch(job.step, c), env)
+            with answered(job):
+                reply, used, session[0] = self._call(argv, text, job.left(), lambda c: job.watch(job.step, c), env, ended=job.ended)
             job.session = session[0]
             (job.home / "session.txt").write_text(f"{session[0]}\nTo look at it or go on with it in Claude Code: claude --resume {session[0]}\n", encoding="utf-8")
             return reply, used
