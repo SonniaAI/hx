@@ -375,6 +375,8 @@ class Trial:
                 out = self.carry_out(arm, request, folder, at / "work") | {"arm": arm, "request": request, "attempt": attempt}
                 if not out["broken"]:
                     out |= self.judge(c, folder, start, at)
+                    if out["status"] == "failed" and not out["files"] and not out["why"] and all(x.startswith("websearch ") for x in out["commands"]):  # it did not even try: on some machines a program's own sandbox lets nothing run
+                        out |= {"broken": True, "why": "It ran no command and changed no file. What it said lies in work/reply.md"}
             write(at / "commands.txt", "\n".join(out["commands"]) + "\n")
             if not out["broken"]:
                 break
@@ -406,6 +408,7 @@ class Trial:
                     if isinstance(got, BaseException):
                         raise got
                     used = got[1]
+                    write(work / "reply.md", got[0] + "\n")
             except KeyboardInterrupt:
                 worker.stop()
                 raise

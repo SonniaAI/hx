@@ -250,6 +250,8 @@ class Models(Past):
             self.assertNotIn(str(self.project), str(folder))
             how = self.how.get((arm, name))
             how = how.pop(0) if isinstance(how, list) and how else how
+            if how == "idle":
+                return "I could not start anything here."
             if isinstance(how, BaseException):
                 raise how
             job.watch("work", f"echo {how or 'fine'}")
@@ -362,6 +364,16 @@ class Running(Models):
         self.runs.clear()
         self.whole(changes=1)
         self.assertEqual(self.runs, [])
+
+    def test_a_run_that_did_not_even_try_is_a_breakdown(self):
+        """a program whose own sandbox lets nothing run on this machine has not failed at the task"""
+        self.how = {("small", "five"): "idle"}
+        self.whole(changes=1)
+        self.assertEqual(self.runs[:2], [("small", "five")] * 2)
+        self.assertEqual(self.status()[self.five[:12], "small"], "broken down")
+        at = self.project / ".hx/trial/runs" / self.five[:12] / "small"
+        self.assertIn("reply.md", json.loads((at / "result.json").read_text())["why"])
+        self.assertIn("could not start", (at / "work" / "reply.md").read_text())
 
     def test_a_service_that_does_not_answer_ends_the_trial_and_is_no_result(self):
         self.how, self.dead = {("small", "five"): [Trouble("usage limit", final=True)]}, True
