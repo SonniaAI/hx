@@ -110,10 +110,12 @@ def disconnect() -> None:
 
 # ------------------------------------------------------------------------------------------------------------------------------------------ rules
 def sync() -> dict[str, Any]:
-    """fetches your rules and those of your team"""
-    got = call("GET", "/v1/rules")
-    kept = {"packs": got.get("packs") or [], "synced": time.time(), "plan": got.get("plan", "")}
-    place.write(place.home() / "rules.json", kept, private=True)
+    """Fetches your rules and those of your team. One program after the other, or a slow one would write older rules over the newer ones of another"""
+    at = place.home() / "rules.json"
+    with place.locked(at):
+        got = call("GET", "/v1/rules")
+        kept = {"packs": got.get("packs") or [], "synced": time.time(), "plan": got.get("plan", "")}
+        place.write(at, kept, private=True)
     return kept
 
 

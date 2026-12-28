@@ -1,6 +1,8 @@
 """Where HX keeps what belongs to you and not to a project."""
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -24,6 +26,19 @@ def read(path: Path) -> dict[str, Any]:
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+@contextmanager
+def locked(path: Path) -> Iterator[None]:
+    """Only one program at a time does what stands inside, also if several agents are open."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path.with_name(path.name + ".lock"), "w") as f:
+        try:
+            import fcntl
+            fcntl.flock(f, fcntl.LOCK_EX)
+        except (ImportError, OSError):
+            pass
+        yield
 
 
 def write(path: Path, data: Any, private: bool = False) -> None:
