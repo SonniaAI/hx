@@ -321,6 +321,15 @@ class Running(Models):
         with self.assertRaisesRegex(history.NoTrial, "another setup"):
             self.begun(Setup(Spec("freehand", "other"), Spec("claude", "strong"))).ready()
 
+    def test_before_the_first_result_everything_can_be_said_differently(self):
+        t = self.begun()
+        t.ready(), t.look()
+        t = self.begun(minutes=20)
+        self.assertEqual((t.minutes, len(t.state["checked"])), (20, 3), "the time limit says nothing about the tests")
+        t = self.begun(test="false")
+        self.assertEqual(t.state["checked"], {}, "another command judges anew")
+        self.begun(Setup(Spec("freehand", "other"), Spec("claude", "strong"))).ready()
+
     def test_a_request_can_be_changed_or_taken_out(self):
         t = self.begun()
         t.look()

@@ -171,8 +171,15 @@ class Trial:
         self.minutes, self.prepare = self.option("minutes", minutes, 45), self.option("prepare", prepare, "")
         arms = self.option("arms", sorted({*(old.get("arms") or []), *arms}, key=str) if arms else None, [])
         self.arms = ["small", "hx", *arms]
-        if self.state["checked"] and any(old.get(k) not in (None, self.state["options"][k]) for k in ("test", "prepare", "minutes")):
+        changed = [k for k in ("test", "prepare", "minutes") if old.get(k) not in (None, self.state["options"][k])]
+        if changed and not self.has_results() and changed != ["minutes"]:
+            self.state["checked"] = {}  # other tests may judge other changes
+        elif changed and self.has_results():
             raise NoTrial("This trial has begun with another test command, preparation or time limit, and its results could not be compared. Begin a new one: hx trial --again ...")
+
+    def has_results(self) -> bool:
+        """Before the first result everything can still be said differently, for example after --list."""
+        return any(self.home.glob("runs/*/*/result.json"))
 
     def keep(self) -> None:
         if not (self.home.parent / ".gitignore").exists():
@@ -298,7 +305,7 @@ class Trial:
             s = self.spec(arm)
             if s.engine == "codex" and not Codex.there() or s.engine in ENGINES and not ENGINES[s.engine].there():
                 raise NoTrial(f"{Codex.title if s.engine == 'codex' else ENGINES[s.engine].title} is not installed here.")
-            if self.state["models"].get(arm, titles[arm]) != titles[arm]:
+            if self.has_results() and self.state["models"].get(arm, titles[arm]) != titles[arm]:
                 raise NoTrial(f"This trial has begun with another setup: {self.state['models'][arm]}, and now {titles[arm]}. Go back to it, or begin a new trial: hx trial --again")
         self.state["models"] |= titles
 
