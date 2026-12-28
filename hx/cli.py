@@ -510,6 +510,7 @@ def cmd_trial(a: argparse.Namespace) -> int:
 
     from . import history, trial
 
+    os.environ["HX_SHARE"] = "0"  # neither the trial nor anything that it starts sends a trace
     here = folder_of(a)
     for arm in a.with_ or []:
         if not ARM.fullmatch(arm):
@@ -752,8 +753,10 @@ def parser() -> argparse.ArgumentParser:
 
 def words_of(argv: list[str]) -> list[str]:
     """`hx fix the import` and `hx --undo` are requests, `hx setup` is a command. A sentence that begins with such a word is a request."""
-    if argv[:1] in (["--version"], ["-h"], ["--help"], ["request"]):
+    if argv[:1] in (["--version"], ["-h"], ["--help"]) or argv[:1] == ["request"] and argv[1:2] and argv[1][:1] == "-":  # hx request --help
         return argv
+    if argv[:1] == ["privacy"] and len(argv) > 1 and argv[1] not in traces.WORDS and argv[1][:1] != "-":  # "privacy page: add a link" is a request
+        return ["request", *argv]
     if argv and argv[0] in COMMANDS and not (argv[0] not in ("rules", "login", "logout", "hooks", "privacy") and len(argv) > 1 and not argv[1].startswith("-")):
         return argv
     return ["request", *argv]
@@ -769,8 +772,6 @@ def main(argv: list[str] | None = None) -> int:
         return engine_cli.main(argv[1:])
     if argv[:1] == ["guard"] and (len(argv) == 1 or argv[1] in ("on", "off", "status")):  # its name up to 0.6
         argv = ["hooks", *argv[1:]]
-    if argv[:1] == ["privacy"] and len(argv) > 1 and argv[1] not in traces.WORDS and argv[1][:1] != "-":  # "privacy page: add a link" is a request
-        argv = ["request", *argv]
     if argv in (["help"], ["help", "all"], ["-h"], ["--help"]):
         print(__doc__.strip() + (f"\n{ALL.rstrip()}" if argv[-1] == "all" else ""))
         return 0
