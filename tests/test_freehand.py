@@ -69,6 +69,18 @@ class WithFreeHand(Case):
         self.assertEqual(sent["messages"][0]["content"], "Be brief.")
         self.assertEqual(sent["key"], "Bearer secret-123")
 
+    def test_a_model_server_that_is_not_running(self):
+        """waiting does not start it, so nobody waits for minutes"""
+        e = self.engine()
+        self.model.server.shutdown()
+        self.model.server.server_close()
+        self.assertEqual(e.ask("Be brief.", "What is it?")[0], None)
+        self.assertTrue(e.trouble.startswith("fatal: "), e.trouble)
+        self.assertIn("nothing is listening at", e.trouble)
+        with self.assertRaises(Trouble) as caught:
+            e.work(self.job())
+        self.assertTrue(caught.exception.final)
+
     def test_work_with_rules_around_it(self):
         g = Guard(self.project, {"coding.safety": coding()["packs"]["safety"]["program"]}, self.root / "request")
         seen, replies = [], []

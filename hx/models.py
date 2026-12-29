@@ -310,7 +310,7 @@ class FreeHand(Engine):
                 self.running.discard(agent)
         used = self._spent(agent, before)
         if status not in ("replied", "done"):
-            raise Trouble(ours(" ".join(str(reply).split())) or status, used, final=status in ("stopped_usage_limit", "stopped_refusal"))
+            raise Trouble(ours(" ".join(str(reply).split())) or status, used, final=status in ("stopped_usage_limit", "stopped_refusal") or "nothing is listening at" in str(reply))
         return str(reply or ""), used
 
     def _answer(self, system: str, question: str, effort: str, seconds: int) -> tuple[str, Used]:

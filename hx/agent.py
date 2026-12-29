@@ -257,14 +257,14 @@ class Coder:
                     return as_json(reply)
                 except ValueError:
                     continue
-            why = " ".join((engine.trouble or "no reason given").split())[:300]
+            why = " ".join((engine.trouble or "no reason given").split())
             if why.startswith("fatal: "):  # somebody is waiting, and trying again does not bring a missing sign-in
                 if engine is self.small:
                     raise Trouble(why.removeprefix("fatal: "), final=True)
                 self.tell(f"{engine.name} does not answer: {why.removeprefix('fatal: ')}")
                 return None
             wait = wait if self.left() > wait + 900 else 0
-            self.tell(f"{engine.name} does not answer: {why}" + (f" Trying again in {wait} s." if wait else ""))
+            self.tell(f"{engine.name} does not answer: {why[:300]}" + (f" Trying again in {wait} s." if wait else ""))
             if self.stopped.wait(wait):
                 raise Stopped("stopped by you")
         return None
