@@ -349,6 +349,12 @@ class Around(Interface):
                 self.assertIsNone(app.pick("small", "", [("Another model", "")]), "Enter changes nothing")
             self.assertTrue(seen[0].startswith(OFFERS[key].title), seen)
 
+    def test_usage_has_the_whole_cost(self):
+        reviewer = Fake(self.project, [json.dumps({"points": []})], name="strong")
+        app = self.open(CHANGE, EDIT, "Made it two.", reviewer=reviewer)
+        self.say("Please make x two in the file a.py")
+        self.assertIn(f"With the reviewer and the steps beside this conversation: ${app.cost():.2f}", self.say("/usage"))
+
     def test_its_sessions_stay_out_of_freehands_list(self):
         app = self.open("Hello.")
         self.say("Hello")

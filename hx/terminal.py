@@ -807,6 +807,11 @@ class Terminal(ui.Interactive):
         if word == "/model":
             self.pick_small(arg.strip())
             return None
+        if word == "/usage":
+            super().command(text)
+            if self.cost() >= 0.005:
+                self.say(f"With the reviewer and the steps beside this conversation: ${self.cost():.2f} at list prices", "dim")
+            return None
         if word == "/export":
             self.export(arg.strip())
             return None
