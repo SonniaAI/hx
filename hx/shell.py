@@ -367,6 +367,8 @@ def read(command: str, folder: Path | str = ".", depth: int = 0, at: tuple[str, 
             if depth < DEEPEST and (started := _started(program, words)):
                 more = read(shlex.join(started), folder, depth + 1, at)
                 r.runs, r.names = r.runs + more.runs, r.names + more.names
+            for line in _handed(program, words) * (depth < DEEPEST):
+                _add(whole, read(line, folder, depth + 1, at), False)
         _add(whole, r, sure)
         for text in texts * (depth < DEEPEST):
             _add(whole, read(text, folder, depth + 1, at), sure)
@@ -393,6 +395,28 @@ def _started(program: str, words: list[str]) -> list[str]:
         elif w in STARTER_VALUES and rest:
             rest.pop(0)
     return [re.sub(r"(?<=.)@[^/]*$", "", rest[0]), *rest[1:]] if rest and program in STARTERS else []  # vercel@latest
+
+
+def _handed(program: str, words: list[str]) -> list[str]:
+    """the lines that find, ssh, `docker exec` or `kubectl exec` run; nobody hears how they have ended"""
+    if program == "find":
+        out, rest = [], list(words)
+        while at := next((i for i, w in enumerate(rest) if w in ("-exec", "-execdir", "-ok", "-okdir")), None):
+            rest = rest[at + 1 :]
+            end = next((i for i, w in enumerate(rest) if w == ";" or w == "+" and i and rest[i - 1] == "{}"), len(rest))
+            out.append(shlex.join(rest[:end]))
+        return out
+    rest = list(words[1:])
+    if program == "kubectl" and "exec" in rest and "--" in rest:
+        return [shlex.join(rest[rest.index("--") + 1 :])]
+    values = {"-e", "--env", "-u", "--user", "-w", "--workdir", "--env-file", "--index"} if program in ("docker", "podman") else {f"-{x}" for x in "BbcDEeFIiJLlmOopQRSWw"} if program == "ssh" else None
+    if values is None or program != "ssh" and "exec" not in rest[:2]:
+        return []
+    rest = rest if program == "ssh" else rest[rest.index("exec") + 1 :]
+    while rest and rest[0].startswith("-"):
+        if _takes(rest.pop(0), values) and rest:
+            rest.pop(0)
+    return [" ".join(rest[1:]) if program == "ssh" else shlex.join(rest[1:])] * (len(rest) > 1)
 
 
 def _takes(option: str, values: set[str]) -> bool:

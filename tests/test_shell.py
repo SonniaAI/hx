@@ -116,6 +116,16 @@ class Shell(unittest.TestCase):
         for command in ("echo 'git push' | cat", "cat <<< 'git push'", "echo 'git push' | bash run.sh", "echo 'git push'; bash"):
             self.assertNotIn("git push", read(command).runs, command)
 
+    def test_find_and_other_machines(self):
+        self.runs("find . -name x -exec rm -rf {} +", "rm -r", "find")
+        self.runs(r"find . -exec grep a {} \; -execdir git push \;", "grep a", "git push")
+        self.runs("ssh -p 22 bob@prod 'cd x && git push'", "git push", "ssh")
+        for command in ("ssh prod rm -rf /", "docker exec -it -u root web rm -rf /", "docker compose exec web sh -c 'rm -rf /'", "kubectl -n a exec web -- rm -rf /"):
+            got = read(command, "/work/project")
+            self.assertIn("rm -r /", got.runs, command)
+            self.assertNotIn("rm -r /", got.sure)
+        self.assertEqual(read("ssh -i key prod").runs[0], "ssh")
+
     def test_how_a_command_in_a_line_has_ended(self):
         known = ["t", "cd a && t", "t && b", "bash -c 't'", "set -euo pipefail; t | tail; b", "set -e; t; b", "set -e\nt\nb", "(cd a && t)", "(t) && b", "timeout 60 t", "t > log 2>&1 && b", "a | b && t", "t && a | b", "a; t && b", "a || b && t", "t\n", "t;", "a\nt", "bash <<E\nt\nE", "cat a | xargs t", "t &&\n b"]
         lost = ["t | tail", "t 2>&1 | tail -20", "t; b", "t || b", "a || t", "bash -c 't | tail'", "! t", "set -e; t | tail; b", "set -e; t && a; b", "t && a || b", "t &", "(t) | tail", "if t; then a; fi", "while true; do t; done", "echo $(t)", "echo `t`", "t > log; b", "bash <<E\nt\na || b\nE", "t | tee log"]
