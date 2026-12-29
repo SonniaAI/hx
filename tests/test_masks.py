@@ -32,6 +32,11 @@ class Masks(unittest.TestCase):
             self.assertNotIn(s, out, text)
         return out
 
+    def test_keys_of_more_services(self):
+        x = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGH"
+        for key in (f"xai-{x}", f"gsk_{x}", f"pplx-{x}", f"r8_{x}", "sbp_" + "0123456789" * 4, f"lin_api_{x}", f"ntn_{x}", f"secret_{x}", "PMAK-" + "a1" * 12 + "-" + "b2" * 17, "key-" + "a1" * 16, f"ATATT3xFfGF0{x}", f"EAA{x}", f"fly_{x}", f"FlyV1 fm2_{x}", f"https://discord.com/api/webhooks/123456/{x}"):
+            self.assertNotIn(key[-20:], masks.mask(f"use {key} here", []), key)
+
     def test_tokens_of_services_wherever_they_stand(self):
         for name, t in TOKENS.items():
             with self.subTest(name):
