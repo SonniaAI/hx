@@ -56,6 +56,13 @@ class Shell(unittest.TestCase):
         self.assertIn("x", read("(cd src && ls); cat x", "/work/project").names)
         self.assertIn("rm -r /*", read("cd / && rm -rf *", "/work/project").runs)
 
+    def test_many_files_and_options_hide_nothing(self):
+        many = " ".join(f"f{i}" for i in range(200))
+        self.assertIn("rm -r /", read(f"rm -rf {many} /").runs)
+        self.assertIn("rm -r /", read("rm -v -i -d -x -y -z -f -r /").runs)
+        self.assertIn("rm -r /", read("rm -vIdxfr /").runs)
+        self.assertIn("~/.ssh/id", read(f"cat {many} ~/.ssh/id").names)
+
     def test_how_a_command_in_a_line_has_ended(self):
         known = ["t", "cd a && t", "t && b", "bash -c 't'", "set -euo pipefail; t | tail; b", "set -e; t; b", "set -e\nt\nb", "(cd a && t)", "(t) && b", "timeout 60 t", "t > log 2>&1 && b", "a | b && t", "t && a | b", "a; t && b", "a || b && t", "t\n", "t;", "a\nt", "bash <<E\nt\nE", "cat a | xargs t", "t &&\n b"]
         lost = ["t | tail", "t 2>&1 | tail -20", "t; b", "t || b", "a || t", "bash -c 't | tail'", "! t", "set -e; t | tail; b", "set -e; t && a; b", "t && a || b", "t &", "(t) | tail", "if t; then a; fi", "while true; do t; done", "echo $(t)", "echo `t`", "t > log; b", "bash <<E\nt\na || b\nE", "t | tee log"]

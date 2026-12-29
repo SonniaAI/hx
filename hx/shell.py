@@ -13,6 +13,7 @@ import re
 
 WRAPPERS = {"env", "nohup", "time", "command", "exec", "xargs", "nice", "timeout", "gtimeout", "stdbuf", "setsid", "sudo", "doas", "builtin", "caffeinate"}
 WRAPPER_VALUES = {"sudo": {"-u", "-g", "-h", "-p", "-C", "-T"}, "env": {"-u", "-C", "-S"}, "xargs": {"-n", "-P", "-I", "-L", "-d", "-s", "-E", "-a"}, "nice": {"-n"}, "timeout": {"-k", "-s"}, "gtimeout": {"-k", "-s"}, "stdbuf": {"-i", "-o", "-e"}}
+MOST = 1000  # so many files of a line are looked at
 KEYWORDS = {"if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "!", "{", "}", "case", "esac", "function"}
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
 # options before the subcommand that take a value, so that `git -C folder push` is a push
@@ -281,17 +282,17 @@ def read(command: str, folder: Path | str = ".", depth: int = 0, at: tuple[str, 
                     open_ = False
                 elif w.startswith("-") and len(w) > 1 and open_:
                     options.append(w.split("=", 1)[0])
-                    if re.fullmatch(r"-[A-Za-z]{2,5}", w):  # -rf is -r and -f
+                    if re.fullmatch(r"-[A-Za-z]{2,5}" if program not in ("rm", "git") else r"-[A-Za-z]{2,}", w):  # -rf is -r and -f; others have words behind one dash, such as -delete
                         options += [f"-{x}" for x in w[1:]]
                     skip = "=" not in w and len(plain) == 1 and w in VALUES.get(program, ())
                 else:
                     plain.append(w if open_ or not w.startswith("-") else f"-- {w}")
-            options = [o for i, o in enumerate(options) if not (o.startswith("--") and "--no-" + o[2:] in options[i + 1 :])]  # --dry-run --no-dry-run
+            options = [o for i, o in enumerate(dict.fromkeys(options)) if not (o.startswith("--") and "--no-" + o[2:] in options[i + 1 :])]  # --dry-run --no-dry-run
             here = tuple(_moved(["cd", words[i + 1]], a, base) or a for a in at for i in [words.index("-C")]) if program == "git" and "-C" in words[1:-1] else at
             files = [n for w in plain[1:] for a in here for n in _names(w, base, a)]
             r.runs += [" ".join(plain[:n]) for n in range(1, min(len(plain), 8) + 1)]
             r.runs += [f"{' '.join(plain[:n])} {o}" for o in options[:20] for n in range(1, min(len(plain), 3) + 1)]
-            r.runs += [f"{program} {o} {f}" for o in options[:6] for f in files[:12]]
+            r.runs += [f"{program} {o} {f}" for o in options[:20] for f in files[:MOST]]
             r.names += files
         _add(whole, r, sure)
         for text in texts * (depth < 4):
@@ -300,7 +301,7 @@ def read(command: str, folder: Path | str = ".", depth: int = 0, at: tuple[str, 
             at = to if s.then in ("&&", ";", "") and "(" not in command else tuple(dict.fromkeys(at + to))[:4]  # behind a bracket it may count no more
     for text in [t for t, shell in inner if shell is None] * (depth < 4):
         _add(whole, read(text, folder, depth + 1, at), False)
-    whole.runs, whole.names, whole.sure = _once(whole.runs, 600), _once(whole.names, 300), _once(whole.sure, 600)
+    whole.runs, whole.names, whole.sure = _once(whole.runs, 6 * MOST), _once(whole.names, MOST), _once(whole.sure, 6 * MOST)
     return whole
 
 
@@ -311,6 +312,6 @@ def _once(items: list[str], most: int) -> list[str]:
 def _add(whole: Read, r: Read, sure: bool) -> None:
     """one command of a line, or a line inside it"""
     if r.runs or r.names:
-        whole.parts += r.parts or [Read(_once(r.runs, 600), _once(r.names, 300))]
+        whole.parts += r.parts or [Read(_once(r.runs, 6 * MOST), _once(r.names, MOST))]
         won = (r.sure if r.parts else r.runs) if sure else []
         whole.runs, whole.names, whole.sure, whole.last = whole.runs + r.runs, whole.names + r.names, whole.sure + won, (r.last if r.parts else r.runs) if sure else []
