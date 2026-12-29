@@ -45,6 +45,7 @@ class Marks:
             self._run("init", "-q", "--template=")
             (self.git / "info").mkdir(exist_ok=True)
             (self.git / "info" / "exclude").write_text("\n".join(LEFTOVERS) + "\n", encoding="utf-8")
+            (self.git / "info" / "attributes").write_text("* -text !filter !ident\n", encoding="utf-8")  # the bytes as they are, whatever .gitattributes says
         self._run("add", "-A", "--ignore-errors", ".")
         if not first:
             self._leave_out()
