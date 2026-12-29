@@ -39,6 +39,23 @@ class Shell(unittest.TestCase):
         got = read(f"cat /work/project/src/a.py {home}/.ssh/id_rsa $HOME/.aws/credentials ./b.txt /etc/passwd > out.txt 2>&1", "/work/project").names
         self.assertEqual(set(got), {"src/a.py", "~/.ssh/id_rsa", "~/.aws/credentials", "b.txt", "/etc/passwd", "out.txt"})
 
+    def test_a_path_has_the_same_name_however_it_is_written(self):
+        import os
+        home = os.path.expanduser("~")
+        for command, name in {"cat src/../secrets/x": "secrets/x", "cat $PWD/secrets/x": "secrets/x", "cat ~/x/../.ssh/id": "~/.ssh/id", f"cat {home}//.ssh/id": "~/.ssh/id", "rm -r //": "/", "rm -r /../": "/", "rm -r ../.": "..", "rm -r src/../..": "..", "rm -r $HOME/x/..": "~",
+                              "rm -r ../../": "../../", "cat ../other/x": "/work/other/x", "cat ./a/": "a/", "rm -r ~/": "~/", "rm -r /*": "/*", 'rm -r "$PWD"': ".", "curl https://a.example//b/../c": "https://a.example//b/../c"}.items():
+            self.assertIn(name, read(command, "/work/project").names, command)
+        self.assertIn("rm -r /", read("rm -rf //", "/work/project").runs)
+        self.assertIn("~/.ssh/id", read("cat .ssh/id", home).names, "HX was started in the home folder")
+
+    def test_a_line_that_goes_to_another_folder(self):
+        for command, name in {"cd ~/.aws && cat credentials": "~/.aws/credentials", "cd ~; cat .aws/credentials": "~/.aws/credentials", "cd && cat .netrc": "~/.netrc", "cd src && cat ../secrets/x": "secrets/x", "cd secrets\ncat x": "secrets/x", "cd / && rm -rf *": "/*", "cd .. && rm -r a": "../a",
+                              "bash -c 'cd secrets && cat x'": "secrets/x", "cd secrets && bash -c 'cat x'": "secrets/x", "git -C secrets add x": "secrets/x", "(cd secrets && cat x)": "secrets/x", "cd secrets && cat < x": "secrets/x"}.items():
+            self.assertIn(name, read(command, "/work/project").names, command)
+        self.assertEqual(read("cd src && cat x", "/work/project").names, ["src", "src/x"])
+        self.assertIn("x", read("(cd src && ls); cat x", "/work/project").names)
+        self.assertIn("rm -r /*", read("cd / && rm -rf *", "/work/project").runs)
+
     def test_how_a_command_in_a_line_has_ended(self):
         known = ["t", "cd a && t", "t && b", "bash -c 't'", "set -euo pipefail; t | tail; b", "set -e; t; b", "set -e\nt\nb", "(cd a && t)", "(t) && b", "timeout 60 t", "t > log 2>&1 && b", "a | b && t", "t && a | b", "a; t && b", "a || b && t", "t\n", "t;", "a\nt", "bash <<E\nt\nE", "cat a | xargs t", "t &&\n b"]
         lost = ["t | tail", "t 2>&1 | tail -20", "t; b", "t || b", "a || t", "bash -c 't | tail'", "! t", "set -e; t | tail; b", "set -e; t && a; b", "t && a || b", "t &", "(t) | tail", "if t; then a; fi", "while true; do t; done", "echo $(t)", "echo `t`", "t > log; b", "bash <<E\nt\na || b\nE", "t | tee log"]

@@ -214,25 +214,46 @@ class Read:
     parts: list["Read"] = field(default_factory=list)  # the same for every command of the line by itself
 
 
+def _names(word: str, folder: Path, at: str = "") -> list[str]:
+    """A path the way rules write it: inside the folder relative to it, otherwise from the home folder with ~. at: where the command runs, if it is not the folder.
+    A path that leads out of the folder has two names, ../x and the one from the top."""
+    home, base = str(Path.home()), str(folder)
+    word = re.sub(r"^(\$HOME|\$\{HOME\})(?=/|$)", "~", re.sub(r"^(\$PWD|\$\{PWD\})(?=/|$)", at or base, word))
+    if not word or "://" in word or re.match(r"~[^/]", word):
+        return [word]
+    slash, own = "/" if re.search(r"[^/]/+$", word) else "", word.startswith(("/", "~"))
+    flat = re.sub("^//+", "/", os.path.normpath(home + word[1:] if word[0] == "~" else word if own else os.path.join(at or base, word)))
+    out, inside = [], False
+    for top in dict.fromkeys((base, os.path.realpath(folder))) if os.path.isabs(base) else ():
+        if not inside and (flat == top or flat.startswith(top.rstrip("/") + "/")):
+            out, inside = [(flat[len(top.rstrip("/")) + 1 :] or ".") + slash], True
+    if not os.path.isabs(flat):  # nobody has said where the folder is
+        return [flat + slash]
+    if not inside and not own:
+        out.append(os.path.relpath(flat, base) + slash)
+    if not inside or (home + "/").startswith(base.rstrip("/") + "/"):
+        out.append("~" + flat[len(home) :] + slash if flat == home or flat.startswith(home + "/") else flat + slash * (flat != "/"))
+    return out
+
+
 def _name(word: str, folder: Path) -> str:
-    """a path the way rules write it: inside the folder relative to it, otherwise from the home folder with ~"""
-    home = str(Path.home())
-    word = re.sub(r"^(\$HOME|\$\{HOME\})(?=/|$)", "~", word)
-    if word.startswith("/"):
-        flat = os.path.normpath(word) + ("/" if word.endswith("/") and len(word) > 1 else "")
-        for base in {str(folder), os.path.realpath(folder)}:
-            if flat == base or flat.startswith(base + "/"):
-                return flat[len(base) + 1 :] or "."
-        return "~" + flat[len(home) :] if flat == home or flat.startswith(home + "/") else flat
-    return re.sub(r"^(\./)+(?=.)", "", word)
+    return _names(word, folder)[0]
 
 
-def read(command: str, folder: Path | str = ".", depth: int = 0) -> Read:
-    whole, at = Read(), Path(folder)
+def _moved(words: list[str], at: str, folder: Path) -> str:
+    """where a `cd` leads, or nothing if one cannot tell"""
+    to = next((w for w in words[1:] if not w.startswith("-") or w == "-"), "~")
+    to = re.sub(r"^(\$HOME|\$\{HOME\}|~)(?=/|$)", str(Path.home()), re.sub(r"^(\$PWD|\$\{PWD\})(?=/|$)", at or str(folder), to))
+    return "" if to == "-" or re.search(r"[$`*?]", to) else os.path.normpath(os.path.join(at or str(folder), to))
+
+
+def read(command: str, folder: Path | str = ".", depth: int = 0, at: tuple[str, ...] = ("",)) -> Read:
+    """at: where it runs, if that is not the folder; several places if one cannot tell"""
+    whole, base = Read(), Path(folder)
     simple, inner = split(command)
     for s, sure in zip(simple, decide(simple)):
         r, words, texts = Read(), list(s.words), [t for t, shell in inner if shell is s]
-        r.names += [_name(f, at) for f in s.files]
+        r.names += [n for f in s.files for a in at for n in _names(f, base, a)]
         while words and (words[0] in KEYWORDS or re.match(r"[A-Za-z_]\w*\+?=", words[0])):
             words.pop(0)
         while words and os.path.basename(words[0]) in WRAPPERS:
@@ -266,16 +287,19 @@ def read(command: str, folder: Path | str = ".", depth: int = 0) -> Read:
                 else:
                     plain.append(w if open_ or not w.startswith("-") else f"-- {w}")
             options = [o for i, o in enumerate(options) if not (o.startswith("--") and "--no-" + o[2:] in options[i + 1 :])]  # --dry-run --no-dry-run
-            files = [_name(w, at) for w in plain[1:]]
+            here = tuple(_moved(["cd", words[i + 1]], a, base) or a for a in at for i in [words.index("-C")]) if program == "git" and "-C" in words[1:-1] else at
+            files = [n for w in plain[1:] for a in here for n in _names(w, base, a)]
             r.runs += [" ".join(plain[:n]) for n in range(1, min(len(plain), 8) + 1)]
             r.runs += [f"{' '.join(plain[:n])} {o}" for o in options[:20] for n in range(1, min(len(plain), 3) + 1)]
             r.runs += [f"{program} {o} {f}" for o in options[:6] for f in files[:12]]
             r.names += files
         _add(whole, r, sure)
         for text in texts * (depth < 4):
-            _add(whole, read(text, folder, depth + 1), sure)
+            _add(whole, read(text, folder, depth + 1, at), sure)
+        if words and words[0] in ("cd", "pushd") and (to := tuple(filter(None, (_moved(words, a, base) for a in at)))):
+            at = to if s.then in ("&&", ";", "") and "(" not in command else tuple(dict.fromkeys(at + to))[:4]  # behind a bracket it may count no more
     for text in [t for t, shell in inner if shell is None] * (depth < 4):
-        _add(whole, read(text, folder, depth + 1), False)
+        _add(whole, read(text, folder, depth + 1, at), False)
     whole.runs, whole.names, whole.sure = _once(whole.runs, 600), _once(whole.names, 300), _once(whole.sure, 600)
     return whole
 
