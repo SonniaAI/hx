@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 from typing import Any
 
-SECRET_FILES = re.compile(r"(?i)^(?:\.env.*|.*\.env|.*\.(?:pem|key|p12|pfx|jks|keystore|kdbx|ppk|asc|gpg|tfvars)|id_.*|.*credential.*|.*secret.*|\.npmrc|\.netrc|_netrc|\.pypirc|\.pgpass|\.htpasswd|\.git-credentials|\.dockercfg|\.my\.cnf|kubeconfig.*)$")
+SECRET_FILES = re.compile(r"(?i)^(?:\.env.*|.*\.env|.*\.(?:pem|key|p12|pfx|jks|keystore|kdbx|ppk|asc|gpg|tfvars)|id_.*|.*credential.*|.*secret.*|\.npmrc|\.netrc|_netrc|\.pypirc|\.pgpass|\.htpasswd|\.git-credentials|\.dockercfg|\.my\.cnf|kubeconfig.*|(?:.*[._-])?(?:tokens?|passwords?|passwd|api[_-]?keys?)\.txt)$")
 SECRET_FOLDERS = re.compile(r"(?i)^(?:\.env.*|.*credential.*|.*secret.*|\.ssh|\.aws|\.gnupg|\.kube|\.docker)$")
 
 STRONG = r"passw(?:or)?d|passwort|passphrase|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|encryption[_-]?key|signing[_-]?key|account[_-]?key|credentials?"

@@ -112,6 +112,12 @@ class Masks(unittest.TestCase):
         for name in ("src/a.ts", "README.md", "environment.py", "keys.py", "src/monkey.ts", "docs/env.md"):
             self.assertFalse(masks.secret_file(name), name)
 
+    def test_a_text_file_that_is_called_token(self):
+        for name in ("token.txt", "conf/api_key.txt", "db-passwords.txt"):
+            self.assertTrue(masks.secret_file(name), name)
+        for name in ("tokens.py", "token", "tokenizer.txt", "password_reset.txt", "notes.txt"):
+            self.assertFalse(masks.secret_file(name), name)
+
     def test_a_command_that_writes_a_secret_file(self):
         for text in ("cat > .env <<'EOF'\nMODE=blue-horse\nEOF", "echo blue-horse > .env", "echo 'MODE=blue-horse' >> app/.env", "printf \"%s\" \"blue-horse\" > certs/a.pem", "MODE=blue-horse && echo $MODE > .env"):
             self.assertNotIn("blue-horse", masks.command(text), text)
