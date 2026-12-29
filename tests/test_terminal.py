@@ -149,6 +149,16 @@ class Conversation(Interface):
         self.assertEqual((self.project / "draft.txt").read_text(), "a draft\n")
         self.assertTrue(self.app.talk.past()[-1]["undone"])
 
+    def test_another_hx_works_in_this_folder(self):
+        from hx.cli import only_one
+        self.open(CHANGE, "unused")
+        with only_one(self.project / ".hx"):
+            said = " ".join(self.say("Please make x two in the file a.py").split())
+        self.assertIn("Another HX process is working in this folder", said)
+        self.assertIn("send your message again", said)
+        self.assertNotIn("go on", said, "that would continue something else")
+        self.assertNotIn("/undo", said)
+
     def test_a_stopped_turn_has_an_end(self):
         """else the library takes it for one that still runs, and no other conversation in this folder can undo"""
         from freehand.runtime.agent import Cancelled

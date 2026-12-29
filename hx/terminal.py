@@ -294,7 +294,7 @@ class Terminal(ui.Interactive):
             self.finish_snapshot()
 
     def conduct(self, text: str, images: Any, on_cancel: Any) -> tuple[str, str]:
-        from .cli import Wrong, only_one
+        from .cli import Busy, Wrong, only_one
 
         s = self.setup
         if s is None:
@@ -318,6 +318,8 @@ class Terminal(ui.Interactive):
             if not self.front_stopped and on_cancel:
                 on_cancel()
             raise Cancelled() from None
+        except Busy as exc:
+            return "error", f"{exc} Then send your message again: ↑ brings it back. Nothing of it has been started."
         except (Trouble, Wrong, SetupError, RuntimeError) as exc:
             if self.stopping:
                 raise Cancelled() from None

@@ -75,6 +75,10 @@ class Wrong(ValueError):
     """What was asked for cannot be done."""
 
 
+class Busy(Wrong):
+    """Another HX works in this folder, so nothing of this request has begun."""
+
+
 def tell(text: str = "") -> None:
     """Says what is going on. It goes to the error output, so that the answer alone can be written to a file."""
     print(text, file=sys.stderr, flush=True)
@@ -115,7 +119,7 @@ def only_one(home: Path) -> Iterator[None]:
             import fcntl
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise Wrong("Another HX process is working in this folder. Wait until it has finished.") from None
+            raise Busy("Another HX process is working in this folder. Wait until it has finished.") from None
         except (ImportError, OSError):
             pass
         yield
