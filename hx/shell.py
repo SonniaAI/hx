@@ -335,6 +335,8 @@ def read(command: str, folder: Path | str = ".", depth: int = 0, at: tuple[str, 
                 texts.append(words[next(i for i, w in enumerate(words) if re.fullmatch(r"-[a-z]*c", w)) + 1])
             elif program == "eval":
                 texts.append(" ".join(words[1:]))
+            elif program == "trap" and len(words) > 2:
+                texts.append(words[1])
             elif program in SHELLS and all(w.startswith("-") for w in words[1:]):  # it reads what it is given
                 texts += [s.given] * bool(s.given) + [spoken] * bool(spoken)
             elif program in ("su", "script") and (c := next((i for i, w in enumerate(words[:-1]) if re.fullmatch(r"-[a-z]*c|--command", w)), 0)):
@@ -418,6 +420,11 @@ def _handed(program: str, words: list[str]) -> list[str]:
             rest = rest[end:]  # an -exec inside belongs to the command that has just been taken
         return out
     rest = list(words[1:])
+    if program == "git":
+        at = next((i + 2 for i, two in enumerate(zip(rest, rest[1:])) if two in (("submodule", "foreach"), ("bisect", "run"))), len(rest))
+        while at < len(rest) and rest[at] in ("--recursive", "--quiet", "-q"):
+            at += 1
+        return [" ".join(rest[at:])] * (at < len(rest))
     if program == "kubectl" and "exec" in rest and "--" in rest:
         return [shlex.join(rest[rest.index("--") + 1 :])]
     values = {"-e", "--env", "-u", "--user", "-w", "--workdir", "--env-file", "--index"} if program in ("docker", "podman") else {f"-{x}" for x in "BbcDEeFIiJLlmOopQRSWw"} if program == "ssh" else None

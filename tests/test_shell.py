@@ -1,6 +1,5 @@
-import unittest
-
 import time
+import unittest
 
 from hx.shell import read
 
@@ -153,6 +152,11 @@ class Shell(unittest.TestCase):
         self.assertIn("rm -r", read("find . -exec " * 5 + "rm -r x").runs)
         read("find . -exec " * 18 + "ls")
         self.assertLess(time.time() - began, 1)
+
+    def test_what_trap_and_git_run(self):
+        for line in ("trap 'git push --force' EXIT", "git submodule foreach --recursive 'git push --force'", "git bisect run git push --force"):
+            self.assertIn("git push --force", read(line).runs, line)
+        self.assertNotIn("EXIT", read("trap - EXIT").runs)
 
     def test_how_a_command_in_a_line_has_ended(self):
         known = ["t", "cd a && t", "t && b", "bash -c 't'", "set -euo pipefail; t | tail; b", "set -e; t; b", "set -e\nt\nb", "(cd a && t)", "(t) && b", "timeout 60 t", "t > log 2>&1 && b", "a | b && t", "t && a | b", "a; t && b", "a || b && t", "t\n", "t;", "a\nt", "bash <<E\nt\nE", "cat a | xargs t", "t &&\n b"]
