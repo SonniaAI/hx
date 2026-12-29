@@ -169,6 +169,16 @@ class Shell(unittest.TestCase):
         self.assertEqual(read("a -x && b").last, ["b"])
         self.assertNotIn("rm -r", read("rm -- -r").runs)
 
+    def test_variables_of_the_line(self):
+        self.runs('D=/; rm -rf "$D"', "rm -r /")
+        self.runs("export T=$HOME && rm -rf ${T}", "rm -r ~")
+        self.runs("g=git; $g push --force", "git push --force")
+        self.runs('T=$(mktemp -d); trap \'rm -rf "$T"\' EXIT; cp a "$T/b"', "rm -r /tmp/from-mktemp", "cp a /tmp/from-mktemp/b")
+        self.runs('T=`mktemp -d -t x.XXXX`; rm -rf "$T/a"', "rm -r /tmp/from-mktemp/a")
+        self.runs('rm -rf "$X/a"; X=/tmp', "rm -r $X/a")  # set too late
+        self.runs('X=$(pwd); rm -rf "$X/a"', "rm -r $X/a")  # what a command prints is not known
+        self.runs('A=1 B=$A; echo "$B"', "echo 1")
+
     def test_strange_texts_do_not_break_it(self):
         for command in ("", "'", '"$(', "<<", "cat <<EOF", "a\\", "((1+2))", "$(", "`", "> ", "2>", "<<<x", "a && && b", "\n\n", "case x in y) z;; esac", "echo $((1 + 2))", "é ü 日本 | 语"):
             read(command)

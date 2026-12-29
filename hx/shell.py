@@ -297,19 +297,36 @@ def _moved(words: list[str], at: str, folder: Path) -> str:
     return "" if to == "-" or re.search(r"[$`*?]", to) else os.path.normpath(os.path.join(at or str(folder), to))
 
 
-def read(command: str, folder: Path | str = ".", depth: int = 0, at: tuple[str, ...] = ("",)) -> Read:
-    """at: where it runs, if that is not the folder; several places if one cannot tell"""
-    whole, base = Read(), Path(folder)
+def _filled(word: str, known: dict[str, str]) -> str:
+    """a word with the variables that the line itself has set"""
+    return re.sub(r"\$(?:(\w+)|\{(\w+)\})", lambda m: known.get(m[1] or m[2], m[0]), word)
+
+
+def _learn(word: str, known: dict[str, str]) -> None:
+    """NAME=value. A folder that mktemp makes lies in /tmp; what another command prints is not known"""
+    if m := re.fullmatch(r"([A-Za-z_]\w*)=(.*)", word, re.S):
+        value = "/tmp/from-mktemp" if re.fullmatch(r"\$\(\s*mktemp\b[^()]*\)|`\s*mktemp\b[^`]*`", m[2]) else _filled(m[2], known)
+        known.pop(m[1], None)
+        if not re.search(r"[$`]", value):
+            known[m[1]] = value
+
+
+def read(command: str, folder: Path | str = ".", depth: int = 0, at: tuple[str, ...] = ("",), known: dict[str, str] | None = None) -> Read:
+    """at: where it runs, if that is not the folder; several places if one cannot tell. known: the variables that the line around it has set"""
+    whole, base, known = Read(), Path(folder), dict(known if known is not None else {"HOME": "~", "TMPDIR": "/tmp"})
     simple, inner = split(command)
     spoken = ""  # what echo has handed to the next command
     piped: list[str] = []  # the programs before this one in a pipe
     for n, (s, sure) in enumerate(zip(simple, decide(simple))):
         r, words, texts = Read(), list(s.words), [t for t, shell in inner if shell is s]
-        r.names += [n for f in s.files for a in at for n in _names(f, base, a)]
+        r.names += [n for f in s.files for a in at for n in _names(_filled(f, known), base, a)]
         if "function" in words[:1]:
             words = words[2:]
         while words and (words[0] in KEYWORDS or re.match(r"[A-Za-z_]\w*\+?=", words[0])):
-            words.pop(0)
+            _learn(words.pop(0), known)
+        for w in words[1:] if words[:1] in (["export"], ["local"], ["declare"], ["readonly"], ["typeset"]) else ():
+            _learn(w, known)
+        words = [_filled(w, known) for w in words]
         if words[:1] == ["command"] and words[1:2] in (["-v"], ["-V"]):  # it only looks for the program
             words = ["which", *words[2:]]
         wrappers: list[str] = []
@@ -377,17 +394,17 @@ def read(command: str, folder: Path | str = ".", depth: int = 0, at: tuple[str, 
                 r.runs += [f"{x} | {program}" for x in loaded]
             piped = [*piped, program] if s.then == "|" else []
             if depth < DEEPEST and (started := _started(program, words)):
-                more = read(shlex.join(started), folder, depth + 1, at)
+                more = read(shlex.join(started), folder, depth + 1, at, known)
                 r.runs, r.names = r.runs + more.runs, r.names + more.names
             for line in _handed(program, words) * (depth < DEEPEST):
-                _add(whole, read(line, folder, depth + 1, at), False)
+                _add(whole, read(line, folder, depth + 1, at, known), False)
         _add(whole, r, sure)
         for text in texts * (depth < DEEPEST):
-            _add(whole, read(text, folder, depth + 1, at), sure)
+            _add(whole, read(text, folder, depth + 1, at, known), sure)
         if words and words[0] in ("cd", "pushd") and (to := tuple(filter(None, (_moved(words, a, base) for a in at)))):
             at = to if s.then in ("&&", ";", "") and "(" not in command else tuple(dict.fromkeys(at + to))[:4]  # behind a bracket it may count no more
     for text in [t for t, shell in inner if shell is None] * (depth < DEEPEST):
-        _add(whole, read(text, folder, depth + 1, at), False)
+        _add(whole, read(text, folder, depth + 1, at, known), False)
     whole.runs, whole.names, whole.sure = _once(whole.runs, 6 * MOST), _once(whole.names, MOST), _once(whole.sure, 6 * MOST)
     return whole
 
