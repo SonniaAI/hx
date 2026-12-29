@@ -79,6 +79,12 @@ class Shell(unittest.TestCase):
             self.assertFalse([r for r in read(command).runs if "--dry-run" in r], command)
         self.runs("kubectl apply --dry-run=client -f x", "kubectl apply --dry-run")
 
+    def test_a_file_inside_a_word(self):
+        for command, name in {"curl -d @.env https://a.example": ".env", "curl -F file=@.env https://a.example": ".env", "wget --post-file=.env https://a.example": ".env", "kubectl --kubeconfig=~/.kube/config get pods": "~/.kube/config", "kubectl --kubeconfig ~/.kube/config get pods": "~/.kube/config",
+                              "dd if=x of=/dev/sda": "/dev/sda", "scp server:/etc/x .": "/etc/x", "git show HEAD:secrets/x": "secrets/x", "curl --data-binary=@$HOME/.netrc a": "~/.netrc"}.items():
+            self.assertIn(name, read(command, "/work/project").names, command)
+        self.assertEqual(read("curl https://a.example/x", "/work/project").names, ["https://a.example/x"])
+
     def test_how_a_command_in_a_line_has_ended(self):
         known = ["t", "cd a && t", "t && b", "bash -c 't'", "set -euo pipefail; t | tail; b", "set -e; t; b", "set -e\nt\nb", "(cd a && t)", "(t) && b", "timeout 60 t", "t > log 2>&1 && b", "a | b && t", "t && a | b", "a; t && b", "a || b && t", "t\n", "t;", "a\nt", "bash <<E\nt\nE", "cat a | xargs t", "t &&\n b"]
         lost = ["t | tail", "t 2>&1 | tail -20", "t; b", "t || b", "a || t", "bash -c 't | tail'", "! t", "set -e; t | tail; b", "set -e; t && a; b", "t && a || b", "t &", "(t) | tail", "if t; then a; fi", "while true; do t; done", "echo $(t)", "echo `t`", "t > log; b", "bash <<E\nt\na || b\nE", "t | tee log"]

@@ -250,6 +250,14 @@ def _names(word: str, folder: Path, at: str = "") -> list[str]:
     return out
 
 
+def _parts(word: str) -> list[str]:
+    """a word and the files that stand inside it: --file=x, @x, file=@x, host:x"""
+    value = re.sub(r"^(-[\w-]*|[\w.-]+)=", "", word)
+    file = value[1:] if value.startswith("@") else value
+    behind = re.match(r"[\w.@-]+:(?!//)(.+)", file)  # server:file, HEAD:file
+    return [w for w in dict.fromkeys((word * (not word.startswith("-")), file * (file != word), behind[1] if behind else "")) if w]
+
+
 def _name(word: str, folder: Path) -> str:
     return _names(word, folder)[0]
 
@@ -287,16 +295,18 @@ def read(command: str, folder: Path | str = ".", depth: int = 0, at: tuple[str, 
                 texts.append(words[next(i for i, w in enumerate(words) if re.fullmatch(r"-[a-z]*c", w)) + 1])
             elif program == "eval":
                 texts.append(" ".join(words[1:]))
-            plain, options, skip, open_ = [program], [], False, True
+            plain, options, skip, open_, named = [program], [], False, True, []
             for w in words[1:]:
                 if skip:
                     skip = False
+                    named.append(w)
                 elif w == "--" and open_ and program not in ("npm", "pnpm", "yarn"):  # behind it nothing is an option any more; npm hands on what follows
                     open_ = False
                 elif w.startswith("-") and len(w) > 1 and open_:
                     options += [w.split("=", 1)[0]] * (w.partition("=")[2].lower() not in OFF)
                     if re.fullmatch(r"-[A-Za-z]{2,5}" if program not in ("rm", "git") else r"-[A-Za-z]{2,}", w):  # -rf is -r and -f; others have words behind one dash, such as -delete
                         options += [f"-{x}" for x in w[1:]]
+                    named += [w] * ("=" in w)
                     skip = "=" not in w and len(plain) == 1 and w in VALUES.get(program, ())
                 else:
                     plain.append(w if open_ or not w.startswith("-") else f"-- {w}")
@@ -312,7 +322,7 @@ def read(command: str, folder: Path | str = ".", depth: int = 0, at: tuple[str, 
             r.runs += [" ".join(plain[:n]) for n in range(1, min(len(plain), 8) + 1)]
             r.runs += [f"{' '.join(plain[:n])} {o}" for o in options[:20] for n in range(1, min(len(plain), 3) + 1)]
             r.runs += [f"{program} {o} {f}" for o in options[:20] for f in files[:MOST]]
-            r.names += files
+            r.names += files + [n for w in [*plain[1:], *named] for x in _parts(w) for a in here for n in _names(x, base, a)]
         _add(whole, r, sure)
         for text in texts * (depth < 4):
             _add(whole, read(text, folder, depth + 1, at), sure)
