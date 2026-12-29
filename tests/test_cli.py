@@ -2,6 +2,10 @@ import contextlib
 import io
 import json
 import os
+import signal
+import sys
+import threading
+import time
 import unittest
 from unittest import mock
 
@@ -52,6 +56,48 @@ class Cli(Case):
         with self.models(Fake(self.project, [CHANGE], [commits])):
             _, _, err = self.hx("--folder", str(self.project), "Make x two and commit it")
         self.assertIn("Committed during this request", err)
+
+    def with_input(self, given, *words):
+        """hx with a pipe on its standard input; given None: nobody writes to it or closes it"""
+        read, write = os.pipe()
+        if given is not None:
+            threading.Thread(target=lambda: (os.write(write, given), os.close(write))).start()
+        small = Fake(self.project, [CHANGE], [edits("x = 2\\n")])
+        with open(read, encoding="utf-8") as pipe, mock.patch.object(sys, "stdin", pipe), self.models(small):
+            got = self.hx("-p", "--folder", str(self.project), *words)
+        if given is None:
+            os.close(write)
+        return *got, small
+
+    def test_what_is_piped_in_belongs_to_the_request(self):
+        code, _, err, small = self.with_input("+ y = 'ü'\n".encode(), "review this")
+        self.assertEqual(code, 0, err)
+        for part in ("review this", "+ y = 'ü'"):
+            self.assertIn(part, small.jobs[0].question)
+        code, _, err, small = self.with_input(b"What is x?\n")
+        self.assertIn("What is x?", small.jobs[0].question, "the request alone can come from there too")
+
+    def test_piped_input_is_never_dropped_silently(self):
+        with mock.patch.object(cli, "MOST_INPUT", 100):
+            code, _, err, small = self.with_input(b"x" * 101, "review this")
+        self.assertEqual((code, small.jobs), (2, []))
+        self.assertIn("more than 100 bytes", err)
+        with mock.patch.object(cli, "INPUT_WITHIN", 0.2):
+            code, _, err, small = self.with_input(None, "review this")
+        self.assertEqual((code, len(small.jobs)), (0, 1))
+        self.assertIn("Nothing arrived on standard input", err)
+
+    def test_a_request_that_is_terminated(self):
+        def act(job):
+            os.kill(os.getpid(), signal.SIGTERM)
+            time.sleep(5)
+            return "done"
+        with self.models(Fake(self.project, [CHANGE], [act])):
+            code, _, err = self.hx("-p", "--folder", str(self.project), "Make x two")
+        self.assertEqual(code, 143, err)
+        self.assertIn("Interrupted", err)
+        self.assertIn("stopped", self.hx("--folder", str(self.project), "--list")[1])
+        self.assertIs(signal.getsignal(signal.SIGTERM), signal.SIG_DFL)
 
     def test_a_question(self):
         with self.models(Fake(self.project, [QUESTION], lambda job: f"The {job.step} part names `value_{job.step}`.")):
