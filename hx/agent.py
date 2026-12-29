@@ -330,6 +330,10 @@ class Coder:
         reply = self._ask(self.reviewer, text("job_reader"), f"# The task\n{self.request}\n\n# The files as they are\n{files}\n\n# The form\n{form}")
         self.points = [p for p in (reply or {}).get("points") or [] if isinstance(p, dict) and p.get("point")][:8]
         self.counted = remarks.sort(self.points, job=True)
+        if reply is not None:
+            self.tell(f"{len(self.points)} remarks, {len(self.counted)} of them count")
+        if self.counted:
+            self.tell("job: completing")
         return [f"{p['point']}\n   Do: {p.get('do', '')}" for p in self.counted]
 
     def _stay(self) -> dict[str, Any]:

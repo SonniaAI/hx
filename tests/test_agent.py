@@ -58,6 +58,19 @@ class Steps(Case):
         self.assertEqual(done.steps[-1]["answered"], False)
         self.assertEqual(done.text, "done")
 
+    def test_a_model_that_does_not_exist_is_not_asked_again(self):
+        import os, sys
+        from unittest import mock
+        from hx.models import Claude, Spec
+        program = self.root / "bin" / "claude"
+        program.parent.mkdir()
+        program.write_text(f"#!{sys.executable}\nimport json, sys\nsys.stdin.read()\nprint(json.dumps(dict(type='result', subtype='success', is_error=True, result=\"There's an issue with the selected model (x). It may not exist or you may not have access to it.\", usage={{}})))\n")
+        program.chmod(0o755)
+        with mock.patch.dict(os.environ, {"PATH": f"{program.parent}:{os.environ['PATH']}"}):
+            engine = Claude(Spec("claude", "x"), self.project)
+            self.assertIsNone(engine.ask("a", "b")[0])
+        self.assertIn("fatal: Claude Code: There's an issue with the selected model", engine.trouble)
+
     def test_a_question_is_shared_and_changes_nothing(self):
         def part(job):
             if job.step == "trials":
@@ -189,6 +202,21 @@ class Jobs(Case):
         from hx.stay import form_of
         found, around, wrong = form_of("It printed:\n\n```text\nmade demo\n```\n\nThat is all.\n\n" + form(("a", "met", "", ""), said="").strip() + "\n\nBye.")
         self.assertEqual((found["requirements"][0]["what"], around, wrong), ("a", "It printed:\n\n```text\nmade demo\n```\n\nThat is all.\n\nBye.", ""))
+
+    def test_a_job_says_that_it_goes_on_after_the_review(self):
+        (self.project / "out.txt").write_text("hello\n")
+        good, told = ("greets", "met", "cat out.txt", "hello"), []
+        reviewer = Fake(self.project, [json.dumps({"points": []})], name="strong")
+        small = Fake(self.project, [JOB], [lambda job: [form(good)] * 3])
+        Session(self.project, small, reviewer, packs=SAFETY, tell=told.append).ask("Write out.txt with hello")
+        at = next(i for i, t in enumerate(told) if "second pair of eyes" in t)
+        self.assertIn("0 remarks, 0 of them count", told[at + 1])
+        self.assertNotIn("job: completing", told)
+        told.clear()
+        reviewer = Fake(self.project, [json.dumps({"points": [remark("the file has no second line", 4)]})], name="strong")
+        turns = [form(good), form(good, ("one line is enough", "met", "cat out.txt", "hello", 1))]
+        Session(self.project, Fake(self.project, [JOB], [lambda job: turns]), reviewer, packs=SAFETY, tell=told.append).ask("Write out.txt with hello")
+        self.assertIn("job: completing", [t.strip() for t in told])
 
     def test_going_in_circles(self):
         small, _, done = self.job([form(("a", "unmet", "", ""))] * 4)

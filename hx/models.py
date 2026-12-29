@@ -477,7 +477,7 @@ class Claude(Program):
             raise Trouble(f"Claude Code returned no answer. {' '.join(errors.split())[-300:]}")
         if last.get("is_error") or last.get("subtype") != "success":
             why = " ".join(str(last.get("result") or last.get("subtype") or "").split())[:400]
-            raise Trouble(f"Claude Code: {why}", used, final=any(x in why.lower() for x in ("login", "log in", "usage limit", "limit reached", "api key")))
+            raise Trouble(f"Claude Code: {why}", used, final=any(x in why.lower() for x in ("login", "log in", "usage limit", "limit reached", "api key", "issue with the selected model")))
         return str(last.get("result") or ""), used, str(last.get("session_id") or "")
 
     def _answer(self, system: str, question: str, effort: str, seconds: int) -> tuple[str, Used]:
