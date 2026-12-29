@@ -5,6 +5,7 @@ the programs of models.py.
 """
 from __future__ import annotations
 
+import contextlib
 from dataclasses import dataclass, field
 import json
 import os
@@ -86,18 +87,29 @@ def as_json(reply: str) -> dict[str, Any]:
     return json.loads(found[0])
 
 
-def shell(folder: Path, command: str, seconds: int) -> tuple[str, int]:
-    """a command of HX itself: (what it printed, its exit code)"""
+def shell(folder: Path, command: str, seconds: int, stopped: threading.Event | None = None) -> tuple[str, int]:
+    """a command of HX itself: (what it printed, its exit code). stopped: the user wants an end"""
     p = subprocess.Popen(["bash", "-c", command], cwd=folder, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
-    try:
-        out, _ = p.communicate(timeout=seconds)
-        code = p.returncode
-    except subprocess.TimeoutExpired:
-        try:
+    end = time.monotonic() + seconds
+
+    def kill() -> bytes:
+        with contextlib.suppress(OSError):
             os.killpg(p.pid, signal.SIGKILL)
-        except OSError:
-            pass
-        out, code = p.communicate()[0], 124
+        return p.communicate()[0]
+    try:
+        while True:
+            try:
+                out, code = p.communicate(timeout=max(0.0, min(0.2, end - time.monotonic())))[0], p.returncode
+                break
+            except subprocess.TimeoutExpired:
+                if stopped and stopped.is_set():
+                    raise Stopped("stopped by you") from None
+                if time.monotonic() >= end:
+                    out, code = kill(), 124
+                    break
+    except BaseException:  # also Ctrl-C: the command has a session of its own and would go on
+        kill()
+        raise
     return out[-400_000:].decode(errors="replace"), code
 
 
@@ -339,7 +351,7 @@ class Coder:
     def _stay(self) -> dict[str, Any]:
         self.points: list[dict[str, Any]] = []
         self.counted: list[dict[str, Any]] = []
-        keeper = self.keeper = stay.Keeper(lambda command, seconds: shell(self.folder, command, seconds), self.left, self._review_job if self.reviewer else None, self.small.harder)
+        keeper = self.keeper = stay.Keeper(lambda command, seconds: shell(self.folder, command, seconds, self.stopped), self.left, self._review_job if self.reviewer else None, self.small.harder)
         self._work_on("stay", self._with_note(text("job")) + (f"\n\n{self.note}" if self.note else ""), self._asked(), keeper.reply)
         proof = keeper.proof()
         self.answer = keeper.said + (f"\n\nChecked by HX:\n{proof}" if proof else "")

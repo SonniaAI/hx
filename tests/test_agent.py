@@ -218,6 +218,21 @@ class Jobs(Case):
         Session(self.project, Fake(self.project, [JOB], [lambda job: turns]), reviewer, packs=SAFETY, tell=told.append).ask("Write out.txt with hello")
         self.assertIn("job: completing", [t.strip() for t in told])
 
+    def test_esc_ends_a_check_that_hx_runs_itself(self):
+        import os
+        import threading
+        from hx.agent import shell
+        stopped = threading.Event()
+        threading.Timer(0.5, stopped.set).start()
+        began = time.time()
+        with self.assertRaises(Stopped):
+            shell(self.project, "echo $$ > pid; exec sleep 6", 30, stopped)
+        self.assertLess(time.time() - began, 4)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int((self.project / "pid").read_text()), 0)
+        self.assertEqual(shell(self.project, "echo a; sleep 0.6; echo b; exit 3", 30, threading.Event()), ("a\nb\n", 3))
+        self.assertEqual(shell(self.project, "echo a; sleep 6", 1), ("a\n", 124))
+
     def test_going_in_circles(self):
         small, _, done = self.job([form(("a", "unmet", "", ""))] * 4)
         self.assertEqual([s.split(":")[0].split(",")[0] for s in small.said[1:]], ["Not accepted yet"] * 3)
