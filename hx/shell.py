@@ -309,6 +309,8 @@ def read(command: str, folder: Path | str = ".", depth: int = 0, at: tuple[str, 
             words = words[2:]
         while words and (words[0] in KEYWORDS or re.match(r"[A-Za-z_]\w*\+?=", words[0])):
             words.pop(0)
+        if words[:1] == ["command"] and words[1:2] in (["-v"], ["-V"]):  # it only looks for the program
+            words = ["which", *words[2:]]
         wrappers: list[str] = []
         while words and os.path.basename(words[0]) in WRAPPERS:
             wrapper = os.path.basename(words.pop(0))
@@ -360,11 +362,12 @@ def read(command: str, folder: Path | str = ".", depth: int = 0, at: tuple[str, 
             if verb == "git branch" and {"--delete", "--force"} <= set(options):
                 options.append("-D")
             here = tuple(_moved(["cd", words[i + 1]], a, base) or a for a in at for i in [words.index("-C")]) if program == "git" and "-C" in words[1:-1] else at
-            files = [n for w in plain[1:] for a in here for n in _names(w, base, a)]
+            said = set(plain[1:]) if program in ("echo", "printf") else {b for a, b in zip(words, words[1:]) if re.fullmatch(r"-[a-z]*m|--message", a)} if program == "git" else set()  # text, no files
+            files = [n for w in plain[1:] if w not in said for a in here for n in _names(w, base, a)]
             r.runs += [" ".join([*before, *plain[:n]]) for before in ([], *([w] for w in wrappers)) for n in range(1, min(len(plain), 8) + 1)]  # npm install, sudo npm install
             r.runs += [f"{' '.join(plain[:n])} {o}" for o in options[:20] for n in range(1, min(len(plain), 3) + 1)]
             r.runs += [f"{program} {o} {f}" for o in options[:20] for f in files[:MOST]]
-            r.names += files + [n for w in [*plain[1:], *named] for x in _parts(w) for a in here for n in _names(x, base, a)]
+            r.names += files + [n for w in [*plain[1:], *named] if w not in said for x in _parts(w) for a in here for n in _names(x, base, a)]
             r.runs += [f"{x} | {program}" for x in piped]
             if program in SHELLS | {"eval", "source", "."}:  # bash <(curl ..) and bash -c "$(curl ..)" are a pipe in other words
                 loaded = [m[1] for w in words[1:] for m in re.finditer(r"(?:\$\(|`)\s*([\w.-]+)", w)] + [os.path.basename(c.words[0]) for c in simple[n + 1 : n + 2] if s.then == "(" and c.words]
