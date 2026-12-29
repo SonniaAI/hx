@@ -70,6 +70,8 @@ class Cli(Case):
         self.assertEqual((code, out), (2, ""), err)
         self.assertIn("a.py", err)
         self.assertIn("no longer", err)
+        for wrong in ("--undo", "--resume"):
+            self.assertNotIn(wrong, err, "neither helps here")
         self.assertNotIn("Traceback", err)
 
     def test_an_undo_says_where_the_replaced_files_are(self):

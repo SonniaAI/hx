@@ -335,6 +335,8 @@ def cmd_request(a: argparse.Namespace) -> int:
             tell("\nInterrupted. `hx --undo` reverts the changes made so far, `hx --resume` continues.")
             return 128 + came[0] if came else 130
         except (Trouble, Stopped, RuntimeError) as exc:
+            if look:
+                raise Wrong(str(exc)) from None
             last = (talk.past() or [None])[-1]
             raise Wrong(f"{exc}\n" + (f"The changes made so far are in the folder: {', '.join(last['files'][:12])}. `hx --undo` reverts them." if last and last["files"] else "Nothing was changed.")
                         + " `hx --resume` continues from the last completed step.") from None
