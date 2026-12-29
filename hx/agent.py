@@ -96,6 +96,8 @@ class Coder:
         self.folder, self.small, self.reviewer, self.home, self.guard, self.note, self.before, self.hours = Path(folder), small, reviewer, Path(home), guard, note, before, hours
         self.tell, self.watch, self.stopped = tell or (lambda _: None), watch or (lambda *_: None), threading.Event()
         self.marks, self.spent, self.lock = Marks(self.folder, self.home), {}, threading.Lock()
+        self.calls: list[tuple[float, float, str]] = []  # began, ended and input of every tool call
+        self.timed = True  # is it known of every call when it ran?
         self.local = threading.local()  # what the step of this thread has used
 
     # what comes next
@@ -115,7 +117,7 @@ class Coder:
     def left(self) -> float:
         return self.hours * 3600 - (time.time() - self.began)
 
-    KEPT = ("request", "answer", "start", "after", "end", "report", "parts", "kept", "log")
+    KEPT = ("request", "answer", "start", "after", "end", "report", "parts", "kept", "log", "theirs")
 
     def run(self, request: str, kind: str = "") -> Outcome:
         """kind: question, change or job, if you have said it"""
@@ -123,6 +125,7 @@ class Coder:
         self.parts: dict[str, str] = {}
         self.kept: list[dict[str, Any]] = []
         self.log: list[dict[str, Any]] = []
+        self.theirs: list[str] = []
         self.home.mkdir(parents=True, exist_ok=True)
         self.facts: set[Fact] = {f for f, there in ((("reviewer",), self.reviewer is not None), (("request.given", kind), kind), (("folder.versioned",), self._versioned())) if there}
         self.start = self.marks.take()
@@ -132,10 +135,10 @@ class Coder:
         """goes on with a request that broke off, from the last step that was finished"""
         state = json.loads((self.home / "state.json").read_text(encoding="utf-8"))
         for name in self.KEPT:
-            setattr(self, name, state[name])
+            setattr(self, name, state.get(name, []))
         self.spent = state["spent"]
         self.facts = {tuple(f) for f in state["facts"]} - {("reviewer",)} | ({("reviewer",)} if self.reviewer else set())
-        self.again = True
+        self.again, self.timed = True, False  # when the calls before the break ran is not kept
         return self._steps()
 
     def _state(self) -> None:
@@ -172,6 +175,7 @@ class Coder:
         finally:
             try:
                 self.end = self.marks.take()
+                self._own(self.end)
                 self._state()
             except NoMark:
                 pass
@@ -182,12 +186,33 @@ class Coder:
         return told | {"s": round(time.time() - began, 1), "used": self.local.used}
 
     def _ran(self, step: str, tool: str, given: str, ok: bool | None, seconds: float | None) -> None:
-        """a tool call, for the trace of this request"""
+        """a tool call, for the trace of this request and to tell its changes from yours"""
+        with self.lock:
+            self.calls.append((time.time() - (seconds or 0), time.time(), given))
+            self.timed &= seconds is not None
         try:
             with self.lock, open(self.home / "calls.jsonl", "a", encoding="utf-8", errors="replace") as out:
                 out.write(json.dumps({"step": step, "tool": tool, "input": given[:100_000], "ok": ok, "seconds": seconds}, ensure_ascii=False) + "\n")
         except OSError:
             pass
+
+    def _known(self) -> bool:
+        """Is it known when the models have worked on the files? Not every program reports its tool calls, or their times."""
+        return self.timed and bool(self.calls)
+
+    def _outside(self, name: str) -> bool:
+        """Did this file change last while no command of the models was running? Then it was you, or another program. For a deleted file the folder tells it."""
+        path = self.folder / name
+        while not os.path.lexists(path):
+            path = path.parent
+        at = path.lstat().st_ctime
+        return not any(began - 0.2 <= at <= ended + 0.2 for began, ended, _ in self.calls)
+
+    def _own(self, state: str) -> list[tuple[str, str]]:
+        """What the models have changed since the start. Files that only you have changed meanwhile stand in self.theirs; one that a command names may have been changed by both and counts as changed by the models."""
+        changes = self.marks.changed(self.start, state)
+        self.theirs = sorted(n for _, n in changes if self.parts and n in self.theirs or self._known() and self._outside(n) and not any(Path(n).name in given for *_, given in self.calls))
+        return [c for c in changes if c[1] not in self.theirs]
 
     def _versioned(self) -> bool:
         """Is the folder under version control? Code that somebody maintains is."""
@@ -258,22 +283,30 @@ class Coder:
 
     def _join(self) -> dict[str, Any]:
         self.answer = join.join([self.parts[p] for p in ("explain", "names", "trials")])
-        changes = self.marks.changed(self.start, self.marks.take())  # a question changes nothing
-        return {"characters": len(self.answer), "put_back": self.marks.put_back(self.start, changes, self.home / "put-back") if changes else []}
+        changes = self.marks.changed(self.start, self.marks.take())  # a question changes nothing, but you may have worked meanwhile
+        self.theirs = [n for _, n in changes if not self._known() or self._outside(n)]
+        back = self.marks.put_back(self.start, [c for c in changes if c[1] not in self.theirs], self.home / "put-back")
+        if back:
+            self.tell(f"Reverted, because a question must not change files: {', '.join(back[:8])}{' …' if len(back) > 8 else ''}. Copies are in {self.home / 'put-back'}")
+        if self.theirs and not self._known():
+            self.tell(f"Changed during this question, by you or by the model, and left as they are: {', '.join(self.theirs[:8])}{' …' if len(self.theirs) > 8 else ''}")
+        return {"characters": len(self.answer), "put_back": back}
 
     def _work(self) -> dict[str, Any]:
         self.answer = self.report = self._work_on("work", self._with_note(text("change")), self._asked())
         self.after = self.marks.take()
-        if self.after != self.start:
+        own = self._own(self.after)
+        if own:
             self.facts.add(("files.changed",))
-        return {"changed": self.after != self.start}
+        return {"changed": bool(own)}
 
     def _review(self) -> dict[str, Any]:
         assert self.reviewer is not None
-        diff = self.marks.diff(self.start, self.after)
-        shown = self.marks.diff(self.start, self.after, "-W", paths=WRITTEN)
+        yours = [f":(exclude,literal){n}" for n in self.theirs]
+        diff = self.marks.diff(self.start, self.after, paths=[".", *yours])
+        shown = self.marks.diff(self.start, self.after, "-W", paths=WRITTEN + yours)
         if len(shown) > LONGEST_DIFF:
-            shown = self.marks.diff(self.start, self.after, "-U12", paths=WRITTEN)[:LONGEST_DIFF]
+            shown = self.marks.diff(self.start, self.after, "-U12", paths=WRITTEN + yours)[:LONGEST_DIFF]
         reply = self._ask(self.reviewer, text("reader"), f"# The request\n{self.request}\n\n# The change, with the functions around it\n```diff\n{shown}\n```")
         points = [p for p in (reply or {}).get("points") or [] if isinstance(p, dict) and p.get("point")][:14]
         self.kept = remarks.sort(points, diff)
@@ -298,13 +331,22 @@ class Coder:
         self.counted = remarks.sort(self.points, job=True)
         return [f"{p['point']}\n   Do: {p.get('do', '')}" for p in self.counted]
 
+    def _check(self, command: str, seconds: int) -> tuple[str, int]:
+        """a command with which HX verifies a requirement. It may write files too"""
+        began = time.time()
+        try:
+            return shell(self.folder, command, seconds)
+        finally:
+            with self.lock:
+                self.calls.append((began, time.time(), command))
+
     def _stay(self) -> dict[str, Any]:
         self.points: list[dict[str, Any]] = []
         self.counted: list[dict[str, Any]] = []
-        keeper = self.keeper = stay.Keeper(lambda command, seconds: shell(self.folder, command, seconds), self.left, self._review_job if self.reviewer else None, self.small.harder)
+        keeper = self.keeper = stay.Keeper(self._check, self.left, self._review_job if self.reviewer else None, self.small.harder)
         self._work_on("stay", self._with_note(text("job")) + (f"\n\n{self.note}" if self.note else ""), self._asked(), keeper.reply)
         proof = keeper.proof()
         self.answer = keeper.said + (f"\n\nChecked by HX:\n{proof}" if proof else "")
-        if self.marks.take() != self.start:
+        if self._own(self.marks.take()):
             self.facts.add(("files.changed",))
         return {"accepted": keeper.accepted, "hands": keeper.log, "points": self.points, "kept": [i for i, p in enumerate(self.points) if any(p is c for c in self.counted)]}

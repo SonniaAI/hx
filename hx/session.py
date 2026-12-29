@@ -189,9 +189,10 @@ class Session:
         try:
             if m := p.marks(self.folder):
                 marks, start, end = m
-                p.put(files=[name for _, name in marks.changed(start, end)])
+                yours = p.state().get("theirs") or []
+                p.put(files=[name for _, name in marks.changed(start, end) if name not in yours])
                 if p["files"]:
-                    write(p.at / "change.diff", marks.diff(start, end, "--binary") + "\n")
+                    write(p.at / "change.diff", marks.diff(start, end, "--binary", paths=[".", *(f":(exclude,literal){n}" for n in yours)]) + "\n")
         except NoMark:
             pass
 
@@ -208,7 +209,7 @@ class Session:
                 if since and not force:
                     return [], since
                 p.put(undone=True)
-                back = marks.put_back(start, marks.changed(start, end), p.at / "undone")
+                back = marks.put_back(start, [c for c in marks.changed(start, end) if c[1] in p["files"]], p.at / "undone")
                 self.over(p, None)  # type: ignore[arg-type]
                 self.share(p)
                 return back, since

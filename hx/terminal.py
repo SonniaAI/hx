@@ -866,6 +866,8 @@ class Terminal(ui.Interactive):
             self.start_over()
 
     def undo(self) -> None:
+        if self.talk.here and (yours := Past(self.talk.here[-1]).state().get("theirs")):
+            self.say(f"Not changed by HX, but changed during the last request: {', '.join(yours[:8])}{' …' if len(yours) > 8 else ''}. /undo restores every file in its list, including these.", "warn")
         super().undo()
         for p in map(Past, reversed(self.talk.here)):
             if p["files"] and not p["undone"]:
