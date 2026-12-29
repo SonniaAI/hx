@@ -3,7 +3,7 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "hx"
+name = "sonnia-hx"
 dynamic = ["version"]
 description = "A coding agent: a small model does the work, rules that you can read decide around it. Runs on your machine with your own models."
 readme = "README.md"

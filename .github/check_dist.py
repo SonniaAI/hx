@@ -1,6 +1,7 @@
 """Check release contents against Git without extracting the distributions."""
 from email.parser import BytesParser
 from pathlib import Path
+import re
 import subprocess
 import tarfile
 import zipfile
@@ -25,6 +26,9 @@ def main():
     wheel, = Path('dist').glob('*.whl')
     source, = Path('dist').glob('*.tar.gz')
     runtime = tracked('hx')
+    version = re.search(r'^__version__ = "([0-9]+\.[0-9]+\.[0-9]+)"$', Path('hx/__init__.py').read_text(), re.M)[1]
+    if wheel.name != f'sonnia_hx-{version}-py3-none-any.whl' or source.name != f'sonnia_hx-{version}.tar.gz':
+        raise SystemExit('Expected one sonnia-hx release matching the client version')
     with zipfile.ZipFile(wheel) as z:
         names = z.namelist()
         compare(names, runtime)
@@ -36,6 +40,8 @@ def main():
             if z.read(name) != Path(name).read_bytes():
                 raise SystemExit(f'Wheel content differs: {name}')
         package = BytesParser().parsebytes(z.read(meta))
+        if package['Name'] != 'sonnia-hx' or package['Version'] != version:
+            raise SystemExit('Unexpected package name or version')
     with tarfile.open(source) as t:
         root = source.name.removesuffix('.tar.gz')
         names = []

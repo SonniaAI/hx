@@ -3,7 +3,7 @@
 #
 #   curl -LsSf https://hx.sonnia.ai/install.sh | sh
 #
-# To remove it: uv tool uninstall hx, and rm -r ~/.hx for your setup.
+# To remove it: uv tool uninstall sonnia-hx. This keeps settings and history.
 set -eu
 
 spec="${HX_INSTALL_SPEC:-git+https://github.com/SonniaAI/hx}"
@@ -28,24 +28,48 @@ if ! command -v uv >/dev/null 2>&1; then
     export PATH
 fi
 
-bin_dir="$(uv tool dir --bin 2>/dev/null || echo "$HOME/.local/bin")"
+bin_dir="$(uv tool dir --bin)"
+tools="$(uv tool dir)"
 name=hx
 other="$(command -v hx 2>/dev/null || true)"
-if [ -n "$other" ] && ! "$other" --version 2>/dev/null | grep -q '^hx '; then
-    name=sonnia-hx      # the editor Helix has a command with the same name
-    if [ -e "$bin_dir/hx" ] || [ -L "$bin_dir/hx" ]; then       # and it lies where uv would put ours
-        UV_TOOL_BIN_DIR="$HOME/.hx/bin"
-        export UV_TOOL_BIN_DIR
-        mkdir -p "$UV_TOOL_BIN_DIR"
+
+# Only the paired launchers in uv's own environment identify a previous HX.
+# Never execute or replace an unknown program just because it's called hx.
+owns() {
+    [ -L "$1" ] && [ -f "$tools/$2/bin/sonnia-hx" ] && [ "$1" -ef "$tools/$2/bin/${1##*/}" ]
+}
+exists() { [ -e "$1" ] || [ -L "$1" ]; }
+if [ -n "$other" ] && ! owns "$other" hx && ! owns "$other" sonnia-hx; then
+    name=sonnia-hx
+fi
+launchers="$bin_dir"
+if exists "$bin_dir/hx" && ! owns "$bin_dir/hx" hx && ! owns "$bin_dir/hx" sonnia-hx; then
+    name=sonnia-hx
+    other="$bin_dir/hx"
+    launchers="$HOME/.hx/bin"
+    export UV_TOOL_BIN_DIR="$launchers"
+fi
+for cmd in hx sonnia-hx; do
+    path="$launchers/$cmd"
+    if exists "$path" && ! owns "$path" hx && ! owns "$path" sonnia-hx; then
+        echo "Not replacing an existing command: $path" >&2
+        exit 1
+    fi
+done
+if [ "$launchers" != "$bin_dir" ] && exists "$bin_dir/sonnia-hx"; then
+    if [ ! -L "$bin_dir/sonnia-hx" ] || [ "$(readlink "$bin_dir/sonnia-hx")" != "$launchers/sonnia-hx" ]; then
+        echo "Not replacing an existing command: $bin_dir/sonnia-hx" >&2
+        exit 1
     fi
 fi
-if uv tool list 2>/dev/null | grep -q '^sonnia-hx '; then      # the name of the package up to 0.7.1; uv does not replace the commands of another package
-    uv tool run --python 3.12 --from "$spec" hx --version >/dev/null        # so the old one goes, once the new one is known to start
-    uv tool uninstall sonnia-hx
+
+if owns "$launchers/sonnia-hx" hx || owns "$launchers/hx" hx; then
+    echo 'An older HX installation is still in place. Run uv tool uninstall hx, then run the installer again. Your settings are kept.' >&2
+    exit 1
 fi
 uv tool install --upgrade --python 3.12 "$spec"
-if [ -n "${UV_TOOL_BIN_DIR:-}" ] && [ "$UV_TOOL_BIN_DIR" = "$HOME/.hx/bin" ]; then
-    ln -sf "$UV_TOOL_BIN_DIR/sonnia-hx" "$bin_dir/sonnia-hx"
+if [ "$launchers" != "$bin_dir" ] && ! exists "$bin_dir/sonnia-hx"; then
+    ln -s "$launchers/sonnia-hx" "$bin_dir/sonnia-hx"
 fi
 
 echo

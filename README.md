@@ -14,13 +14,15 @@ macOS and Linux (on Windows, inside WSL). Git is required.
 curl -LsSf https://hx.sonnia.ai/install.sh | sh
 ```
 
-Or with [uv](https://docs.astral.sh/uv/):
+Or install the latest GitHub revision with [uv](https://docs.astral.sh/uv/):
 
 ```bash
 uv tool install --python 3.12 git+https://github.com/SonniaAI/hx
 ```
 
-The Helix editor also installs a command named `hx`. If you use both, start this one as `sonnia-hx`.
+The package is named `sonnia-hx`. The command is still `hx`. If you also use the Helix editor, use the installer above and start the agent as `sonnia-hx`.
+
+Update with `uv tool upgrade sonnia-hx`. If you installed HX under the previous package name, use `uv tool uninstall hx` first. Your settings and project history stay in place.
 
 ## First steps
 
