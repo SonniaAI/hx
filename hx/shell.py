@@ -57,6 +57,12 @@ SAME = {
     "git restore": (("-S", "--staged"), ("-W", "--worktree")),
 }
 OFF = {"false", "none", "no", "0", "off"}  # --dry-run=none is no dry run
+# programs that search: the first word is a pattern and no file, and these options take a value wherever they stand
+SEARCHERS = {"grep", "egrep", "fgrep", "zgrep", "rg", "ag", "ack"}
+SEARCH_VALUES = {"-g", "--glob", "--iglob", "-t", "--type", "-T", "--type-not", "-A", "-B", "-C", "--after-context", "--before-context", "--context", "-m", "--max-count", "-e", "--regexp", "-f", "--file", "-E", "--encoding", "-r", "--replace",
+                 "--sort", "--sortr", "-j", "--threads", "-d", "--max-depth", "--include", "--exclude", "--exclude-dir", "--exclude-from", "--ignore-file", "--color", "--colour"}
+PATTERNS = {"-e", "--regexp", "-f", "--file", "--files"}  # with one of these no word is a pattern
+LEFT_OUT = re.compile(r"--(exclude|exclude-dir|ignore|ignore-glob|ignore-pattern)(=|$)|(-g|--i?glob)=?!|:(!|\^|\(exclude)")  # --exclude='*.pem', -g '!*.pem', ':!*.pem': it does not touch these files
 
 
 @dataclass
@@ -359,11 +365,13 @@ def read(command: str, folder: Path | str = ".", depth: int = 0, at: tuple[str, 
             elif program in ("su", "script") and (c := next((i for i, w in enumerate(words[:-1]) if re.fullmatch(r"-[a-z]*c|--command", w)), 0)):
                 texts.append(words[c + 1])
             spoken = " ".join(w for w in words[1:] if not re.fullmatch("-[neE]+", w)).replace("\\n", "\n") if program in ("echo", "printf") and s.then == "|" else ""
-            plain, options, skip, open_, named = [program], [], False, True, []
+            plain, options, skip, open_, named, searches = [program], [], "", True, [], program in SEARCHERS
             for w in words[1:]:
                 if skip:
-                    skip = False
-                    named.append(w)
+                    named += [w] * (not LEFT_OUT.match(skip if not re.fullmatch("-g|--i?glob", skip) else skip + w[:1]) and not (searches and skip in ("-e", "--regexp")))
+                    skip = ""
+                elif LEFT_OUT.match(w) and "=" in w or LEFT_OUT.match(w) and w[0] == ":":
+                    pass
                 elif w == "--" and open_ and program not in ("npm", "pnpm", "yarn"):  # behind it nothing is an option any more; npm hands on what follows
                     open_ = False
                 elif w.startswith("-") and len(w) > 1 and open_:
@@ -371,7 +379,7 @@ def read(command: str, folder: Path | str = ".", depth: int = 0, at: tuple[str, 
                     if re.fullmatch(r"-[A-Za-z]{2,5}" if program not in ("rm", "git") else r"-[A-Za-z]{2,}", w):  # -rf is -r and -f; others have words behind one dash, such as -delete
                         options += [f"-{x}" for x in w[1:]]
                     named += [w] * ("=" in w)
-                    skip = "=" not in w and len(plain) == 1 and w in VALUES.get(program, ())
+                    skip = w if "=" not in w and (w in SEARCH_VALUES if searches else len(plain) == 1 and w in VALUES.get(program, ()) or LEFT_OUT.fullmatch(w)) else ""
                 else:
                     plain.append(w if open_ or not w.startswith("-") else f"-- {w}")
             options = [o for i, o in enumerate(dict.fromkeys(options)) if not (o.startswith("--") and "--no-" + o[2:] in options[i + 1 :])]  # --dry-run --no-dry-run
@@ -383,11 +391,13 @@ def read(command: str, folder: Path | str = ".", depth: int = 0, at: tuple[str, 
                 options.append("-D")
             here = tuple(_moved(["cd", words[i + 1]], a, base) or a for a in at for i in [words.index("-C")]) if program == "git" and "-C" in words[1:-1] else at
             said = set(plain[1:]) if program in ("echo", "printf") else {b for a, b in zip(words, words[1:]) if re.fullmatch(r"-[a-z]*m|--message", a)} if program == "git" else set()  # text, no files
-            files = [n for w in plain[1:] if w not in said for a in here for n in _names(w, base, a)]
+            grep = 2 if plain[:2] == ["git", "grep"] else 1
+            behind = plain[grep + ((searches or grep == 2) and not PATTERNS & set(options)) :]  # what is searched for is no file
+            files = [n for w in behind if w not in said for a in here for n in _names(w, base, a)]
             r.runs += [" ".join([*before, *plain[:n]]) for before in ([], *([w] for w in wrappers)) for n in range(1, min(len(plain), 8) + 1)]  # npm install, sudo npm install
             r.runs += [f"{' '.join(plain[:n])} {o}" for o in options[:20] for n in range(1, min(len(plain), 3) + 1)]
             r.runs += [f"{program} {o} {f}" for o in options[:20] for f in files[:MOST]]
-            r.names += files + [n for w in [*plain[1:], *named] if w not in said for x in _parts(w) for a in here for n in _names(x, base, a)]
+            r.names += files + [n for w in [*behind, *named] if w not in said for x in _parts(w) for a in here for n in _names(x, base, a)]
             r.runs += [f"{x} | {program}" for x in piped]
             if program in SHELLS | {"eval", "source", "."}:  # bash <(curl ..) and bash -c "$(curl ..)" are a pipe in other words
                 loaded = [m[1] for w in words[1:] for m in re.finditer(r"(?:\$\(|`)\s*([\w.-]+)", w)] + [os.path.basename(c.words[0]) for c in simple[n + 1 : n + 2] if s.then == "(" and c.words]

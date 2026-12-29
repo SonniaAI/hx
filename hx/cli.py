@@ -203,6 +203,13 @@ def only_one(home: Path) -> Iterator[None]:
         yield
 
 
+def missing() -> str:
+    """which of the two programs that HX cannot do without is not there, and how it gets there"""
+    lacks = [x for x in ("bash", "git") if not shutil.which(x)] or ["bash", "git"]
+    how = "brew install" if sys.platform == "darwin" else next((how for tool, how in (("apt-get", "apt-get install"), ("apk", "apk add"), ("dnf", "dnf install"), ("pacman", "pacman -S")) if shutil.which(tool)), "")
+    return f"HX needs {' and '.join(lacks)}, and this machine does not have {'them' if len(lacks) > 1 else 'it'}." + (f" To install: {how} {' '.join(lacks)}" if how else "")
+
+
 # ----------------------------------------------------------------------------------------------------------------------------------------- setup
 def spec_from(a: argparse.Namespace, part: str, old: Spec | None) -> Spec | None:
     words = getattr(a, part)
@@ -292,7 +299,7 @@ def cmd_interface(a: argparse.Namespace) -> int:
     if here == Path.home():
         tell("This is your home folder, and the models can modify everything in it. Start HX in a project folder instead.")
     if not bash():
-        raise Wrong("HX needs bash and git on this machine.")
+        raise Wrong(missing())
     try:
         from . import terminal
         why = terminal.misfit()
@@ -336,7 +343,7 @@ def cmd_request(a: argparse.Namespace) -> int:
     if here == Path.home() and not look:
         tell("This is your home folder, and the models can modify everything in it. Start HX in a project folder instead.")
     if not bash():
-        raise Wrong("HX needs bash and git on this machine.")
+        raise Wrong(missing())
     s = Setup.read()
     if not s and not look:
         tell("No model is configured.")
@@ -637,7 +644,7 @@ def cmd_trial(a: argparse.Namespace) -> int:
     if a.changes is not None and a.changes < 1 or a.most_dollars <= 0 or a.minutes is not None and a.minutes <= 0:
         raise Wrong("--changes, --most-dollars and --minutes must be greater than 0")
     if not bash():
-        raise Wrong("HX needs bash and git on this machine.")
+        raise Wrong(missing())
     s = Setup.read()
     if not s and not a.list:
         raise Wrong("No model is configured. Run hx setup first.")
@@ -915,7 +922,10 @@ def main(argv: list[str] | None = None) -> int:
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
         return 0
     except (OSError, UnicodeDecodeError) as exc:
-        tell(f"HX cannot go on: {exc}")
+        if isinstance(exc, PermissionError) and ".hx" in Path(str(exc.filename or "")).parts:
+            tell(f"HX keeps the records of its work in {exc.filename}, and that cannot be written. Start HX in a folder in which you may create files.")
+        else:
+            tell(f"HX cannot go on: {exc}")
         return 2
     except (KeyboardInterrupt, EOFError):
         tell("\nStopped.")

@@ -113,6 +113,40 @@ class Steps(Case):
         self.assertNotIn("--model", engine.trouble, "HX has no such option")
         self.assertIn("hx setup", engine.trouble)
 
+    def test_new_files_that_nobody_explains(self):
+        def act(job):
+            bash(job, "echo 'x = 2' > a.py; echo 1 > dump.rdb; echo 2 > b.py")
+            yield "Made it two, with the helper in `b.py`."
+            bash(job, "rm dump.rdb")
+            yield "Made it two, with the helper in `b.py`. The dump of the test run is gone."
+        small = Fake(self.project, [CHANGE], [act])
+        p, done = self.session(small).ask("Make x two")
+        self.assertIn("- dump.rdb\n\nRemove", small.said[1])
+        self.assertNotIn("- b.py", small.said[1])
+        self.assertEqual((done.text[-5:], p["files"], len(small.said)), ("gone.", ["a.py", "b.py"], 2))
+        small = Fake(self.project, [CHANGE], [edits("x = 3\n")])
+        self.session(small).ask("Make x three")
+        self.assertEqual(len(small.said), 1, "no new file, no question")
+
+    def test_a_question_that_one_look_settles_takes_one_run(self):
+        form = '{"wants": "answer", "may_change_files": "no", "names_a_result": "no", "one_action": "no", "one_look": "%s", "asks": 1}'
+        def look(job):
+            bash(job, "echo broken > a.py; echo x > new.txt")
+            yield "x is 1."
+            yield "x is 1 (a.py, line 1)."
+        small = Fake(self.project, [form % "yes"], [look])
+        p, done = self.session(small).ask("What is x?")
+        self.assertEqual(([x["step"] for x in done.steps], done.kind, done.text, done.short), (["classify", "answer"], "question", "x is 1 (a.py, line 1).", "x is 1 (a.py, line 1)."))
+        self.assertEqual(((self.project / "a.py").read_text(), (self.project / "new.txt").exists()), ("x = 1\n", False))
+        self.assertIn("One place in the code", small.jobs[0].system)
+        self.assertIn("open the place once more", small.said[1])
+        small = Fake(self.project, [form % "no"], lambda job: "Something.")
+        _, done = self.session(small).ask("What is x?")
+        self.assertEqual(len(small.jobs), 3)
+        small = Fake(self.project, [], lambda job: "Something.")
+        self.session(small).ask("What is x?", "question")
+        self.assertEqual(len(small.jobs), 3, "who names the kind gets the thorough answer")
+
     def test_a_question_is_shared_and_changes_nothing(self):
         def part(job):
             if job.step == "trials":
@@ -243,7 +277,7 @@ class Steps(Case):
         self.assertTrue("new.txt" in line and "a.py" not in line and "mine.txt" not in line, told)
 
     def test_an_undo_that_failed_can_be_repeated(self):
-        small = Fake(self.project, [CHANGE], [lambda job: bash(job, "rm a.py; mkdir a.py; echo 1 > a.py/b") or "done"])
+        small = Fake(self.project, [CHANGE], [lambda job: bash(job, "rm a.py; mkdir a.py; echo 1 > a.py/b") or "done, a.py/b is new"])
         s = self.session(small)
         s.ask("x")
         (self.project / "a.py" / "mine").write_text("1")
@@ -298,7 +332,7 @@ class Steps(Case):
         self.assertEqual(s.undo(force=True)[0], ["a.py"])
 
     def test_what_became_of_it(self):
-        s = self.session(Fake(self.project, [CHANGE], [lambda job: bash(job, "echo 1 > b.py; echo 2 > c.py; echo 3 > d.py") or "ok"]))
+        s = self.session(Fake(self.project, [CHANGE], [lambda job: bash(job, "echo 1 > b.py; echo 2 > c.py; echo 3 > d.py") or "ok: b.py, c.py, d.py"]))
         s.ask("x")
         (self.project / "c.py").write_text("mine\n")
         (self.project / "d.py").unlink()

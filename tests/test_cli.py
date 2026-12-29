@@ -155,6 +155,21 @@ class Cli(Case):
         self.assertIn("no answer in this test", err)
         self.assertIn("`hx -p --resume` continues", err, "without -p it lists the conversations")
 
+    @unittest.skipIf(not hasattr(os, "geteuid") or os.geteuid() == 0, "root may write everywhere")
+    def test_a_folder_that_cannot_be_written(self):
+        self.project.chmod(0o555)
+        self.addCleanup(self.project.chmod, 0o755)
+        with self.models(Fake(self.project)):
+            code, _, err = self.hx("--folder", str(self.project), "What is x in a.py?")
+        self.assertEqual(code, 2)
+        self.assertIn("cannot be written", err)
+        self.assertNotIn("Errno", err)
+
+    def test_a_machine_without_git(self):
+        there = {"bash": "/bin/bash", "apk": "/sbin/apk"}
+        with mock.patch.object(cli.shutil, "which", there.get), mock.patch.object(sys, "platform", "linux"):
+            self.assertEqual(cli.missing(), "HX needs git, and this machine does not have it. To install: apk add git")
+
     def test_blank_input_does_not_choose_a_provider(self):
         with mock.patch.object(cli, "someone_there", return_value=True), mock.patch.object(cli, "ready", return_value=True), \
                 mock.patch("builtins.input", side_effect=["", "chatgpt", "", "0"]) as lines:

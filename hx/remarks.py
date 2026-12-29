@@ -5,6 +5,7 @@ from pathlib import PurePosixPath
 import re
 from typing import Any
 
+from . import twins
 from .engine import Fact
 from .rules import decide
 
@@ -24,8 +25,8 @@ def _names(text: str) -> set[str]:
     return {n.split(".")[-1] for n in NAME.findall(text) if len(n) > 4 and re.search(r"[_A-Z]|\.", n[1:])}
 
 
-def facts_of(points: list[dict[str, Any]], diff: str) -> list[Fact]:
-    """what is true of each remark"""
+def facts_of(points: list[dict[str, Any]], diff: str, found: list[dict[str, Any]] | None = None, lines: int = 0) -> list[Fact]:
+    """what is true of each remark. found: what the change has replaced and still stands elsewhere (twins.py). lines: so many have changed; 0 if that is not known"""
     files = {PurePosixPath(f).name for f in re.findall(r"^\+\+\+ b/(.*)$", diff, re.M)}
     near = _names(" ".join(line[1:] for line in diff.splitlines() if line[:1] in "+-@"))
     out: list[Fact] = []
@@ -40,11 +41,20 @@ def facts_of(points: list[dict[str, Any]], diff: str) -> list[Fact]:
         out.append(("remark.place", i, "in_change" if any(f in where for f in files) or len(mine & near) >= 2 else "outside"))
         if i < 2:
             out.append(("remark.early", i))
+        if twins.speaks_for(p, found or []):
+            out.append(("remark.backed", i))
+    if lines:
+        out.append(("lines.changed", lines))
     if len(points) <= 4:
         out.append(("few_remarks",))
     return out
 
 
-def sort(points: list[dict[str, Any]], diff: str = "", job: bool = False) -> list[dict[str, Any]]:
+def sort(points: list[dict[str, Any]], diff: str = "", job: bool = False, found: list[dict[str, Any]] | None = None, lines: int = 0) -> list[dict[str, Any]]:
     """the remarks that count"""
-    return [points[i] for i, in sorted(decide("remarks", facts_of(points, diff) + [("job",)] * job).all("remark.counts"))]
+    return [points[i] for i, in sorted(decide("remarks", facts_of(points, diff, found, lines) + [("job",)] * job).all("remark.counts"))]
+
+
+def noticed(points: list[dict[str, Any]], kept: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """what goes beyond the request and was not carried out, although the reviewer is sure of it: the user hears of it"""
+    return [p for p in points if p not in kept and str(p.get("source", "")).lower() == "beyond" and str(p.get("sure", "")).isdigit() and int(p["sure"]) >= 3]

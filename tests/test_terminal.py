@@ -131,6 +131,15 @@ class Conversation(Interface):
         self.assertEqual((self.project / "a.py").read_text(), "x = 1\n")
         self.assertTrue(self.app.talk.past()[-1]["undone"])
 
+    def test_a_new_file_that_the_answer_does_not_name(self):
+        app = self.open(CHANGE, {"bash": "echo 'x = 2' > a.py; echo 1 > dump.rdb"}, "Made it two.", {"bash": "rm dump.rdb"}, "Made it two. The dump is gone.")
+        shown = self.say("Please make x two in the file a.py")
+        self.assertIn("HX: what is left open", self.say("/fork"))
+        self.assertIn("The dump is gone.", shown)
+        self.assertIn("Changed: a.py.", shown)
+        self.assertFalse((self.project / "dump.rdb").exists())
+        self.assertTrue(app)
+
     def test_undo_keeps_what_you_changed_during_the_request(self):
         reviewer = Fake(self.project, [json.dumps({"points": [remark("negative numbers", 4)]})], name="strong")
         ask, file = reviewer.ask, self.project / "a.py"
@@ -194,10 +203,25 @@ class Conversation(Interface):
 
     def test_a_follow_up_that_changes_files_gets_its_review(self):
         reviewer = Fake(self.project, ['{"points": []}'], name="strong")
-        self.open("Hello.", EDIT, "Two now.", reviewer=reviewer)
+        self.open("Hello.", EDIT, "Two now.", CHANGE, reviewer=reviewer)
         self.say("Hello")
         self.assertIn("strong reads the change once", self.say("make it two"))
         self.assertEqual(len(reviewer.asked), 1)
+
+    def test_a_small_edit_is_reviewed_on_request(self):
+        reviewer = Fake(self.project, ['{"points": []}'], name="strong")
+        self.open("Hello.", EDIT, "Two now.", CHANGE.replace('"asks"', '"spelled_out": "yes", "asks"'), reviewer=reviewer)
+        self.say("Hello")
+        said = self.say("make it two")
+        self.assertIn("Not reviewed · rule “Small edit”. /review has strong read it.", said)
+        self.assertEqual(reviewer.asked, [])
+        said = self.say("/review")
+        self.assertIn("strong reads the change once", said)
+        self.assertNotIn("Not reviewed", said)
+        self.assertEqual(len(reviewer.asked), 1)
+        self.assertIn("There is no change without a review", self.say("/review"))
+        with mock.patch.object(self.app.setup, "reviewer", None):
+            self.assertIn("No reviewer is set up", self.say("/review"))
 
     def test_what_you_add_meanwhile_reaches_the_reviewer_too(self):
         reviewer = Fake(self.project, ['{"points": []}'], name="strong")
@@ -320,7 +344,7 @@ class Conversation(Interface):
         self.assertEqual(dict(seen).get("work"), False, seen)
 
     def test_an_undo_keeps_what_the_user_saved_meanwhile(self):
-        app = self.open(CHANGE, {"bash": "echo 'x = 2' > a.py; echo mine > mine.txt"}, "Made it two.")
+        app = self.open(CHANGE, {"bash": "echo 'x = 2' > a.py; echo mine > mine.txt"}, "Made it two; mine.txt is new.")
         self.say("Please make x two in the file a.py")
         with mock.patch.object(app, "select", lambda *a, **k: 0):
             self.say("/undo")
@@ -331,7 +355,7 @@ class Conversation(Interface):
         self.assertFalse((self.project / "mine.txt").exists())
         kept = next((self.project / ".hx").rglob("undone"))
         self.assertEqual(((kept / "mine.txt").read_text(), (kept / "a.py").read_text()), ("mine\n", "x = 2\n"))
-        self.assertIn(kept.parent.name, said)
+        self.assertIn(kept.parent.name, "".join(said.split()))  # a long path is broken into lines
 
     def test_a_terminal_that_is_closed_ends_the_command_too(self):
         app = self.open(CHANGE, {"bash": "echo $$ > pid; exec sleep 60"}, "done")
@@ -460,7 +484,7 @@ class Around(Interface):
     def test_commands(self):
         self.open()
         shown = self.say("/help")
-        self.assertLessEqual(len(terminal.COMMANDS), 9)
+        self.assertLessEqual(len(terminal.COMMANDS), 11)
         for name in terminal.COMMANDS:
             self.assertIn(name, shown)
             self.assertIn(name, self.app.menu_commands([]))
@@ -480,6 +504,40 @@ class Around(Interface):
         self.assertIn("reviewer claude-opus-5-6", head)
         self.assertRegex(head, r"\d+ rules")
         self.assertEqual(spent, "")
+
+    def test_a_long_conversation_is_condensed_on_request(self):
+        self.open("word " * 9000, "You are welcome.", "## Goal\nHe said hello.", "Still here.")
+        self.say("hello there")
+        self.say("thanks")
+        with mock.patch.object(self.app, "wait", lambda label, work, tail=None: (True, work())):
+            self.assertIn("Context compacted", self.say("/compact"))
+        self.assertIn("summarization", self.model.asked[-1]["messages"][0]["content"])
+        self.say("and now")
+        self.assertLess(sum(len(str(m["content"])) for m in self.model.asked[-1]["messages"][1:]), 9000)
+        self.assertIn("He said hello.", str(self.model.asked[-1]["messages"]))
+        self.assertIn("nothing to condense", self.say("/compact"))
+
+    def test_no_editor_on_this_machine(self):
+        self.open()
+        with mock.patch.dict(os.environ, {"PATH": "/nowhere", "EDITOR": "", "VISUAL": ""}), mock.patch.object(terminal.wishes, "pro", lambda: True):
+            self.assertIn("export EDITOR=nano", self.say("/context"))
+            self.assertIn("export EDITOR=nano", self.say("/rules edit"))
+
+    def test_your_rules_in_the_editor(self):
+        self.open()
+        good = {"ok": True, "rules": [{"reads": "it reads so"}], "marks": []}
+        with mock.patch.dict(os.environ, {"EDITOR": "sed -i 1iRULE", "VISUAL": ""}), mock.patch.object(terminal.wishes, "pro", lambda: True), mock.patch.object(terminal.wishes, "own", lambda: "Never run `x`.\n"), \
+                mock.patch.object(terminal.wishes, "checked", lambda text, model: (text, good)), mock.patch.object(terminal.wishes, "save") as save, \
+                mock.patch.object(self.app, "wait", lambda label, work, tail=None: (True, work())), mock.patch.object(self.app, "select", lambda *a, **k: 0):
+            self.assertIn("Saved", self.say("/rules edit"))
+        self.assertEqual(save.call_args.args[0], "RULE\nNever run `x`.\n")
+
+    def test_status_names_the_reviewer_and_the_whole_cost(self):
+        self.open()
+        with mock.patch.object(self.app, "cost", lambda: 0.31):
+            shown = " ".join(self.say("/status").split())
+        self.assertIn("nobody reviews", shown)
+        self.assertIn("$0.31", shown)
 
     def test_the_pickers_begin_at_what_is_in_use(self):
         self.open()
@@ -618,6 +676,12 @@ class CommandLine(Interface):
             s = terminal.first_setup(pick)
         self.assertIsNone(s.reviewer)
         self.assertIn("hx login chatgpt", str(pick.call_args_list))
+
+    def test_enter_on_the_heading_moves_on_to_the_first_model(self):
+        with mock.patch.object(terminal, "ready", return_value=True):
+            pick = mock.Mock(side_effect=[0, 1, 1])
+            self.assertIsNotNone(terminal.first_setup(pick))
+        self.assertEqual([c.kwargs["initial"] for c in pick.call_args_list], [0, 1, 0])
 
     def test_cancel_either_screen_does_not_send_or_save(self):
         fh.set_trust(self.project, True)

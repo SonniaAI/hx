@@ -80,7 +80,7 @@ class Accounts(Case):
         def act(job):
             bash(job, "mkdir -p secret_folder && echo 'secret_code' > secret_folder/secret_file.py")
             bash(job, "git push --force secret_remote")
-            return "secret_answer"
+            return "secret_answer in secret_file.py"
         session = Session(self.project, Fake(self.project, [CHANGE], [act]), packs=SAFETY)
         p, done = session.ask("secret_request", "change")
         session.judge("bad", "secret_reason")

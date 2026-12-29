@@ -163,6 +163,14 @@ class Session:
         coder = self._coder(last)
         return last, self._run(last, coder, coder.go_on)
 
+    def review(self) -> tuple[Past, Outcome] | None:
+        """has the reviewer read the last change, which the rules had taken for a small edit"""
+        last = next((p for p in reversed(self.past()) if p["files"] and p["status"] == "done" and not p["undone"]), None)
+        if last is None or not last.state().get("after") or not last.marks(self.folder) or any(s["step"] == "review" for s in last.state().get("log") or []):
+            return None
+        coder = self._coder(last)
+        return last, self._run(last, coder, lambda: coder.go_on(("review.wanted",)))
+
     def _run(self, p: Past, coder: Coder, work: Callable[[], Outcome]) -> Outcome:
         began, status, spent = time.time(), "broken off", p["minutes"] or 0
         try:
@@ -272,6 +280,14 @@ HELP = """  /undo            revert the files of the last change      /undo!  al
   /rules           the rules that hold here                    /quit"""
 
 
+def unreviewed(p: Past, done: Outcome, reviewer: Any) -> bool:
+    """a change that the rules have not given to the reviewer"""
+    return bool(reviewer and p["files"] and done.kind == "change" and not any(s.get("step") == "review" for s in done.steps))
+
+
+NOTICED = "Noticed and left alone, because the request does not ask for it:"
+
+
 def report(p: Past, done: Outcome, plan: str = "") -> list[str]:
     """the lines under an answer"""
     out = []
@@ -279,6 +295,8 @@ def report(p: Past, done: Outcome, plan: str = "") -> list[str]:
         out.append(f"Changed: {', '.join(p['files'][:12])}{' …' if len(p['files']) > 12 else ''}. " + ("Committed during this request." if p["committed"] else "Nothing is committed."))
     if any(s.get("step") == "review" and not s.get("answered") for s in done.steps):
         out.append("The reviewer did not answer, so this change has not been reviewed.")
+    if done.noticed:
+        out.append(NOTICED + " " + "; ".join(short(x, 200).rstrip(".") for x in done.noticed[:4]) + ".")
     if done.unproven:
         out.append(done.unproven)
     if len(done.text) > len(done.short or done.text) + 200:

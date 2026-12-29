@@ -43,6 +43,8 @@ class Marks:
         said = done.stderr.decode(errors="replace").strip()
         if arguments[0] == "add":
             self.unborn = re.findall(rb"^error: '(.+)/' does not have a commit checked out$", done.stderr, re.M)
+        if arguments[0] == "grep" and done.returncode == 1 and not said:  # it stands nowhere
+            return b""
         if done.returncode and not (arguments[0] == "add" and done.returncode == 1 and all(UNREADABLE.search(line) for line in said.splitlines())):
             raise NoMark(f"git: {said[-300:]}")
         return done.stdout
@@ -101,6 +103,12 @@ class Marks:
 
     def diff(self, before: str, after: str, *options: str, paths: list[str] | None = None) -> str:
         return self._run("diff", *options, before, after, "--", *(paths or ["."])).decode(errors="replace")
+
+    def find(self, state: str, text: str, word: bool = False, most: int = 400) -> list[tuple[str, int, str]]:
+        """[(file, line number, line)] in which a text stands in a state. word: only as a whole word"""
+        found = self._run("grep", "-I", "-n", "-z", "-F", *["-w"] * word, "-e", text, state).decode(errors="replace").splitlines()
+        rows = (line[len(state) + 1 :].split("\0", 2) for line in found[:most])
+        return [(r[0], int(r[1]), r[2]) for r in rows if len(r) == 3 and r[1].isdigit()]
 
     def moved(self, state: str, before: str, after: str, names: list[str] | None = None) -> str:
         """The state with what has changed between two others, in these files or in all. A file in which that does not fit stays as it was in the state."""

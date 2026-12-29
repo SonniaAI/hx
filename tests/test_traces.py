@@ -143,7 +143,7 @@ class Content(Traces):
         def work(job):
             (self.project / ".env.local").write_text("COLOUR=blue-horse\n")
             (self.project / "b.py").write_text("y = 1\n")
-            return "done"
+            return "done: .env.local and b.py"
 
         self.ask(small=Fake(self.project, [CHANGE], [work]))
         t, = self.sink.posted
@@ -158,7 +158,7 @@ class Content(Traces):
             (self.project / "long.txt").write_text("a line of text\n" * 30_000)
             for i in range(410):
                 job.ran("bash", f"echo {i} " + "word " * 600, True, 0.1)
-            return "word " * 6000
+            return "long.txt " + "word " * 6000
 
         self.ask(small=Fake(self.project, [CHANGE], [work]))
         t, = self.sink.posted

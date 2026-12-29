@@ -21,6 +21,7 @@ import time
 from typing import Any, Callable, Iterator
 
 from freehand import session as fh, ui
+from freehand.runtime import compaction, osutil
 from freehand.runtime.agent import Agent, Cancelled
 from rich.console import Group
 from rich.table import Table
@@ -31,7 +32,7 @@ from .agent import STEPS, Coder
 from .engine import Fact
 from .models import ENGINES, Engine, FreeHand, Job, Spec, Stopped, Trouble, Used, _worker, engine
 from .rules import coding, painted
-from .session import Past, Session, dollars, short
+from .session import NOTICED, Past, Session, dollars, short, unreviewed
 from .setup import OFFERS, Setup, SetupError, options, ready, spec_of
 from .voice import dress, of_library, ours, ours_in
 from .words import an
@@ -40,7 +41,9 @@ COMMANDS = {
     "/rules": "the rules in force here (/rules push searches); /rules add WISH, /rules edit",
     "/why": "the latest decisions of the rules and their reasons",
     "/reviewer": "select the reviewer, or disable the review",
+    "/review": "have the reviewer read the last change, if the rules took it for a small edit",
     "/all": "the complete findings behind the last answer",
+    "/compact": "condense the earlier part of a long conversation into a summary",
     "/good": "rate the last result as good",
     "/bad": "rate it as bad: /bad WHY. The reason is added to the context of later requests",
     "/trial": "compare HX with other agents on past commits of this repository",
@@ -49,11 +52,13 @@ COMMANDS = {
 }
 QUIET = {"/hooks", "/guard"}  # they work, and the menu does not show them
 WHILE_BUSY = {"/rules", "/why", "/all", "/account", "/privacy"}
-FRONT = ("work", "explain", "complete", "stay")  # the steps that run in the open conversation
+FRONT = ("work", "answer", "explain", "complete", "stay")  # the steps that run in the open conversation
 LONG = 25  # words: a message as long as this is a request of its own, also in an open conversation
 GO_ON = {"go on", "continue", "go on please", "please go on", "please continue", "carry on"}
 CODE = re.compile(r"`[^`]+`|\b[\w/-]+\.[a-z]{1,5}\b|\b\w+\(\)|\b[a-z0-9]+_\w+\b|\b[a-z]+[A-Z]\w+\b")
 TALK = re.compile(r"\b(you|your|that|this|it|again)\b", re.I)
+LAST = 20_000  # tokens: up to this size /compact leaves the last exchange as it is, otherwise only its answer
+NO_EDITOR = "No editor was found. Set EDITOR to the one that you use, for example: export EDITOR=nano"
 ADDED = "\n\n# What the user has added while the work was under way. Where it differs from the words above, it counts"
 ERRAND = re.compile(r"\s*(please\s+)?(git|commit|push|pull|stage|stash)\b", re.I)
 OPEN = ("the request now", "# The request now\n\n")
@@ -67,7 +72,7 @@ NEEDS: list[tuple[Any, str, str]] = [
     (ui.Interactive, "set_session_config", "key value"), (ui.Interactive, "refresh", ""), (ui.Interactive, "run", ""), (ui.Interactive, "resume", ""), (ui.Interactive, "start_over", ""), (ui.Interactive, "forget_inputs", ""), (ui, "session_rows", "found"), (ui.tui.InputArea, "_open_question", "request"), (ui.tui.InputArea, "_pending_questions", ""), (ui.Renderer, "replay", "entry"), (ui.Renderer, "doing", ""), (ui.Renderer, "notice", "text style_"),
     (ui.Renderer, "info", "renderable"), (ui.Renderer, "reply", "text"), (ui.Renderer, "command", "text"), (ui.Renderer, "user", "text"), (ui.Renderer, "__call__", "kind data"), (ui.Md, "__init__", "text"),
     (ui.questions.Questions, "__call__", "args check_cancel"), (Agent, "submit", "text images clear_cancel on_cancel"), (Agent, "load_prompt", ""), (Agent, "take_inbox", ""), (Agent, "take_pending", "limit"), (Agent, "steered", "texts"), (Agent, "save_transcript", ""),
-    (Agent, "_append_user", "text"), (Agent, "journal", "kind"), (Agent, "_check_cancel", ""), (Agent, "tool_bash", "args k"), (fh, "create", "cwd interactive overrides"), (fh, "for_cwd", "cwd"), (fh, "find", "prefix"),
+    (Agent, "compact_context", "force"), (compaction, "user_start", "item"), (compaction, "estimate", "value"), (compaction, "context_tokens", "agent"), (Agent, "_append_user", "text"), (Agent, "journal", "kind"), (Agent, "_check_cancel", ""), (Agent, "tool_bash", "args k"), (fh, "create", "cwd interactive overrides"), (fh, "for_cwd", "cwd"), (fh, "find", "prefix"),
     (fh, "context_block", "cwd"), (fh, "set_title", "d title"), (ui, "said_item", "provider text"), (ui, "short_path", "p"), (ui.Interactive, "secret", "title subtitle"), (ui.Interactive, "ask", "title subtitle default"), (ui.Interactive, "notify", "elapsed status"), (fh, "export_markdown", "d")]
 FIELDS = ("agent", "renderer", "questions", "queued", "queue_lock", "fresh", "busy", "stopping", "cwd", "dir", "overrides", "resumed", "c")
 
@@ -332,7 +337,11 @@ class Terminal(ui.Interactive):
         self.listen(text)
         try:
             with only_one(self.cwd / ".hx"):
-                got = t.resume() if t.here and last and last.at == t.here[-1] and text.strip().lower().rstrip(".!") in GO_ON else None
+                if text == "/review":
+                    if (got := t.review()) is None:
+                        return "error", "There is no change without a review in this folder."
+                else:
+                    got = t.resume() if t.here and last and last.at == t.here[-1] and text.strip().lower().rstrip(".!") in GO_ON else None
                 p, done = got or t.ask(text, "" if not self.straight else "operation" if ERRAND.match(text) and not images else "change")
         except (KeyboardInterrupt, Stopped, Cancelled):
             if not self.front_stopped and on_cancel:
@@ -462,14 +471,14 @@ class Terminal(ui.Interactive):
 
     def edit_rules(self) -> None:
         """your own rules in $EDITOR. Only what the parser accepts is saved; mistakes are corrected once"""
-        from freehand import osutil
-
         if not wishes.pro():
             return self.say("Your own rules are part of the Pro plan. /account shows how to connect an account.")
+        if not editor():
+            return self.say(NO_EDITOR, "err")
         path, old, s = place.home() / "my.rules", wishes.own(), self.setup
         place.write(path, old or wishes.TEMPLATE)
         while True:
-            subprocess.call(osutil.resolve_command(osutil.split_command(os.environ.get("VISUAL") or os.environ.get("EDITOR") or "vi") + [str(path)]))
+            subprocess.call(osutil.resolve_command(osutil.split_command(editor()) + [str(path)]))
             if self.log is not None:  # the editor may have left the alternate screen
                 sys.stdout.write("\x1b[?1049h")
                 sys.stdout.flush()
@@ -502,6 +511,10 @@ class Terminal(ui.Interactive):
             say(f"Changed: {', '.join(p['files'][:8])}{' …' if len(p['files']) > 8 else ''}. " + ("Committed during this request." if p["committed"] else "Not committed. /undo reverts it."))
         if any(s.get("step") == "review" and not s.get("answered") for s in done.steps):
             say("The reviewer did not answer, so this change has not been reviewed.", "warn")
+        if unreviewed(p, done, self.reviewer) and self.setup and self.setup.reviewer:
+            say(f"Not reviewed · rule “Small edit”. /review has {self.setup.reviewer.model} read it.")
+        if done.noticed:
+            say(NOTICED + "".join(f"\n  • {short(x, 240)}" for x in done.noticed[:4]))
         if done.unproven:
             say(done.unproven, "warn")
         if len(done.text) > len(done.short or done.text) + 200:
@@ -530,6 +543,7 @@ class Terminal(ui.Interactive):
         who = self.reviewer.name if self.reviewer else ""
         line, self.now = {
             "classify": ("", "Reading the request"),
+            "answer": ("Question: one run looks it up", ""),
             "part": ("Question: this run explains, two more collect names and values and run experiments", ""),
             "join": ("", "Joining the three parts"),
             "work": ("" if self.straight else an(kind).capitalize(), ""),
@@ -605,9 +619,9 @@ class Terminal(ui.Interactive):
         self.speakers.add(threading.current_thread())
         a, free = self.agent, isinstance(inner, FreeHand)
         talked = bool(a.items) if free else bool(self.kept["outside"].get(inner.spec.engine))
-        first = [job.step != "complete"]
+        said = [0]
         self.form = Form() if job.step == "stay" else None
-        if job.on_reply:
+        if job.on_reply and job.step == "stay":
             job.on_reply = self.table(job.on_reply)
         if free:
             (self.dir / "prompt.md").write_text(job.system, encoding="utf-8")
@@ -619,12 +633,14 @@ class Terminal(ui.Interactive):
             outside = inner._begin(job)
 
         def say(text: str) -> tuple[str, Used]:
-            if first[0] and talked and self.coder and self.coder.before:
+            said[0] += 1
+            begins = said[0] == 1
+            yours = begins and job.step != "complete"  # your words, and not a message of HX
+            if yours and talked and self.coder and self.coder.before:
                 text = text.replace(f"{self.coder.before}\n\n{OPEN[1]}", "", 1)  # the model has this conversation before it
-            if not (first[0] and text == self.request):
-                line = "" if first[0] else "HX: complete the work" if job.step == "complete" else "HX: go on with the job"
+            if not (yours and text == self.request):
+                line = "" if yours else "HX: complete the work" if begins else "HX: go on with the job" if job.step == "stay" else "HX: what is left open"
                 self.kept["sent"].append({"head": text[:160], "line": line, "show": self.request})
-            first[0] = False
             if free:
                 if inner.effort:
                     inner._think(a, inner.effort)
@@ -842,7 +858,13 @@ class Terminal(ui.Interactive):
         if word == "/export":
             self.export(arg.strip())
             return None
-        return super().command(text)
+        if word == "/context" and not editor():
+            self.say(NO_EDITOR, "err")
+            return None
+        got = super().command(text)
+        if word == "/status":
+            self.say(f"{self.models_line()}." + (f" With the reviewer and the steps beside this conversation: ${self.cost():.2f} at list prices" if self.cost() >= 0.005 else ""), "dim")
+        return got
 
     def set_config(self, key: str, value: Any) -> None:
         """/model and /effort: the choice belongs to HX, FreeHand's own default stays"""
@@ -1041,6 +1063,35 @@ class Terminal(ui.Interactive):
         last = next((p for p in reversed(self.talk.here) if (p / "answer.md").is_file()), None)
         self.renderer.info(ui.Md(Past(last).everything()) if last else Text("There is no answer yet.", style="dim"))
 
+    def hx_review(self, arg: str) -> None:
+        if not (self.setup and self.setup.reviewer):
+            return self.say("No reviewer is set up. /reviewer selects one.")
+        self.send("/review")
+        return None
+
+    def hx_compact(self, arg: str) -> None:
+        """The engine condenses by itself when the window is nearly full. This does it when you want it, for example before a new subject."""
+        a, s = self.agent, self.setup
+        if s and s.small.engine != "builtin":
+            return self.say(f"{s.small.model} runs in the program of its maker, which condenses the conversation by itself.", "dim")
+        before, given = compaction.context_tokens(a), a.cfg
+        if before < 4000:
+            return self.say(f"The conversation is short ({before:,} tokens); there is nothing to condense.", "dim")
+        last = max((i for i, item in enumerate(a.items) if compaction.user_start(item)), default=0)
+        size = compaction.estimate(a.items[last:])
+        a.cfg = given | {"compaction": (given.get("compaction") or {}) | {"keep_recent_tokens": size if last and size <= LAST else 1}}
+        a._cancel.clear()
+        try:
+            done, got = self.wait("Condensing the conversation", lambda: a.compact_context(force=True))
+            if not done:
+                a.cancel()
+                return self.say("The conversation is unchanged.", "dim")
+        finally:
+            a.cfg = given
+        if not got:  # why it failed has been said by the engine
+            self.say(f"The conversation is unchanged: {before:,} tokens.", "dim")
+        return None
+
     def judged(self, verdict: str, why: str) -> None:
         p = self.talk.judge(verdict, why)
         self.say(f"Rated {verdict}: “{short(p['request'] or '', 60)}”." + (" Your criticism is added to the context of later requests in this project." if why else "") if p else "There is no completed request to rate.", "dim")
@@ -1101,6 +1152,15 @@ class Terminal(ui.Interactive):
         self.say(f"{me.get('email', '')}, plan: {me.get('plan', 'free')} · {account.address()}/app/")
 
 
+def editor() -> str:
+    """the program that opens a file for you, or nothing if this machine has none"""
+    wanted = os.environ.get("VISUAL") or os.environ.get("EDITOR") or next((e for e in ("vi", "nano", "vim") if shutil.which(e)), "")
+    if not wanted or not shutil.which(osutil.split_command(wanted)[0]):
+        return ""
+    os.environ.setdefault("EDITOR", wanted)  # the library looks there and knows only vi
+    return wanted
+
+
 def packs() -> list[dict[str, Any]]:
     from .cli import all_packs
 
@@ -1134,12 +1194,11 @@ def first_setup(select: Callable[..., int | None]) -> Setup | None:
             rows.append((f"{spec.model}  {spec.effort}", offer.title + access))
         if part == "reviewer":
             rows.append(("No reviewer", "Use the working model alone"))
-        while True:
-            n = select(title, rows, subtitle="Use your own subscription or API key. No provider is selected automatically.")
+        n, at = 0, 0
+        while n == 0:  # Enter on the heading: the marker moves on to the first model
+            n, at = select(title, rows, initial=at, subtitle="Use your own subscription or API key. No provider is selected automatically."), 1
             if n is None:
                 return None
-            if n != 0:
-                break
         selected.append(getattr(OFFERS[keys[n - 1]], part) if n <= len(keys) else None)
     small, reviewer = selected
     assert small is not None

@@ -18,7 +18,7 @@ import threading
 import time
 from typing import Any, Callable
 
-from . import join, remarks, stay
+from . import join, remarks, stay, twins
 from .engine import Fact
 from .guard import ANYWAY, Guard
 from .marks import Marks, NoMark
@@ -28,7 +28,7 @@ from .words import text
 
 LONGEST_DIFF = 70_000
 WRITTEN = [".", ":!*.lock", ":!*.sum", ":!package-lock.json"]  # what a reviewer reads: not the files that tools write
-STEPS = {"classify": "reading the request", "explain": "explaining", "names": "collecting names and values", "trials": "trying it out", "join": "joining the parts",
+STEPS = {"classify": "reading the request", "answer": "looking it up", "explain": "explaining", "names": "collecting names and values", "trials": "trying it out", "join": "joining the parts",
          "work": "working", "review": "second pair of eyes", "complete": "completing", "stay": "working"}
 
 
@@ -40,6 +40,11 @@ class Outcome:
     steps: list[dict[str, Any]] = field(default_factory=list)
     spent: dict[str, Used] = field(default_factory=dict)  # model -> tokens, dollars and runs
     short: str = ""  # what to read first
+
+    @property
+    def noticed(self) -> list[str]:
+        """what the reviewer has seen beyond the request, and nobody has changed"""
+        return [str(s["points"][i]["point"]) for s in self.steps if s.get("step") == "review" for i in s.get("noticed") or []]
 
     @property
     def unproven(self) -> str:
@@ -79,6 +84,10 @@ def together(jobs: list[Callable[[], Any]]) -> list[Any]:
                 pass
         out[i] = got
     return out
+
+
+def _listed(items: list[str], most: int = 20) -> str:
+    return "\n".join(f"- {x}" for x in items[:most]) + (f"\n- and {len(items) - most} more" if len(items) > most else "")
 
 
 def as_json(reply: str) -> dict[str, Any]:
@@ -147,7 +156,7 @@ class Coder:
     def left(self) -> float:
         return self.hours * 3600 - (time.time() - self.began)
 
-    KEPT = ("request", "answer", "start", "after", "end", "report", "parts", "kept", "log", "theirs", "beside", "first")
+    KEPT = ("request", "answer", "start", "after", "end", "report", "parts", "kept", "log", "theirs", "beside", "first", "twins", "lines")
 
     def run(self, request: str, kind: str = "") -> Outcome:
         """kind: question, change, operation or job, if you have said it"""
@@ -157,18 +166,20 @@ class Coder:
         self.log: list[dict[str, Any]] = []
         self.theirs: list[str] = []
         self.beside: list[str] = []
+        self.twins: list[dict[str, Any]] | None = []
+        self.lines = 0
         self.home.mkdir(parents=True, exist_ok=True)
         self.facts: set[Fact] = {f for f, there in ((("reviewer",), self.reviewer is not None), (("request.given", kind), kind), (("folder.versioned",), self._versioned())) if there}
         self.first = self.start = self.seen = self.marks.take()
         return self._steps()
 
-    def go_on(self) -> Outcome:
-        """goes on with a request that broke off, from the last step that was finished"""
+    def go_on(self, *more: Fact) -> Outcome:
+        """goes on with a request that broke off, from the last step that was finished, or with what you want in addition"""
         state = json.loads((self.home / "state.json").read_text(encoding="utf-8"))
         for name in self.KEPT:
-            setattr(self, name, state.get(name, []))
+            setattr(self, name, state.get(name, 0 if name == "lines" else []))
         self.spent = state["spent"]
-        self.facts = {tuple(f) for f in state["facts"]} - {("reviewer",)} | ({("reviewer",)} if self.reviewer else set())
+        self.facts = {tuple(f) for f in state["facts"]} - {("reviewer",)} | ({("reviewer",)} if self.reviewer else set()) | set(more)
         self.again, self.timed = True, False  # when the calls before the break ran is not kept
         return self._steps()
 
@@ -334,7 +345,7 @@ class Coder:
 
     def _classify(self) -> dict[str, Any]:
         form = self._ask(self.small, text("kind"), self.request[:20_000], effort="low", seconds=300) or {}
-        for key, values, fact in (("wants", ("answer", "change", "result"), "request.wants"), ("may_change_files", ("yes", "no"), "request.may_change"), ("names_a_result", ("yes", "no"), "request.names_result"), ("one_action", ("yes", "no"), "request.one_action")):
+        for key, values, fact in (("wants", ("answer", "change", "result"), "request.wants"), ("may_change_files", ("yes", "no"), "request.may_change"), ("names_a_result", ("yes", "no"), "request.names_result"), ("one_action", ("yes", "no"), "request.one_action"), ("one_look", ("yes", "no"), "request.one_look"), ("spelled_out", ("yes", "no"), "request.spelled_out")):
             if form.get(key) in values:
                 self.facts.add((fact, form[key]))
         if type(form.get("asks")) is int:
@@ -345,26 +356,72 @@ class Coder:
         self.parts[name] = self._work_on(name, f"{text('question')}\n\n{text(name)}", self._asked())
         return {"characters": len(self.parts[name])}
 
+    def _answer(self) -> dict[str, Any]:
+        checks = [text("once_more")]
+        self.answer = self._work_on("answer", f"{text('question')}\n\n{text('look')}", self._asked(), lambda reply: checks.pop() if checks else None)
+        return {"characters": len(self.answer), "put_back": self._unchanged()}
+
     def _join(self) -> dict[str, Any]:
         self.answer = join.join([self.parts[p] for p in ("explain", "names", "trials")])
-        changes = self.marks.changed(self.start, self.marks.take())  # a question changes nothing, but you may have worked meanwhile
-        self.theirs = [n for _, n in changes if not self._known() or self._outside(n)]
+        return {"characters": len(self.answer), "put_back": self._unchanged()}
+
+    def _unchanged(self) -> list[str]:
+        """A question changes nothing. What a model has changed on the way is put back; you may have worked meanwhile, and that stays."""
+        if self.exact:
+            self._pause(True)
+        changes = self.marks.changed(self.start, self.marks.take())
+        self.theirs = [] if self.exact else [n for _, n in changes if not self._known() or self._outside(n)]
         back = self.marks.put_back(self.start, [c for c in changes if c[1] not in self.theirs], self.home / "put-back")
         if back:
             self.tell(f"Reverted, because a question must not change files: {', '.join(back[:8])}{' …' if len(back) > 8 else ''}. Copies are in {self.home / 'put-back'}")
         if self.theirs and not self._known():
             self.tell(f"Changed during this question, by you or by the model, and left as they are: {', '.join(self.theirs[:8])}{' …' if len(self.theirs) > 8 else ''}")
-        return {"characters": len(self.answer), "put_back": back}
+        return back
 
     def _work(self) -> dict[str, Any]:
-        self.answer = self.report = self._work_on("work", self._with_note(text("operation") if self.kind == "operation" else text("change")), self._asked())
+        self.answer = self.report = self._work_on("work", self._with_note(text("operation") if self.kind == "operation" else text("change")), self._asked(), None if self.kind == "operation" else self._loose_ends())
         if self.exact:
             self._pause(True)
         self.after = self.marks.take()
         own = self._own(self.after)
-        if own:
-            self.facts.add(("files.changed",))
-        return {"changed": bool(own)}
+        if not own:
+            return {"changed": False}
+        self.facts.add(("files.changed",))
+        diff = self._diff(self.after)
+        self.lines = sum(len(removed) + len(added) for removed, added in twins.hunks(diff))
+        self.twins = twins.search(self.marks, self.after, diff)
+        self.facts.add(("lines.changed", self.lines))
+        return {"changed": True, "lines": self.lines, "remains": [f"{t['text'][:80]}: {f}:{n}" for t in self.twins or [] for f, n, _ in t["places"][:3]][:12]}
+
+    def _loose_ends(self) -> Callable[[str], str | None]:
+        """Asks once about what the last message leaves open: new files that it does not name, because test runs and tools leave some behind, and places in which something still stands that the change has replaced."""
+        asked: list[str] = []
+
+        def heard(reply: str) -> str | None:
+            if asked:
+                return None
+            try:
+                if self.exact:
+                    self._pause(True)
+                now, said = self.marks.take(), reply.lower()
+                new = [n for sort, n in self._own(now) if sort == "A"]
+                facts: list[Fact] = [f for n in new for f in [("file", n), ("file.new", n), *[("file.named", n)] * (Path(n).name.lower() in said)]]
+                old = twins.search(self.marks, now, self._diff(now)) if ("request.spelled_out", "yes") in self.facts else None
+            except NoMark:
+                return None
+            holds = {f"{f}:{n}": (f, t["text"]) for t in old or [] for f, n, _ in t["places"]}
+            facts += [x for p, (f, _) in holds.items() for x in [("place", p), ("place.holds", p), *[("place.named", p)] * (Path(f).name.lower() in said)]]
+            a = decide("steps", [*facts, *(f for f in self.facts if f[0] == "request.spelled_out")])
+            files, places = sorted(n for n, in a.all("file.stray")), sorted(p for p, in a.all("place.open"))
+            asked.extend(files + places)
+            told = [text("stray").replace("{files}", _listed(files))] * bool(files) + [text("places").replace("{places}", _listed([f"{p}  `{' '.join(holds[p][1].split())[:80]}`" for p in places]))] * bool(places)
+            return "\n\n".join(told) or None
+
+        return heard
+
+    def _diff(self, state: str) -> str:
+        """what the models have changed, without the lines around it and without files that tools write"""
+        return self.marks.diff(self.start, state, "-U0", paths=WRITTEN + [f":(exclude,literal){n}" for n in self.theirs])
 
     def _review(self) -> dict[str, Any]:
         assert self.reviewer is not None
@@ -375,11 +432,12 @@ class Coder:
             shown = self.marks.diff(self.start, self.after, "-U12", paths=WRITTEN + yours)[:LONGEST_DIFF]
         reply = self._ask(self.reviewer, text("reader"), f"# The request\n{self.request}\n\n# The change, with the functions around it\n```diff\n{shown}\n```")
         points = [p for p in (reply or {}).get("points") or [] if isinstance(p, dict) and p.get("point")][:14]
-        self.kept = remarks.sort(points, diff)
+        self.kept = remarks.sort(points, diff, found=self.twins, lines=self.lines)
         self.facts.add(("remarks_that_count", len(self.kept)))
+        noticed = remarks.noticed(points, self.kept)
         if reply is not None:
             self._found(points, self.kept)
-        return {"answered": reply is not None, "points": points, "kept": [points.index(p) for p in self.kept]}
+        return {"answered": reply is not None, "points": points, "kept": [points.index(p) for p in self.kept], "noticed": [points.index(p) for p in noticed]}
 
     def _found(self, points: list[dict[str, Any]], kept: list[dict[str, Any]]) -> None:
         self.tell("No findings" if not points else f"{len(points)} finding{'s' * (len(points) != 1)}, {len(kept) or 'none'} accepted" + (" · /all shows the rest" if len(kept) < len(points) else ""))
@@ -388,7 +446,7 @@ class Coder:
         told = "\n".join(f"- {p['point']}" + (f" (why: {p['why']})" if p.get("why") else "") for p in self.kept)
         system = self._with_note(text("change").split("You are given a request")[0]) + text("maintainer").replace("{diff}", "")
         question = f"# The request\n\n{self.request}\n\n# What the colleague says about the change in the tree\n\n{self.report[:3000]}\n\n{text('told')}\n{told}"
-        self.answer = self._work_on("complete", system, question)
+        self.answer = self._work_on("complete", system, question, self._loose_ends())
         return {"changed": self.marks.take() != self.after}
 
     def _review_job(self, form: str) -> list[str]:

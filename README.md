@@ -37,13 +37,14 @@ On first launch you choose a working model and a strong reviewer, or select **No
 | `/why` | list the decisions that rules made and the facts they were based on |
 | `/model`, `/reviewer` | select the working model and the reviewer, or disable the review |
 | `/diff`, `/undo` | show or revert the last change |
+| `/review` | have the reviewer read an edit that the rules considered too small for a review |
 | `/all` | show the complete findings behind a condensed answer |
 | `/good`, `/bad` | rate the result; the criticism is added to the context of later requests in this project |
 | `/privacy` | show the sharing state and the last trace, change the setting, delete what was sent |
 | Esc | interrupt; completed work is kept and "go on" resumes it |
 | `/help` | everything else, including images, `@file` references, themes and earlier conversations |
 
-You can type while HX is working; the model reads the message before its next step. Short errands such as "run it again with -v" take a single model call and no review. Any request that modifies files is reviewed, regardless of its length.
+You can type while HX is working; the model reads the message before its next step. Short errands such as "run it again with -v" take a single model call and no review. HX condenses a long conversation when the context window is nearly full; `/compact` does it earlier.
 
 ```bash
 hx "why does the import fail when the file is empty?"     # open a conversation with this request
@@ -55,8 +56,8 @@ hx help all                                               # complete command ref
 ## How it works
 
 1. **Classification.** HX determines whether the request is a question about the code, a change to the project, an operation that a command or two settle, or a job with a verifiable result.
-2. **Execution by the small model.** The strategy depends on the class. A question is split across three runs: one explains, one collects names and values, one tests hypotheses by executing code. An operation, such as "run the migration" or "commit this", is carried out once. A job ends only when a command has verified every requirement.
-3. **One review by a strong model.** Rules decide which of the reviewer's findings count, and the small model resolves those.
+2. **Execution by the small model.** The strategy depends on the class. A question that one place in the code settles takes a single run that checks its answer once. A question that needs investigation is split across three runs: one explains, one collects names and values, one tests hypotheses by executing code. An operation, such as "run the migration" or "commit this", is carried out once. A job ends only when a command has verified every requirement.
+3. **One review by a strong model.** Rules decide which of the reviewer's findings count, and the small model resolves those. A short edit that the request spells out skips the review; a search then looks for the replaced names, lines and phrases elsewhere in the project, and the small model changes those places too or names them to you. In a small change, a finding that goes beyond your request is reported and not carried out. `/review` submits any change to the reviewer.
 4. **Rules on every command.** Force pushes and the deletion of your home folder are refused. Pushing, publishing, deploying, discarding uncommitted work and commits that you did not ask for require your confirmation.
 
 No model decides which step comes next, which finding counts or when a job is complete. These decisions are [rules](docs/rules.md): English sentences with a fixed grammar, which a parser compiles and HX evaluates deterministically.
