@@ -103,7 +103,7 @@ class Past:
         """running: can it still be? A process that was killed has left this status behind"""
         status = "broken off" if self["status"] == "running" and not running else self["status"]
         cost = "" if status == "running" else price(self["dollars"], self["known_dollars"] or 0)
-        mark = {"good": "good", "bad": "bad"}.get(self["verdict"] or "", "") or ("taken back" if self["undone"] else "") or {"done": ""}.get(status, status or "?")
+        mark = {"good": "good", "bad": "bad"}.get(self["verdict"] or "", "") or ("taken back" if self["undone"] else "") or {"done": {"review": "no review", "findings": "unfinished"}.get(self["owed"] or "", "")}.get(status, status or "?")
         return f"{(self['began'] or '')[:16].replace('T', ' '):16}  {self['kind'] or '?':8}  {duration(self['minutes'] or 0, True):>7}  {cost:>7}  {mark:11}  {short(self['request'] or '', 70)}"
 
 
@@ -172,17 +172,17 @@ class Session:
         return p, self._run(p, coder, lambda: coder.run(request, kind))
 
     def resume(self) -> tuple[Past, Outcome] | None:
-        """goes on with the last request if that broke off"""
+        """goes on with the last request if that broke off, or if its review is missing or its findings are open"""
         last = (self.past() or [None])[-1]
-        if last is None or last["status"] == "done" or last["undone"] or not last.state():
+        if last is None or last["undone"] or not last.state() or last["status"] == "done" and not (last["owed"] == "findings" or last["owed"] and self.reviewer):
             return None
         coder = self._coder(last)
         return last, self._run(last, coder, coder.go_on)
 
     def review(self) -> tuple[Past, Outcome] | None:
-        """has the reviewer read the last change, which the rules had taken for a small edit"""
-        last = next((p for p in reversed(self.past()) if p["files"] and p["status"] == "done" and not p["undone"]), None)
-        if last is None or not last.state().get("after") or not last.marks(self.folder) or any(s["step"] == "review" for s in last.state().get("log") or []):
+        """has the reviewer read the last change, which the rules had taken for a small edit, or asks him again if he gave no usable answer"""
+        last = next((p for p in reversed(self.past()) if (p["files"] or p["owed"]) and p["status"] == "done" and not p["undone"]), None)
+        if last is None or not last.marks(self.folder) or not last["owed"] and (not last.state().get("after") or any(s["step"] == "review" for s in last.state().get("log") or [])):
             return None
         coder = self._coder(last)
         return last, self._run(last, coder, lambda: coder.go_on(("review.wanted",)))
@@ -193,7 +193,7 @@ class Session:
             done = work()
             status = "done"
             write(p.at / "answer.md", done.text + "\n")
-            p.put(kind=done.kind, answer=done.short or done.text)
+            p.put(kind=done.kind, answer=done.short or done.text, owed="review" if done.unread else "findings" if done.unresolved else "")
             return done
         except (KeyboardInterrupt, Stopped):
             status = "stopped"
@@ -305,23 +305,34 @@ HELP = """  /undo            revert the files of the last change      /undo!  al
   /rules           the rules that hold here                    /quit"""
 
 
-def unreviewed(p: Past, done: Outcome, reviewer: Any) -> bool:
-    """a change that the rules have not given to the reviewer"""
-    return bool(reviewer and p["files"] and done.kind == "change" and not any(s.get("step") == "review" for s in done.steps))
+def unreviewed(p: Past, done: Outcome, reviewer: Any) -> str:
+    """why the rules have not given this to the reviewer. Empty: they have, or there was nothing to read"""
+    if not reviewer or any("answered" in s for s in done.steps):
+        return ""
+    if done.kind == "change":
+        return "Not reviewed · rule “Small edit”." if p["files"] else ""
+    hands = next((s.get("hands") for s in reversed(done.steps) if s.get("step") == "stay"), None)
+    return "Not reviewed: the time was nearly up." if hands and hands[-1]["accept"] and hands[-1].get("late") else ""
 
 
 NOTICED = "Noticed and left alone, because the request does not ask for it:"
 
 
-def report(p: Past, done: Outcome, plan: str = "") -> list[str]:
-    """the lines under an answer"""
+def report(p: Past, done: Outcome, plan: str = "", again: str = "`hx -p --resume`") -> list[str]:
+    """the lines under an answer. again: what takes up the request once more"""
     out = []
     if p["files"]:
         out.append(f"Changed: {', '.join(p['files'][:12])}{' …' if len(p['files']) > 12 else ''}. " + ("Committed during this request." if p["committed"] else "Nothing is committed."))
     if notice := p.outside_notice():
         out.append(notice)
-    if any(s.get("step") == "review" and not s.get("answered") for s in done.steps):
-        out.append("The reviewer did not answer, so this change has not been reviewed.")
+    if done.unread:
+        out.append(f"{done.unread} {again} asks again.")
+    if done.unseen:
+        out.append(done.unseen)
+    if done.unresolved:
+        out.append(f"{done.unresolved} {again} continues with that.")
+    if why := unreviewed(p, done, (p["models"] or {}).get("reviewer")):
+        out.append(why)
     if done.noticed:
         out.append(NOTICED + " " + "; ".join(short(x, 200).rstrip(".") for x in done.noticed[:4]) + ".")
     if done.unproven:
@@ -379,7 +390,7 @@ def talk(s: Session, tell: Callable[[str], None], rules: Callable[[], str] = lam
                     tell("Nothing has broken off.")
                     continue
                 show(got[1].short or got[1].text)
-                for x in report(*got, plan):
+                for x in report(*got, plan, "/resume"):
                     tell(x)
         except KeyboardInterrupt:
             tell("\nInterrupted. /undo reverts the changes made so far, /resume continues.")

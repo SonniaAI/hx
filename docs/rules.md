@@ -117,3 +117,5 @@ Command rules check the commands HX can see, not everything inside a script. Fil
 HX shows a checklist for longer jobs. Consecutive checks that use the same command share a run, but each expected result must match. A refused or failed command, or a check whose changes HX had to undo, cannot count as a pass.
 
 If the check expects `0 failed`, a summary like `38 passed, 0 failed` matches and `10 failed` does not. HX looks for literal text, ignoring case, without cutting words or numbers short. It cannot tell that `not ready` means the opposite of `ready`, infer the units you meant, or check a requirement missing from the list. Prefer a test that exits with an error on failure. Review the checklist against your original request.
+
+If a check prints more than 400,000 bytes, HX checks only the end of the log and labels the checklist entry **output limit**. A result printed only at the beginning cannot count. Ask for a shorter test summary that keeps the real exit status.

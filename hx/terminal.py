@@ -523,10 +523,14 @@ class Terminal(ui.Interactive):
             say(f"Changed: {', '.join(p['files'][:8])}{' …' if len(p['files']) > 8 else ''}. " + ("Committed during this request." if p["committed"] else "Not committed. /undo reverts it."))
         if notice := p.outside_notice():
             say(notice, "warn")
-        if any(s.get("step") == "review" and not s.get("answered") for s in done.steps):
-            say("The reviewer did not answer, so this change has not been reviewed.", "warn")
-        if unreviewed(p, done, self.reviewer) and self.setup and self.setup.reviewer:
-            say(f"Not reviewed · rule “Small edit”. /review has {self.setup.reviewer.model} read it.")
+        if done.unread:
+            say(f"{done.unread} /review asks again.", "warn")
+        if done.unseen:
+            say(done.unseen, "warn")
+        if done.unresolved:
+            say(f"{done.unresolved} Enter “go on” to continue with that.", "warn")
+        if why := unreviewed(p, done, self.reviewer):
+            say(why + (f" /review has {self.setup.reviewer.model} read it." if done.kind == "change" and self.setup and self.setup.reviewer else ""))
         if done.noticed:
             say(NOTICED + "".join(f"\n  • {short(x, 240)}" for x in done.noticed[:4]))
         if done.unproven:
@@ -582,8 +586,8 @@ class Terminal(ui.Interactive):
         """what HX says on the way. A run in the background waits with it until nobody is writing"""
         if line.strip() == "job: second pair of eyes" and self.reviewer:
             line = f"{self.reviewer.name} checks for missing requirements"
-        if line.strip() == "job: completing":
-            line = "The small model resolves the findings"
+        if line.strip() == "job: completing" and self.coder:
+            line = "\n".join([*(f"• {short(p['point'], 400)}" for p in self.coder.counted), "The small model resolves the findings"])
         if self.alone or threading.current_thread() in self.speakers:
             self.renderer.notice(line.strip(), "warn" if line.startswith(("refused", "The ")) else "dim")
         else:
@@ -707,10 +711,16 @@ class Terminal(ui.Interactive):
                 why = {i: w for i, w in last["open"] if isinstance(i, int)}
                 rows = Table.grid(padding=(0, 1))
                 for i, row in enumerate(last["form"], 1):
-                    rows.add_row(Text("○" if i in why else "✓", style="warn" if i in why else "ok"), Text(str(row["what"]) + (f"  ({stay.WHY[why[i]]})" if i in why else ""), style="" if i in why else "dim"))
+                    label = str(row["what"]) + (f"  ({stay.WHY[why[i]]})" if i in why else "")
+                    if (last["evidence"][i - 1] or {}).get("cut"):
+                        label += f"  ({stay.LIMIT_NOTE})"
+                    rows.add_row(Text("○" if i in why else "✓", style="warn" if i in why else "ok"), Text(label, style="" if i in why else "dim"))
                 self.renderer.info(rows)
+                owed = sum(i == "remark" for i, _ in last["open"])
                 if said:
-                    self.renderer.notice(f"{len(why)} of {len(last['form'])} requirements are open, the job continues · rule “Open points”" if why else "The job continues: the report is incomplete · rule “Going on”")
+                    self.renderer.notice(f"{len(why)} of {len(last['form'])} requirements are open, the job continues · rule “Open points”" if why
+                                         else f"The job continues: {owed} finding{'s' * (owed != 1)} of the reviewer still need{'s' * (owed == 1)} evidence · rule “Open remarks”" if owed
+                                         else "The job continues: the report is incomplete · rule “Going on”")
             return said
 
         return heard

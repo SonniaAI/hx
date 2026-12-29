@@ -421,7 +421,7 @@ def cmd_request(a: argparse.Namespace) -> int:
         tell(f"{name}: {used['runs']} run{'' if used['runs'] == 1 else 's'}, {used['in']:,} tokens in, {used['out']:,} out" + ", " + session.price(used.get("dollars"), used.get("known_dollars", 0)))
     for line in session.report(past, done, plan):
         tell(line)
-    return 1 if done.unproven else 0
+    return 1 if done.unproven or done.unread or done.unresolved else 0
 
 
 def look_back(s: session.Session, a: argparse.Namespace, busy: bool = False) -> int:

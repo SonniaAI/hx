@@ -436,8 +436,8 @@ class Trial:
                 if name == "hx":
                     s = Session(folder, worker, reviewer, packs=self.packs, note=self.setup.note, hours=self.minutes / 60, tell=lambda x: self.tell(f"  {x}"), watch=watch, over=lambda p, _: seen.append(p))
                     _, done = s.ask(request)
-                    if any(x.get("step") == "review" and not x.get("answered") for x in done.steps):
-                        why = f"The reviewer did not answer. {reviewer.trouble if reviewer else ''}".strip()
+                    if done.unread:
+                        why = f"{done.unread} {reviewer.trouble if reviewer else ''}".strip()
                 else:
                     system = text("change").replace("{note}", f" {self.setup.note}" if self.setup.note else "")
                     job = Job("work", system, request, work, None, None, watch, lambda: self.minutes * 60 - (time.time() - began))

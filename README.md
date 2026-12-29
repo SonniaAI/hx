@@ -41,7 +41,7 @@ On first launch you choose a working model and a strong reviewer, or select **No
 | `/why` | list the decisions that rules made and the facts they were based on |
 | `/model`, `/reviewer` | select the working model and the reviewer, or disable the review |
 | `/diff`, `/undo` | show or revert changes to project files |
-| `/review` | have the reviewer read an edit that the rules considered too small for a review |
+| `/review` | have the reviewer read an edit that the rules considered too small for a review, or ask again if the reviewer did not answer |
 | `/all` | show the complete findings behind a condensed answer |
 | `/good`, `/bad` | rate the result; the criticism is added to the context of later requests in this project |
 | `/privacy` | show the sharing state and the last trace, change the setting, delete what was sent |
@@ -59,11 +59,13 @@ hx -p "--dry-run should also skip the upload step"        # one request without 
 hx help all                                               # complete command reference
 ```
 
+In scripts, `hx -p` exits with 0 when the work is done and nothing is open. It exits with 1 when something is: a requirement without proof, a review that did not take place, or accepted findings for which no time was left. The work stays in the folder either way. `hx -p --resume` asks for the missing review again or continues with the open findings.
+
 ## How it works
 
 1. **Classification.** HX determines whether the request is a question about the code, a change to the project, an operation that a command or two settle, or a job with a verifiable result.
 2. **Execution by the small model.** The strategy depends on the class. A question that one place in the code settles takes a single run that checks its answer once. A question that needs investigation is split across three runs: one explains, one collects names and values, one tests hypotheses by executing code. An operation, such as "run the migration" or "commit this", is carried out once. For a job, HX runs checks and shows which requirements remain unproven. Consecutive requirements that use the same command share one run, with each expected result checked separately.
-3. **One review by a strong model.** Rules decide which of the reviewer's findings count, and the small model resolves those. A short edit that the request spells out skips the review; a search then looks for the replaced names, lines and phrases elsewhere in the project, and the small model changes those places too or names them to you. In a small change, a finding that goes beyond your request is reported and not carried out. `/review` submits any change to the reviewer.
+3. **One review by a strong model.** Rules decide which of the reviewer's findings count, and the small model resolves those. A short edit that the request spells out skips the review; a search then looks for the replaced names, lines and phrases elsewhere in the project, and the small model changes those places too or names them to you. In a small change, a finding that goes beyond your request is reported and not carried out. `/review` submits any change to the reviewer. If the reviewer cannot be reached or its reply cannot be read, HX says so and names the reason. It never reports a missing review as one without findings.
 4. **Rules on every command.** Force pushes and the deletion of your home folder are refused. Pushing, publishing, deploying, discarding uncommitted work and commits that you did not ask for require your confirmation.
 
 No model decides which step comes next, which finding counts or when a job is complete. These decisions are [rules](https://github.com/SonniaAI/hx/blob/main/docs/rules.md): English sentences with a fixed grammar, which a parser compiles and HX evaluates deterministically.

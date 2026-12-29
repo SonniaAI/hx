@@ -3,7 +3,7 @@
 Start `hx` in your project. Choose the **working model** that will answer questions and edit files. Then choose a **reviewer** to check changes and jobs, or **No reviewer**. You can mix providers. HX remembers your choices on this machine.
 
 - `/model` changes the working model. `/reviewer` changes or disables the reviewer.
-- `/review` requests a review, for example after a small edit that skipped automatic review.
+- `/review` requests a review, for example after a small edit that skipped automatic review or when the reviewer did not answer.
 - `/status` shows your selections and the estimated cost of requests in this conversation. `/usage` shows more detail. These are list prices, not a bill. If you use a subscription, requests count against its limits.
 
 The conversation estimate includes the working model, the reviewer and steps such as classifying your request. If you interrupt a job and continue it, HX keeps the usage already reported. `/resume` shows the estimate for each conversation. **Partial** means HX could price only part of the work. **Cost unavailable** means HX has no usable price. A provider may not report usage before a disconnection. Older conversations may be missing charges, and separate activities such as creating rules and running trials are not included.
@@ -21,6 +21,12 @@ Use the command for your account. Signing in to Sonnia with `hx login` is separa
 | OpenAI API key, built in | `hx login openai` or `OPENAI_API_KEY` | GPT-6.2, low | GPT-6.3 Astra, medium |
 | Anthropic API key, built in | `hx login anthropic` or `ANTHROPIC_API_KEY` | Claude Sonnet 5.5, medium | Claude Opus 5.6, medium |
 | Meta API key, built in | `META_API_KEY` | Muse Ember 1.1, max | |
+
+## When a model is not available
+
+If your plan's limit is used up, you are not signed in, the provider has closed an account or its safety check turns a request down, HX asks once, shows the provider's reason and stops asking. If a service is only busy, HX tries again for up to six minutes.
+
+Without its review, a change or a job stays in your folder and HX tells you that the review is missing. When the reviewer is available again, `/review` or `hx -p --resume` asks for it.
 
 ## What the agent can check
 

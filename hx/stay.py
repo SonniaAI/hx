@@ -46,6 +46,34 @@ NO_FORM = "The form could not be read ({why}). Send it again: one JSON object in
 BLOCK = re.compile(r"```[ \t]*(?:hand-in|json)?[ \t]*\n(.*?)```", re.S)
 
 
+OUTPUT_LIMIT = 400_000
+LIMIT_NOTE = "output limit: only the end was checked"
+
+
+class Tail(str):
+    """Truncated command output. The preceding characters are context, never evidence."""
+    before: str
+
+    def __new__(cls, text: str, before: str) -> Tail:
+        value = super().__new__(cls, text)
+        value.before = before
+        return value
+
+
+def retained(data: bytearray) -> str:
+    """Keep the visible suffix plus two complete characters for the longest lookbehind."""
+    cut = len(data) - OUTPUT_LIMIT
+    if cut <= 0:
+        return data.decode(errors="replace")
+    # A cut through a UTF-8 sequence must not create a punctuation boundary.
+    for _ in range(3):
+        if data[cut] & 0xc0 != 0x80:
+            break
+        cut += 1
+    before = data[max(0, cut - 12):cut].decode(errors="replace")[-2:]
+    return Tail(data[cut:].decode(errors="replace"), before)
+
+
 def confirms(output: str, expect: str) -> bool:
     """Literal evidence, not a fragment of a word or a different number.
 
@@ -64,7 +92,13 @@ def confirms(output: str, expect: str) -> bool:
         left += r"(?<!\w)"  # .5 inside 1.5, or -3 inside 1e-3
     if expect[-1].isdecimal():
         right += r"(?![.,]\d)"
-    return re.search(left + re.escape(expect.lower()) + right, output.lower()) is not None
+    pattern = re.compile(left + re.escape(expect.lower()) + right)
+    if isinstance(output, Tail):
+        # Advance search start, not the beginning of the string: lookbehind
+        # must still see a sign, the first part of a word or a digit and comma.
+        context = output.before.lower()
+        return pattern.search(context + output.lower(), len(context)) is not None
+    return pattern.search(output.lower()) is not None
 
 
 def form_error(rows: Any, rest: Any) -> str:
@@ -150,6 +184,7 @@ class Keeper:
         shown = 0
         seen: list[tuple[str, int | None]] = []
         checks: list[int | None] = []  # row that actually ran the command, or None if it was not run
+        evidence: list[dict[str, bool] | None] = []
         previous = ""
         for i, row in enumerate(rows, 1):
             says = row.get("state") if row.get("state") in ("met", "unproven", "unmet", "refused") else "unproven"
@@ -165,9 +200,13 @@ class Keeper:
                     check = i
             previous = command if check else ""
             checks.append(check)
+            matched = code is not None and confirms(output, expect)
+            # The stored sample is shorter than the command output. Never infer
+            # the decision from that tail, or save the extra boundary context.
+            evidence.append(None if check is None else {"matched": matched, "cut": isinstance(output, Tail), "shortened": len(output) > 300})
             if code is not None:
                 facts += [("point.testable", i), ("point.exit", i, code)]
-                if confirms(output, expect):
+                if matched:
                     facts.append(("point.confirmed", i))
                     shown += says == "met" and code == 0
             if type(row.get("remark")) is int and 0 < row["remark"] <= len(self.remarks):
@@ -181,13 +220,14 @@ class Keeper:
         facts += [("remark", n) for n in range(1, len(self.remarks) + 1)]
         if rest:
             facts.append(("form.incomplete", "form"))
-        facts += [(name,) for name, true in (("time_short", self.left() < 900), ("reviewer", self.review is not None), ("reviewed", self.was_read), ("refusal", self.refused())) if true]
+        late = self.left() < 900
+        facts += [(name,) for name, true in (("time_short", late), ("reviewer", self.review is not None), ("reviewed", self.was_read), ("refusal", self.refused())) if true]
         a = decide("ending", facts)
         points, owed, whole = dict(a.all("point.open")), [n for n, in a.all("remark.open")], [why for _, why in a.all("form.open")]
         self.idle, self.least, self.most = a.one("idle_rounds", 0), min(self.least, len(points) + len(owed) + bool(whole)), max(self.most, shown)
         self.accepted = a.has("accept")
-        self.log.append({"form": rows, "left_open": rest, "checks": checks, "ran": [(c, o[-300:]) for o, c in seen], "open": [[i, why] for i, why in (points | {i: "refused" for i, in a.all("point.barred")}).items()] + [["remark", n] for n in owed] + [["form", w] for w in whole],
-                         "accept": self.accepted, "review": a.has("review"), "say": a.one("tell"), "rounds": self.idle, "s": round(time.time() - began)})
+        self.log.append({"form": rows, "left_open": rest, "checks": checks, "evidence": evidence, "ran": [(c, o[-300:]) for o, c in seen], "open": [[i, why] for i, why in (points | {i: "refused" for i, in a.all("point.barred")}).items()] + [["remark", n] for n in owed] + [["form", w] for w in whole],
+                         "accept": self.accepted, "review": a.has("review"), "late": late, "say": a.one("tell"), "rounds": self.idle, "s": round(time.time() - began)})
         if a.has("think_harder") and self.harder:
             self.harder()
         if a.has("review") and self.review:
@@ -208,6 +248,8 @@ class Keeper:
             if why == "claimed" and code is not None:
                 line += f". It gave exit {code} and: {output.strip()[-200:]!r}, expected {str(row.get('expect'))[:80]!r}"
                 expect = (row.get("expect") or "").strip()
+                if isinstance(output, Tail):
+                    line += f". {LIMIT_NOTE.capitalize()}. Narrow the check to the relevant summary."
                 if code == 0 and expect and expect.lower() in output.lower():
                     line += ". It matched only part of a word or number. Check the actual result, not a fragment."
             lines.append(line)
@@ -231,7 +273,11 @@ class Keeper:
         last, out = self.log[-1], []
         open_ = {i: why for i, why in last["open"] if isinstance(i, int)}
         for i, row in enumerate(last["form"], 1):
-            check = last["checks"][i-1]
+            check = last["checks"][i - 1]
             shared = f" (same check as {check})" if check and check != i else ""
+            if (last["evidence"][i - 1] or {}).get("cut"):
+                shared += f" ({LIMIT_NOTE})"
             out.append(f"- [{' ' if i in open_ else 'x'}] {row['what']}" + (f" ({WHY[open_[i]]})" if i in open_ else f"  `{' '.join(str(row.get('command')).split())[:120]}`") + shared)
+        owed = range(1, len(self.remarks) + 1) if last.get("told") else [n for i, n in last["open"] if i == "remark"]  # told: nothing was handed in after the review
+        out += [f"- [ ] {self.remarks[n - 1].splitlines()[0]} (found by the reviewer, nothing shows how it stands)" for n in owed]
         return "\n".join(out + ([f"Left open: {last['left_open']}"] if last["left_open"] else []))

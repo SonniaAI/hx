@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import contextlib
 from dataclasses import dataclass, field
+from fnmatch import fnmatchcase
 import json
 import os
 from pathlib import Path
 import queue
 import re
+import selectors
 import signal
 import subprocess
 import threading
@@ -27,7 +29,8 @@ from .rules import decide
 from .words import text
 
 LONGEST_DIFF = 70_000
-WRITTEN = [".", ":!*.lock", ":!*.sum", ":!package-lock.json"]  # what a reviewer reads: not the files that tools write
+WRITTEN = ["*.lock", "*.sum", "*package-lock.json", "*npm-shrinkwrap.json", "*pnpm-lock.yaml"]  # by tools. A reviewer hears that they have changed and does not read them
+READ = [".", *(f":!{w}" for w in WRITTEN)]
 STEPS = {"classify": "reading the request", "answer": "looking it up", "explain": "explaining", "names": "collecting names and values", "trials": "trying it out", "join": "joining the parts",
          "work": "working", "review": "second pair of eyes", "complete": "completing", "stay": "working"}
 
@@ -59,11 +62,43 @@ class Outcome:
         if n:
             why = "" if not barred else ", refused by a rule or by you" if barred == n else f", {barred} of them refused by a rule or by you"
             return f"The job is not finished: {n} of {of} requirement{'' if of == 1 else 's'} {'is' if n == 1 else 'are'} not proven{why}."
+        if found := sum(i == "remark" for i, _ in hand["open"]) or len(hand.get("told") or []):
+            return f"The job is not finished: nothing shows how {found} finding{' of the reviewer stands' if found == 1 else 's of the reviewer stand'}."
         if hand["open"]:
             return "The job is not finished: see what was left open."
         if last.get("accepted") is False:
             return "The job is not finished: the last check was not accepted."
         return ""
+
+    @property
+    def _reviewed(self) -> dict[str, Any]:
+        """the last step in which the reviewer was asked"""
+        return next((s for s in reversed(self.steps) if "answered" in s), {})
+
+    @property
+    def unread(self) -> str:
+        """The rules called for a review and got none. A review that a rule has skipped, or for which nobody is set up, is not missing."""
+        last = self._reviewed
+        if not last or last["answered"]:
+            return ""
+        why = f" ({last['why']})" if last.get("why") else ""
+        return f"The reviewer gave no usable answer{why}, so " + ("this change has not been reviewed." if last["step"] == "review" else "nobody has checked this job for missing requirements.")
+
+    @property
+    def unseen(self) -> str:
+        """what of a long change the reviewer has not read"""
+        last = self._reviewed
+        names = last.get("unseen") if last.get("answered") else None
+        return f"This is too long for one review. The reviewer has not read all of it: {', '.join(names[:8])}{' …' if len(names) > 8 else ''}." if names else ""
+
+    @property
+    def unresolved(self) -> str:
+        """findings that count and that nobody has resolved, because the time was up"""
+        last = self._reviewed
+        kept = last.get("kept") if last.get("step") == "review" else None
+        if not kept or any(s.get("step") == "complete" for s in self.steps):
+            return ""
+        return f"The time was up, so {len(kept)} accepted finding{' is' if len(kept) == 1 else 's are'} still open: " + "; ".join(" ".join(last["points"][i]["point"].split()).rstrip(".")[:200] for i in kept) + "."
 
 
 def together(jobs: list[Callable[[], Any]]) -> list[Any]:
@@ -106,25 +141,44 @@ def shell(folder: Path, command: str, seconds: int, stopped: threading.Event | N
     p = subprocess.Popen(["bash", "-c", command], cwd=folder, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
     end = time.monotonic() + seconds
 
-    def kill() -> bytes:
+    def kill() -> None:
         with contextlib.suppress(OSError):
             os.killpg(p.pid, signal.SIGKILL)
-        return p.communicate()[0]
+        p.wait()
+
+    # Drain the pipe while the command runs. communicate() would keep a full
+    # copy of a large build log and another copy when joining the chunks.
+    out = bytearray()
+    keep = stay.OUTPUT_LIMIT + 16  # extra bytes only for a complete UTF-8 boundary
+    assert p.stdout is not None
     try:
-        while True:
-            try:
-                out, code = p.communicate(timeout=max(0.0, min(0.2, end - time.monotonic())))[0], p.returncode
-                break
-            except subprocess.TimeoutExpired:
+        with p.stdout, selectors.DefaultSelector() as selector:
+            selector.register(p.stdout, selectors.EVENT_READ)
+            while True:
                 if stopped and stopped.is_set():
-                    raise Stopped("stopped by you") from None
-                if time.monotonic() >= end:
-                    out, code = kill(), 124
-                    break
+                    raise Stopped("stopped by you")
+                left = end - time.monotonic()
+                if left <= 0:
+                    kill()
+                    return stay.retained(out), 124
+                if not selector.get_map():  # EOF, but the command can still be running
+                    try:
+                        code = p.wait(timeout=min(left, 0.2))
+                        return stay.retained(out), code
+                    except subprocess.TimeoutExpired:
+                        continue
+                if not selector.select(min(left, 0.2)):
+                    continue
+                chunk = os.read(p.stdout.fileno(), 65536)
+                if not chunk:
+                    selector.unregister(p.stdout)
+                    continue
+                out.extend(chunk)
+                if len(out) > keep + 65536:
+                    del out[:-keep]
     except BaseException:  # also Ctrl-C: the command has a session of its own and would go on
         kill()
         raise
-    return out[-400_000:].decode(errors="replace"), code
 
 
 class Coder:
@@ -187,6 +241,9 @@ class Coder:
         self.review_base = state.get("review_base") or self.start
         self.spent = state["spent"]
         self.facts = {tuple(f) for f in state["facts"]} - {("reviewer",)} | ({("reviewer",)} if self.reviewer else set()) | set(more)
+        asked = next((s for s in reversed(self.log) if "answered" in s), None)
+        if asked and not asked["answered"]:  # a review without an answer is still due
+            self.facts.discard(("did", asked["step"]))
         self.again, self.timed = True, False  # when the calls before the break ran is not kept
         if self.end and self.start and self.marks.git.is_dir():
             # No tool could have written these during the break. Do not send them as a diff,
@@ -327,9 +384,9 @@ class Coder:
                 s.update(add(s or NOTHING, used))
                 s["runs"] = s.get("runs", 0) + int(first)
 
-    def _ask(self, engine: Engine, system: str, question: str, effort: str | None = None, seconds: int = 1500) -> dict[str, Any] | None:
-        """one question without tools, answered with a JSON object"""
-        crashed = False
+    def _ask(self, engine: Engine, system: str, question: str, effort: str | None = None, seconds: int = 1500, read: Callable[[dict[str, Any]], Any] = lambda reply: reply) -> Any:
+        """One question without tools, answered with a JSON object. read: what it says, or nothing if it does not answer the question"""
+        crashed, unread, self.silence = False, 0, ""
         for wait in (5, 60, 300, 0):
             try:
                 reply, used = engine.ask(system, question, effort, seconds)
@@ -340,10 +397,19 @@ class Coder:
             self._count(engine, used)
             if reply is not None:
                 try:
-                    return as_json(reply)
+                    got = read(as_json(reply))
                 except ValueError:
-                    continue
+                    got = None
+                if got is not None:
+                    return got
+                unread += 1
+                if unread == 2 and engine is not self.small:  # each further try would cost a whole review
+                    self.silence = "it answered twice, and neither reply could be read"
+                    self.tell(f"{engine.name} gave no usable answer: {self.silence}")
+                    return None
+                continue
             why = " ".join((engine.trouble or "no reason given").split())
+            self.silence = why.removeprefix("fatal: ")[:200]
             if why.startswith("fatal: "):  # somebody is waiting, and trying again does not bring a missing sign-in
                 if engine is self.small:
                     raise Trouble(why.removeprefix("fatal: "), final=True)
@@ -471,26 +537,45 @@ class Coder:
 
     def _diff(self, state: str) -> str:
         """what the models have changed, without the lines around it and without files that tools write"""
-        return self.marks.diff(self.start, state, "-U0", paths=WRITTEN + [f":(exclude,literal){n}" for n in self.theirs])
+        return self.marks.diff(self.start, state, "-U0", paths=READ + [f":(exclude,literal){n}" for n in self.theirs])
+
+    def _shown(self, before: str, after: str, *around: str) -> tuple[str, list[str]]:
+        """A change as the reviewer reads it, and the files that are too long for him. He hears of everything that he does not see: otherwise he takes it for missing. around: how much stands around the lines, the most first"""
+        text, unseen, notes = "", [], []
+        for lines in around:
+            text = self.marks.diff(before, after, lines, paths=READ + [f":(exclude,literal){n}" for n in self.theirs])
+            if len(text) <= LONGEST_DIFF:
+                break
+        else:
+            parts = [p for p in re.split(r"^(?=diff --git )", text, flags=re.M) if p]
+            fits, size = set(), 0
+            for i in sorted(range(len(parts)), key=lambda i: len(parts[i])):
+                size += len(parts[i])
+                if size <= LONGEST_DIFF:
+                    fits.add(i)
+            unseen = [p.partition("\n")[0].rpartition(" b/")[2].rstrip('"') for i, p in enumerate(parts) if i not in fits]
+            text = "".join(parts[i] for i in sorted(fits)) or parts[0][:LONGEST_DIFF]
+            notes.append(f"{'Too long to show here' if fits else 'Too long to show here completely'}, but changed as well: {', '.join(unseen[:40])}{' …' if len(unseen) > 40 else ''}")
+        if tools := [n for _, n in self.marks.changed(before, after) if n not in self.theirs and any(fnmatchcase(n, w) for w in WRITTEN)]:
+            notes.append(f"Also changed, and not shown because tools write these files: {', '.join(tools[:40])}{' …' if len(tools) > 40 else ''}")
+        return f"```diff\n{text}\n```" + "".join(f"\n\n{n}" for n in notes), unseen
 
     def _review(self) -> dict[str, Any]:
         assert self.reviewer is not None
         yours = [f":(exclude,literal){n}" for n in self.theirs]
         diff = self.marks.diff(self.review_base, self.after, paths=[".", *yours])
-        shown = self.marks.diff(self.review_base, self.after, "-W", paths=WRITTEN + yours)
-        if len(shown) > LONGEST_DIFF:
-            shown = self.marks.diff(self.review_base, self.after, "-U12", paths=WRITTEN + yours)[:LONGEST_DIFF]
-        reply = self._ask(self.reviewer, text("reader"), f"# The request\n{self.request}\n\n# The change, with the functions around it\n```diff\n{shown}\n```")
-        points = [p for p in (reply or {}).get("points") or [] if isinstance(p, dict) and p.get("point")][:14]
+        shown, unseen = self._shown(self.review_base, self.after, "-W", "-U12", "-U3")
+        got = self._ask(self.reviewer, text("reader"), f"# The request\n{self.request}\n\n# The change, with the functions around it\n{shown}", read=lambda reply: remarks.read(reply, 14))
+        points, lost = got or ([], 0)
         self.kept = remarks.sort(points, diff, found=self.twins, lines=self.lines)
         self.facts.add(("remarks_that_count", len(self.kept)))
         noticed = remarks.noticed(points, self.kept)
-        if reply is not None:
-            self._found(points, self.kept)
-        return {"answered": reply is not None, "points": points, "kept": [points.index(p) for p in self.kept], "noticed": [points.index(p) for p in noticed]}
+        if got:
+            self._found(points, self.kept, lost)
+        return {"answered": bool(got), "points": points, "kept": [points.index(p) for p in self.kept], "noticed": [points.index(p) for p in noticed]} | ({"lost": lost} if lost else {}) | ({"unseen": unseen} if unseen else {}) | ({} if got else {"why": self.silence})
 
-    def _found(self, points: list[dict[str, Any]], kept: list[dict[str, Any]]) -> None:
-        self.tell("No findings" if not points else f"{len(points)} finding{'s' * (len(points) != 1)}, {len(kept) or 'none'} accepted" + (" · /all shows the rest" if len(kept) < len(points) else ""))
+    def _found(self, points: list[dict[str, Any]], kept: list[dict[str, Any]], lost: int) -> None:
+        self.tell("No findings" if not points else f"{len(points)} finding{'s' * (len(points) != 1)}, {len(kept) or 'none'} accepted" + (f", {lost} more could not be read" if lost else "") + (" · /all shows the rest" if len(kept) < len(points) else ""))
 
     def _complete(self) -> dict[str, Any]:
         told = "\n".join(f"- {p['point']}" + (f" (why: {p['why']})" if p.get("why") else "") for p in self.kept)
@@ -500,14 +585,16 @@ class Coder:
         return {"changed": self.marks.take() != self.after}
 
     def _review_job(self, form: str) -> list[str]:
+        """what still has to be done or shown. A reviewer who gives no usable answer adds nothing to it, and self.answered keeps that"""
         assert self.reviewer is not None
         self.tell("job: second pair of eyes")
-        files = self.marks.diff(self.start, self.marks.take())[:LONGEST_DIFF]
-        reply = self._ask(self.reviewer, text("job_reader"), f"# The task\n{self.request}\n\n# The files as they are\n{files}\n\n# The form\n{form}")
-        self.points = [p for p in (reply or {}).get("points") or [] if isinstance(p, dict) and p.get("point")][:8]
+        files, self.unseen = self._shown(self.start, self.marks.take(), "-U3")
+        got = self._ask(self.reviewer, text("job_reader"), f"# The task\n{self.request}\n\n# The files as they are\n{files}\n\n# The form\n{form}", read=lambda reply: remarks.read(reply, 8))
+        self.answered = bool(got)
+        self.points, lost = got or ([], 0)
         self.counted = remarks.sort(self.points, job=True)
-        if reply is not None:
-            self._found(self.points, self.counted)
+        if got:
+            self._found(self.points, self.counted, lost)
         if self.counted:
             self.tell("job: completing")
         return [f"{p['point']}\n   Do: {p.get('do', '')}" for p in self.counted]
@@ -553,6 +640,8 @@ class Coder:
     def _stay(self) -> dict[str, Any]:
         self.points: list[dict[str, Any]] = []
         self.counted: list[dict[str, Any]] = []
+        self.answered: bool | None = None  # has the reviewer said something? Nothing: he was not asked
+        self.unseen: list[str] = []
         keeper = self.keeper = stay.Keeper(self._check, self.left, self._review_job if self.reviewer else None, self.small.harder, self._refused)
         self._work_on("stay", self._with_note(text("job")) + (f"\n\n{self.note}" if self.note else ""), self._asked(), self._hand_in)
         proof = keeper.proof()
@@ -561,4 +650,4 @@ class Coder:
             self._pause(True)
         if self._own(self.marks.take()):
             self.facts.add(("files.changed",))
-        return {"accepted": keeper.accepted, "hands": keeper.log, "points": self.points, "kept": [i for i, p in enumerate(self.points) if any(p is c for c in self.counted)]}
+        return {"accepted": keeper.accepted, "hands": keeper.log, "points": self.points, "kept": [i for i, p in enumerate(self.points) if any(p is c for c in self.counted)]} | ({} if self.answered is None else {"answered": self.answered}) | ({"why": self.silence} if self.answered is False else {}) | ({"unseen": self.unseen} if self.unseen else {})

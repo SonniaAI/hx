@@ -17,6 +17,7 @@ import functools
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import subprocess
@@ -43,6 +44,19 @@ class Trouble(RuntimeError):
     def __init__(self, text: str, used: Used | None = None, final: bool = False) -> None:
         super().__init__(text)
         self.used, self.final = used or dict(NOTHING), final
+
+
+# What no further attempt changes: a missing sign-in, a quota that is used up, an account or a model that the provider does not serve, a text that its safety check has turned down.
+CLOSED = re.compile(r"\blog ?in\b|\bsign(?:ed)?[ -]?in\b|(?:invalid|incorrect|missing|no) api key|api key (?:not|is|has|was)\b|unauthori[sz]ed|user_blocked|\b(?:http|api error:?|status(?: code)?:?) ?40[1-4]\b|^40[1-4]\b|"
+                    r"\b(?:access|account|organi[sz]ation|token|key)\b[^.;]{0,40}\b(?:restricted|blocked|disabled|suspended|revoked|expired)\b|"
+                    r"quota|usage limit|spend limit|(?<!rate )limit reached|hit your [^.;]{0,40}limit|credit balance|issue with the selected model|"
+                    r"flagged (?:for|as)\b|usage polic|content[ _]policy|prohibited[ _]content|safety (?:classifier|system|reasons)", re.I)
+CROWDED = re.compile(r"not your usage limit|temporarily (?:limiting|overloaded|unavailable)|try again in a (?:moment|minute)|per[ -]min", re.I)
+
+
+def closed(why: str) -> bool:
+    """Does the provider not serve this user, this model or this text? Then asking again is useless, and after a refusal it is not allowed either. A crowded moment passes."""
+    return bool(CLOSED.search(why)) and not CROWDED.search(why)
 
 
 class Stopped(RuntimeError):
@@ -365,7 +379,7 @@ class FreeHand(Engine):
                 self.running.discard(agent)
         used = self._spent(agent, before)
         if status not in ("replied", "done"):
-            raise Trouble(ours(" ".join(str(reply).split())) or status, used, final=status in ("stopped_usage_limit", "stopped_refusal") or "nothing is listening at" in str(reply))
+            raise Trouble(ours(" ".join(str(reply).split())) or status, used, final=status in ("stopped_usage_limit", "stopped_refusal") or "nothing is listening at" in str(reply) or closed(str(reply)))
         return str(reply or ""), used
 
     def _answer(self, system: str, question: str, effort: str, seconds: int) -> tuple[str, Used]:
@@ -535,7 +549,7 @@ class Claude(Program):
         if last.get("is_error") or last.get("subtype") != "success":
             why = " ".join(str(last.get("result") or last.get("subtype") or "").split())[:400]
             why = why.replace("Run --model to pick a different model.", "Choose another one with `hx setup`, or with /model or /reviewer in a conversation.")
-            raise Trouble(f"Claude Code: {why}", used, final=any(x in why.lower() for x in ("login", "log in", "usage limit", "limit reached", "api key", "issue with the selected model")))
+            raise Trouble(f"Claude Code: {why}", used, final=closed(why))
         return str(last.get("result") or ""), used, str(last.get("session_id") or "")
 
     def _answer(self, system: str, question: str, effort: str, seconds: int) -> tuple[str, Used]:
@@ -583,7 +597,7 @@ class Antigravity(Program):
         used = receipt()
         if last.get("error") or not last.get("response"):
             why = " ".join(str(last.get("error") or errors or "no answer").split())[:400]
-            raise Trouble(f"Antigravity: {why}", used, final=any(x in why.lower() for x in ("sign in", "login", "quota")))
+            raise Trouble(f"Antigravity: {why}", used, final=closed(why))
         return str(last["response"]), used, str(last.get("conversation_id") or "")
 
     def _answer(self, system: str, question: str, effort: str, seconds: int) -> tuple[str, Used]:
@@ -637,7 +651,7 @@ class Muse(Program):
         used = receipt()
         if end.get("terminal") != "completed" or not end.get("text"):
             why = " ".join(str(end.get("reason") or end.get("text") or errors or "no answer").split())[-400:]
-            raise Trouble(f"Muse Code: {why}", used, final="quota" in why.lower() or "login" in why.lower())
+            raise Trouble(f"Muse Code: {why}", used, final=closed(why))
         return str(end["text"]), used
 
     def _answer(self, system: str, question: str, effort: str, seconds: int) -> tuple[str, Used]:

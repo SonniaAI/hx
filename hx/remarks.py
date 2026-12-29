@@ -20,6 +20,16 @@ FIELDS = {
 NAME = re.compile(r"[A-Za-z_][\w]*(?:\.[A-Za-z_]\w*)*")
 
 
+def read(reply: dict[str, Any], most: int) -> tuple[list[dict[str, Any]], int] | None:
+    """What a reviewer has said: his remarks, and how many entries could not be read. Nothing: this is no review. Only an empty list says that there is nothing to remark."""
+    given = reply.get("points")
+    if not isinstance(given, list):
+        return None
+    points = [{"point": p} if isinstance(p, str) else p for p in given]
+    points = [p for p in points if isinstance(p, dict) and isinstance(p.get("point"), str) and p["point"].strip()]
+    return (points[:most], len(given) - len(points)) if points or not given else None
+
+
 def _names(text: str) -> set[str]:
     """the names of code in a text"""
     return {n.split(".")[-1] for n in NAME.findall(text) if len(n) > 4 and re.search(r"[_A-Z]|\.", n[1:])}
