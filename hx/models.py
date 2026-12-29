@@ -82,6 +82,7 @@ class Job:
     asks: Callable[..., bool] | None = None  # puts the question of a rule to the user, for a program whose commands are looked at in a process of their own
     session: str = ""  # a conversation of the program that this goes on from; afterwards the one that it was
     ran: Callable[[str, str, bool | None, float | None], None] = lambda *_: None  # hears of every tool call once it is over: tool, arguments, did it succeed (None: not known), seconds
+    pause: Callable[[bool], None] = lambda _: None  # from an engine that waits for it: right before a command (True) and right after it (False)
 
 
 def arguments(given: Any) -> str:
@@ -212,10 +213,12 @@ def _worker() -> Any:
                 args = args | {"timeout_s": int(max(20, min(float(args.get("timeout_s") or 300), 3600, left)))}
             except (TypeError, ValueError):
                 pass  # FreeHand explains what is wrong with it
+            job.pause(True)
             self.code, began = None, time.time()
             try:
                 result = super().tool_bash(args, k)
             finally:
+                job.pause(False)
                 job.ran("bash", command, None if self.code is None else self.code == 0, round(time.time() - began, 1))
             if job.guard and self.code is not None:
                 note = "\n".join(x for x in (note, job.guard.after(command, self.code)) if x)

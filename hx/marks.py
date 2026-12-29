@@ -24,11 +24,11 @@ class Marks:
         """home: where the copies lie"""
         self.folder, self.home, self.git = Path(folder), Path(home), Path(home) / "files.git"
 
-    def _run(self, *arguments: str, seconds: int = 300) -> bytes:
+    def _run(self, *arguments: str, seconds: int = 300, index: Path | None = None, given: bytes = b"") -> bytes:
         argv = ["git", "-c", "safe.directory=*", "-c", "core.autocrlf=false", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.quotePath=false", f"--git-dir={self.git}", f"--work-tree={self.folder}", *arguments]
-        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | ({"GIT_INDEX_FILE": str(index)} if index else {})
         try:
-            done = subprocess.run(argv, cwd=self.folder, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=seconds)
+            done = subprocess.run(argv, cwd=self.folder, env=env, input=given, capture_output=True, timeout=seconds)
         except FileNotFoundError:
             raise NoMark("HX needs git to keep the files as they were.") from None
         except subprocess.TimeoutExpired:
@@ -57,6 +57,21 @@ class Marks:
 
     def diff(self, before: str, after: str, *options: str, paths: list[str] | None = None) -> str:
         return self._run("diff", *options, before, after, "--", *(paths or ["."])).decode(errors="replace")
+
+    def moved(self, state: str, before: str, after: str, names: list[str] | None = None) -> str:
+        """The state with what has changed between two others, in these files or in all. A file in which that does not fit stays as it was in the state."""
+        index = self.home / "moved.index"
+        try:
+            self._run("read-tree", state, index=index)
+            for name in (n for _, n in self.changed(before, after) if names is None or n in names):
+                patch = self._run("diff", "--binary", "--full-index", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", before, after, "--", f":(literal){name}")
+                try:
+                    self._run("apply", "--cached", "--whitespace=nowarn", "-", index=index, given=patch)
+                except NoMark:
+                    continue
+            return self._run("write-tree", index=index).decode().strip()
+        finally:
+            index.unlink(missing_ok=True)
 
     def since(self, state: str, names: list[str]) -> list[str]:
         """which of these files are not as they were then"""

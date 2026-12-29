@@ -98,6 +98,8 @@ class Coder:
         self.marks, self.spent, self.lock = Marks(self.folder, self.home), {}, threading.Lock()
         self.calls: list[tuple[float, float, str]] = []  # began, ended and input of every tool call
         self.timed = True  # is it known of every call when it ran?
+        self.seen = ""  # the files after the last command of an engine that waits for us; empty: not known
+        self.exact = False  # are your changes told apart that way?
         self.local = threading.local()  # what the step of this thread has used
 
     # what comes next
@@ -117,7 +119,7 @@ class Coder:
     def left(self) -> float:
         return self.hours * 3600 - (time.time() - self.began)
 
-    KEPT = ("request", "answer", "start", "after", "end", "report", "parts", "kept", "log", "theirs")
+    KEPT = ("request", "answer", "start", "after", "end", "report", "parts", "kept", "log", "theirs", "beside", "first")
 
     def run(self, request: str, kind: str = "") -> Outcome:
         """kind: question, change or job, if you have said it"""
@@ -126,9 +128,10 @@ class Coder:
         self.kept: list[dict[str, Any]] = []
         self.log: list[dict[str, Any]] = []
         self.theirs: list[str] = []
+        self.beside: list[str] = []
         self.home.mkdir(parents=True, exist_ok=True)
         self.facts: set[Fact] = {f for f, there in ((("reviewer",), self.reviewer is not None), (("request.given", kind), kind), (("folder.versioned",), self._versioned())) if there}
-        self.start = self.marks.take()
+        self.first = self.start = self.seen = self.marks.take()
         return self._steps()
 
     def go_on(self) -> Outcome:
@@ -174,6 +177,8 @@ class Coder:
             raise
         finally:
             try:
+                if self.exact:
+                    self._pause(True)
                 self.end = self.marks.take()
                 self._own(self.end)
                 self._state()
@@ -196,6 +201,22 @@ class Coder:
         except OSError:
             pass
 
+    def _pause(self, begins: bool) -> None:
+        """What has changed between two commands is yours. It becomes a part of the start, so it does not count as a change of the models, even in a file that they change too."""
+        if not self.seen or self.parts:
+            return
+        began = time.time()
+        try:
+            now = self.marks.take()
+            if begins and now != self.seen:
+                self.start, names = self.marks.moved(self.start, self.seen, now), [n for _, n in self.marks.changed(self.seen, now)]
+                self.beside = sorted({*self.beside, *names})
+            self.seen, self.exact = now, True
+        except NoMark:
+            self.seen, self.exact = "", False
+        if time.time() - began > 2:  # a very large folder: this would hold up every command
+            self.seen, self.exact = "", False
+
     def _known(self) -> bool:
         """Is it known when the models have worked on the files? Not every program reports its tool calls, or their times."""
         return self.timed and bool(self.calls)
@@ -211,7 +232,7 @@ class Coder:
     def _own(self, state: str) -> list[tuple[str, str]]:
         """What the models have changed since the start. Files that only you have changed meanwhile stand in self.theirs; one that a command names may have been changed by both and counts as changed by the models."""
         changes = self.marks.changed(self.start, state)
-        self.theirs = sorted(n for _, n in changes if self.parts and n in self.theirs or self._known() and self._outside(n) and not any(Path(n).name in given for *_, given in self.calls))
+        self.theirs = [] if self.exact else sorted(n for _, n in changes if self.parts and n in self.theirs or self._known() and self._outside(n) and not any(Path(n).name in given for *_, given in self.calls))
         return [c for c in changes if c[1] not in self.theirs]
 
     def _versioned(self) -> bool:
@@ -251,7 +272,7 @@ class Coder:
     def _work_on(self, step: str, system: str, question: str, on_reply: Callable[[str], str | None] | None = None) -> str:
         """the small model works with the shell until it is done"""
         try:
-            reply, used = self.small.work(Job(step, system, question, self.home / step, on_reply, self.guard, self.watch, self.left, ran=lambda *x: self._ran(step, *x)))
+            reply, used = self.small.work(Job(step, system, question, self.home / step, on_reply, self.guard, self.watch, self.left, ran=lambda *x: self._ran(step, *x), pause=self._pause))
         except Trouble as exc:
             self._count(self.small, exc.used)
             raise
@@ -294,6 +315,8 @@ class Coder:
 
     def _work(self) -> dict[str, Any]:
         self.answer = self.report = self._work_on("work", self._with_note(text("change")), self._asked())
+        if self.exact:
+            self._pause(True)
         self.after = self.marks.take()
         own = self._own(self.after)
         if own:
@@ -333,10 +356,14 @@ class Coder:
 
     def _check(self, command: str, seconds: int) -> tuple[str, int]:
         """a command with which HX verifies a requirement. It may write files too"""
+        if self.exact:
+            self._pause(True)
         began = time.time()
         try:
             return shell(self.folder, command, seconds)
         finally:
+            if self.exact:
+                self._pause(False)
             with self.lock:
                 self.calls.append((began, time.time(), command))
 
@@ -347,6 +374,8 @@ class Coder:
         self._work_on("stay", self._with_note(text("job")) + (f"\n\n{self.note}" if self.note else ""), self._asked(), keeper.reply)
         proof = keeper.proof()
         self.answer = keeper.said + (f"\n\nChecked by HX:\n{proof}" if proof else "")
+        if self.exact:
+            self._pause(True)
         if self._own(self.marks.take()):
             self.facts.add(("files.changed",))
         return {"accepted": keeper.accepted, "hands": keeper.log, "points": self.points, "kept": [i for i, p in enumerate(self.points) if any(p is c for c in self.counted)]}

@@ -128,6 +128,27 @@ class Conversation(Interface):
         self.assertEqual((self.project / "a.py").read_text(), "x = 1\n")
         self.assertTrue(self.app.talk.past()[-1]["undone"])
 
+    def test_undo_keeps_what_you_changed_during_the_request(self):
+        reviewer = Fake(self.project, [json.dumps({"points": [remark("negative numbers", 4)]})], name="strong")
+        ask, file = reviewer.ask, self.project / "a.py"
+
+        def while_you_type(*a, **k):
+            file.write_text(file.read_text() + "\n" * 9 + "yours = 1\n")
+            (self.project / "draft.txt").write_text("a draft\n")
+            return ask(*a, **k)
+
+        reviewer.ask = while_you_type
+        file.write_text("x = 1\n" + "\n" * 9 + "z = 1\n")
+        self.open(CHANGE, {"bash": "sed -i.bak 's/x = 1/x = 2/' a.py; rm a.py.bak"}, "Made it two.", {"bash": "sed -i.bak 's/x = 2/x = 3/' a.py; rm a.py.bak"}, "Also negative ones.", reviewer=reviewer)
+        said = self.say("Please make x two in the file a.py")
+        self.assertIn("Changed: a.py.", said)
+        with mock.patch.object(self.app, "select", lambda *a, **k: 1):
+            said = self.say("/undo")
+        self.assertIn("Your own changes are kept: a.py, draft.txt", said)
+        self.assertEqual(file.read_text(), "x = 1\n" + "\n" * 9 + "z = 1\n" + "\n" * 9 + "yours = 1\n")
+        self.assertEqual((self.project / "draft.txt").read_text(), "a draft\n")
+        self.assertTrue(self.app.talk.past()[-1]["undone"])
+
     def test_a_stopped_turn_has_an_end(self):
         """else the library takes it for one that still runs, and no other conversation in this folder can undo"""
         from freehand.runtime.agent import Cancelled

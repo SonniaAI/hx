@@ -105,6 +105,7 @@ class Steps(Case):
 
     def test_what_you_change_during_a_change_is_not_a_change_of_hx(self):
         def act(job):
+            job.pause = lambda _: None  # an engine that does not wait for HX
             bash(job, "echo 'x = 2' > a.py")
             time.sleep(0.7)
             (self.project / "yours.txt").write_text("a private draft\n")
@@ -126,6 +127,35 @@ class Steps(Case):
         p, _ = self.session(Fake(self.project, [QUESTION], part), tell=told.append).ask("How does it work?")
         self.assertTrue((self.project / "trials.txt").exists())
         self.assertIn("left as they are: explain.txt, names.txt, trials.txt", "\n".join(told))
+
+    def test_your_function_in_a_file_that_hx_changes_too(self):
+        (self.project / "a.py").write_text("x = 1\n" + "\n" * 9 + "def f():\n    pass\n")
+        def act(job):
+            bash(job, "sed -i.bak 's/x = 1/x = 2/' a.py; rm a.py.bak")
+            with open(self.project / "a.py", "a") as out:
+                out.write("\n\ndef yours():\n    return 42\n")
+            bash(job, "sed -i.bak 's/x = 2/x = 3/' a.py; rm a.py.bak")
+            (self.project / "yours.txt").write_text("a private draft\n")
+            return "done"
+        reviewer = Fake(self.project, ['{"points": []}'], name="strong")
+        s = self.session(Fake(self.project, [CHANGE], [act]), reviewer)
+        p, _ = s.ask("Make x larger")
+        self.assertEqual(p["files"], ["a.py"])
+        self.assertIn("+x = 3", reviewer.asked[0][1])
+        self.assertNotIn("+def yours", reviewer.asked[0][1])
+        self.assertNotIn("yours", (p.at / "change.diff").read_text())
+        self.assertEqual(s.undo()[0], ["a.py"])
+        self.assertTrue((self.project / "a.py").read_text().startswith("x = 1\n"))
+        self.assertIn("def yours", (self.project / "a.py").read_text())
+
+    def test_your_change_of_the_same_line_does_not_stop_the_request(self):
+        def act(job):
+            bash(job, "echo 'x = 2' > a.py")
+            (self.project / "a.py").write_text("x = 7\n")
+            bash(job, "cat a.py")
+            return "done"
+        p, _ = self.session(Fake(self.project, [CHANGE], [act])).ask("x")
+        self.assertEqual(p["files"], ["a.py"])
 
     def test_only_your_change_during_a_request_needs_no_review(self):
         def act(job):

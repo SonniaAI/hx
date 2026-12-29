@@ -6,16 +6,18 @@ open conversation, the others in the background.
 """
 from __future__ import annotations
 
+import contextlib
 import inspect
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import threading
 import time
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 from freehand import session as fh, ui
 from freehand.runtime.agent import Agent, Cancelled
@@ -863,10 +865,41 @@ class Terminal(ui.Interactive):
             self.forget_inputs()
             self.start_over()
 
+    @contextlib.contextmanager
+    def yours_kept(self) -> Iterator[None]:
+        """/undo restores whole files. What you have changed in them during the request is put back afterwards."""
+        for p in map(Past, reversed(self.talk.here)):
+            s = p.state()
+            names = [*(s.get("theirs") or []), *(s.get("beside") or [])]
+            if names and (m := p.marks(self.cwd)):
+                break
+        else:
+            yield
+            return
+        shown = f"{', '.join(names[:8])}{' …' if len(names) > 8 else ''}"
+        self.say(f"You changed files yourself during the request: {shown}. /undo lists them too, but your changes are kept.", "warn")
+        marks, start, end = m
+        before = marks.take()
+        for n in names:
+            if (self.cwd / n).is_file():
+                (p.at / "yours" / n).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(self.cwd / n, p.at / "yours" / n)
+        yield
+        after = marks.take()
+        gone = [n for _, n in marks.changed(before, after) if n in names]
+        if not gone:
+            return
+        wanted = marks.moved(after, s["first"], start, [n for n in gone if n in s["beside"]]) if s.get("beside") else after
+        wanted = marks.moved(wanted, start, end, [n for n in gone if n in s["theirs"]])
+        kept = marks.put_back(wanted, marks.changed(wanted, after))
+        if kept:
+            self.say(f"Your own changes are kept: {', '.join(kept)}")
+        if lost := [n for n in gone if n not in kept]:
+            self.say(f"Your changes do not fit into the restored files: {', '.join(lost)}. The files from before /undo are in {p.at / 'yours'}", "warn")
+
     def undo(self) -> None:
-        if self.talk.here and (yours := Past(self.talk.here[-1]).state().get("theirs")):
-            self.say(f"Not changed by HX, but changed during the last request: {', '.join(yours[:8])}{' …' if len(yours) > 8 else ''}. /undo restores every file in its list, including these.", "warn")
-        super().undo()
+        with self.yours_kept():
+            super().undo()
         for p in map(Past, reversed(self.talk.here)):
             if p["files"] and not p["undone"]:
                 if (m := p.marks(self.cwd)) and not m[0].since(m[1], p["files"]):
