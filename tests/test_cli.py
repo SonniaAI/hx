@@ -65,7 +65,7 @@ class Cli(Case):
             code, _, err = self.hx("--folder", str(self.project), "x")
         self.assertEqual(code, 2)
         self.assertIn("no answer in this test", err)
-        self.assertIn("--resume", err)
+        self.assertIn("`hx -p --resume` continues", err, "without -p it lists the conversations")
 
     def test_blank_input_does_not_choose_a_provider(self):
         with mock.patch.object(cli, "someone_there", return_value=True), mock.patch.object(cli, "ready", return_value=True), \

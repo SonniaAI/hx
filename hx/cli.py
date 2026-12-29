@@ -284,12 +284,12 @@ def cmd_request(a: argparse.Namespace) -> int:
                 return session.talk(talk, tell, lambda: rules_text("", colourful()), plan)
             got = talk.resume() if resume else talk.ask(text, a.kind, a.more)
         except KeyboardInterrupt:
-            tell("\nInterrupted. `hx --undo` reverts the changes made so far, `hx --resume` continues.")
+            tell("\nInterrupted. `hx --undo` reverts the changes made so far, `hx -p --resume` continues.")
             return 130
         except (Trouble, Stopped, RuntimeError) as exc:
             last = (talk.past() or [None])[-1]
             raise Wrong(f"{exc}\n" + (f"The changes made so far are in the folder: {', '.join(last['files'][:12])}. `hx --undo` reverts them." if last and last["files"] else "Nothing was changed.")
-                        + " `hx --resume` continues from the last completed step.") from None
+                        + " `hx -p --resume` continues from the last completed step.") from None
         finally:
             for t in waiting:
                 t.join(timeout=8)
