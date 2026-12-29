@@ -678,10 +678,14 @@ def cmd_privacy(a: argparse.Namespace) -> int:
 def cmd_logout(a: argparse.Namespace) -> int:
     if a.words and a.words[0] not in ("hx", "sonnia"):
         return library("logout", *([] if a.words[0] == "chatgpt" else [a.words[0]]))
+    connected = bool(account.mine().get("key"))
     try:
         account.disconnect()
     except account.AccountError as exc:
         tell(f"The key could not be revoked on the server; revoke it at {account.address()}/app/. {exc}")
+    if not connected:
+        print("This machine was not connected to an account, so nothing has changed. To remove a model sign-in: hx logout chatgpt | openai | anthropic")
+        return 0
     print("This machine is disconnected from your account. Your own rules are no longer in force here; the coding pack still is.")
     return 0
 

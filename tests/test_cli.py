@@ -90,6 +90,12 @@ class Cli(Case):
         self.hx("setup", "--small", "my-model", "--small-provider", "openai-chat", "--small-base", "http://localhost:8000/v1", "--small-key-env", "MY_KEY")
         self.assertEqual(Setup.read().small.options, {"provider": "openai-chat", "api_base": "http://localhost:8000/v1", "api_key_env": "MY_KEY"})
 
+    def test_logout_without_an_account(self):
+        code, out, _ = self.hx("logout")
+        self.assertEqual(code, 0)
+        self.assertIn("was not connected", out)
+        self.assertNotIn("is disconnected from your account", out)
+
     def test_the_rules_can_be_read(self):
         _, out, _ = self.hx("rules")
         self.assertIn("## Pushing\nAsk before running `git push`,\n  because this publishes commits to a remote repository.\n", out)
