@@ -30,6 +30,19 @@ VALUES = {
     "cargo": {"--manifest-path", "-C"},
 }
 
+# other spellings of an option: rules know both
+SAME = {
+    "rm": (("-r", "-R", "--recursive"), ("-f", "--force")),
+    "git push": (("-f", "--force"), ("-d", "--delete"), ("-n", "--dry-run")),
+    "git clean": (("-f", "--force"), ("-n", "--dry-run")),
+    "git branch": (("-d", "--delete"), ("-f", "--force"), ("-m", "--move")),
+    "git commit": (("-n", "--no-verify"), ("-a", "--all")),
+    "git checkout": (("-f", "--force"),),
+    "git switch": (("-f", "--force", "--discard-changes"),),
+    "git restore": (("-S", "--staged"), ("-W", "--worktree")),
+}
+OFF = {"false", "none", "no", "0", "off"}  # --dry-run=none is no dry run
+
 
 @dataclass
 class Simple:
@@ -281,13 +294,19 @@ def read(command: str, folder: Path | str = ".", depth: int = 0, at: tuple[str, 
                 elif w == "--" and open_ and program not in ("npm", "pnpm", "yarn"):  # behind it nothing is an option any more; npm hands on what follows
                     open_ = False
                 elif w.startswith("-") and len(w) > 1 and open_:
-                    options.append(w.split("=", 1)[0])
+                    options += [w.split("=", 1)[0]] * (w.partition("=")[2].lower() not in OFF)
                     if re.fullmatch(r"-[A-Za-z]{2,5}" if program not in ("rm", "git") else r"-[A-Za-z]{2,}", w):  # -rf is -r and -f; others have words behind one dash, such as -delete
                         options += [f"-{x}" for x in w[1:]]
                     skip = "=" not in w and len(plain) == 1 and w in VALUES.get(program, ())
                 else:
                     plain.append(w if open_ or not w.startswith("-") else f"-- {w}")
             options = [o for i, o in enumerate(dict.fromkeys(options)) if not (o.startswith("--") and "--no-" + o[2:] in options[i + 1 :])]  # --dry-run --no-dry-run
+            verb = " ".join(plain[:2]) if program == "git" else program
+            if verb == "git push":  # +main is a push by force, :main deletes
+                options += [o for w in plain[2:] for sign, o in (("+", "--force"), (":", "--delete")) if w.startswith(sign) and len(w) > 1]
+            options += [o for group in SAME.get(verb, ()) if set(group) & set(options) for o in group if o not in options]
+            if verb == "git branch" and {"--delete", "--force"} <= set(options):
+                options.append("-D")
             here = tuple(_moved(["cd", words[i + 1]], a, base) or a for a in at for i in [words.index("-C")]) if program == "git" and "-C" in words[1:-1] else at
             files = [n for w in plain[1:] for a in here for n in _names(w, base, a)]
             r.runs += [" ".join(plain[:n]) for n in range(1, min(len(plain), 8) + 1)]
