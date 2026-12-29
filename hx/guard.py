@@ -207,6 +207,8 @@ class Guard:
                 told.append(f"HX reverted {name}. {why}")
         if back:
             self.marks.put_back(s["tree"], back, keep=self.home / "put-back")
+            if any(sort != "D" for sort, _ in back):  # the change may have been yours, made in an editor at the same time
+                self.tell(f"The reverted contents of {', '.join(name for sort, name in back if sort != 'D')[:200]} are kept in {self.home / 'put-back'}")
             now = self.marks.take()
         kept = [name for change in changes if change not in back for name in change[1:]]
         if kept:

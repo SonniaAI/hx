@@ -68,6 +68,17 @@ class Guarding(Case):
         self.assertIn("migrations/1.sql", g.after("mkdir ..", 0))
         self.assertEqual(old.read_text(), "create table a;\n")
 
+    def test_what_was_put_back_is_kept_and_you_hear_where(self):
+        g, heard = self.guard({"mine": program(OLD)}), []
+        g.tell = heard.append
+        old = self.project / "migrations" / "1.sql"
+        for text in ("written by you\n", "written by the agent\n"):
+            old.write_text(text)
+            g.after("python change.py", 0)
+        kept = self.root / "request" / "put-back" / "migrations"
+        self.assertEqual({p.read_text() for p in kept.iterdir()}, {"written by you\n", "written by the agent\n"})
+        self.assertIn(str(kept.parent), "\n".join(heard))
+
     def test_line_endings_come_back_as_they_were(self):
         (self.project / ".gitattributes").write_text("* text=auto\n")
         old = self.project / "migrations" / "1.sql"

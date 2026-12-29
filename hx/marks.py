@@ -103,7 +103,10 @@ class Marks:
             if keep and path.is_file() and not path.is_symlink():
                 with contextlib.suppress(FileExistsError, NotADirectoryError):  # a file and a folder of one name, one after the other
                     (keep / name).parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(path, keep / name)
+                    n, to = 1, keep / name
+                    while to.exists():  # an earlier copy may hold what you have written
+                        n, to = n + 1, keep / f"{name}.{n + 1}"
+                    shutil.copy2(path, to)
         for sort, name in sorted(changes, key=lambda c: c[0] != "A"):  # what is new goes first, it can stand where an old file has to be
             if sort == "A":
                 with contextlib.suppress(FileNotFoundError, NotADirectoryError):
