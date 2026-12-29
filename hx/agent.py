@@ -100,6 +100,7 @@ class Coder:
         self.timed = True  # is it known of every call when it ran?
         self.seen = ""  # the files after the last command of an engine that waits for us; empty: not known
         self.exact = False  # are your changes told apart that way?
+        self.untold: list[str] = []  # files that you have changed and the model has not heard of
         self.local = threading.local()  # what the step of this thread has used
 
     # what comes next
@@ -201,6 +202,14 @@ class Coder:
         except OSError:
             pass
 
+    def _around(self, begins: bool) -> str:
+        """The same for a command of a model, which hears with its result what you have changed. Otherwise it takes your lines for a mistake of its own and removes them."""
+        self._pause(begins)
+        if not begins or not self.untold:
+            return ""
+        names, self.untold = self.untold, []
+        return f"The user has edited these files while you work: {', '.join(names[:20])}{' …' if len(names) > 20 else ''}. Lines there that you did not write are the user's: keep them."
+
     def _pause(self, begins: bool) -> None:
         """What has changed between two commands is yours. It becomes a part of the start, so it does not count as a change of the models, even in a file that they change too."""
         if not self.seen or self.parts:
@@ -211,6 +220,7 @@ class Coder:
             if begins and now != self.seen:
                 self.start, names = self.marks.moved(self.start, self.seen, now), [n for _, n in self.marks.changed(self.seen, now)]
                 self.beside = sorted({*self.beside, *names})
+                self.untold = sorted({*self.untold, *names})
             self.seen, self.exact = now, True
         except NoMark:
             self.seen, self.exact = "", False
@@ -272,7 +282,7 @@ class Coder:
     def _work_on(self, step: str, system: str, question: str, on_reply: Callable[[str], str | None] | None = None) -> str:
         """the small model works with the shell until it is done"""
         try:
-            reply, used = self.small.work(Job(step, system, question, self.home / step, on_reply, self.guard, self.watch, self.left, ran=lambda *x: self._ran(step, *x), pause=self._pause))
+            reply, used = self.small.work(Job(step, system, question, self.home / step, on_reply, self.guard, self.watch, self.left, ran=lambda *x: self._ran(step, *x), pause=self._around))
         except Trouble as exc:
             self._count(self.small, exc.used)
             raise

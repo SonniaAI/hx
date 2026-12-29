@@ -148,6 +148,16 @@ class Steps(Case):
         self.assertTrue((self.project / "a.py").read_text().startswith("x = 1\n"))
         self.assertIn("def yours", (self.project / "a.py").read_text())
 
+    def test_the_model_hears_once_what_you_have_changed(self):
+        heard = []
+        def act(job):
+            heard.append(bash(job, "echo 'x = 2' > a.py"))
+            (self.project / "yours.txt").write_text("a draft\n")
+            heard.extend(bash(job, c) for c in ("git status --short", "cat a.py"))
+            return "done"
+        self.session(Fake(self.project, [CHANGE], [act])).ask("x")
+        self.assertEqual(["edited these files while you work: yours.txt." in x for x in heard], [False, True, False])
+
     def test_your_change_of_the_same_line_does_not_stop_the_request(self):
         def act(job):
             bash(job, "echo 'x = 2' > a.py")
