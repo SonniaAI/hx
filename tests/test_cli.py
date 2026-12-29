@@ -65,6 +65,21 @@ class Cli(Case):
         self.assertEqual(self.hx("--folder", str(self.project), "--bad", "too many comments")[0], 0)
         self.assertIn("too many comments", (self.project / ".hx/requests/notes.txt").read_text())
 
+    def test_undo_reports_a_change_through_a_link(self):
+        other = self.root / "not-in-the-project"
+        other.write_text("one")
+        (self.project / "config.ini").symlink_to(other)
+        with self.models(Fake(self.project, [CHANGE], [lambda job: bash(job, "echo two > config.ini; echo two > a.py") or "Done."])):
+            code, out, err = self.hx("-p", "--folder", str(self.project), "Update both")
+        self.assertEqual((code, out), (0, "Done.\n"), err)
+        self.assertIn("config.ini", err)
+        self.assertNotIn(other.name, err)
+        code, out, err = self.hx("--folder", str(self.project), "--undo")
+        self.assertEqual((code, out), (0, "Put back: a.py\n"))
+        self.assertIn("config.ini", err)
+        self.assertIn("outside the project", err)
+        self.assertEqual(other.read_text(), "two\n")
+
     def test_a_commit_that_was_asked_for(self):
         def commits(job):
             bash(job, "echo 'x = 2' > a.py && git -c user.name=t -c user.email=t@e commit -qam two")

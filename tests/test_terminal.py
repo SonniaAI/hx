@@ -132,6 +132,56 @@ class Conversation(Interface):
         self.assertEqual((self.project / "a.py").read_text(), "x = 1\n")
         self.assertTrue(self.app.talk.past()[-1]["undone"])
 
+    def test_undo_reports_a_change_through_a_link(self):
+        other = self.root / "not-in-the-project"
+        other.write_text("one")
+        (self.project / "config.ini").symlink_to(other)
+        app = self.open(CHANGE, {"bash": "echo two > config.ini; echo two > a.py"}, "Done.")
+        said = self.say("Please update both files")
+        self.assertIn("Changed: a.py", said)
+        self.assertIn("config.ini", said)
+        self.assertIn("outside the project", " ".join(said.split()))
+        with mock.patch.object(app, "select", lambda *a, **k: 1):
+            said = self.say("/undo")
+        self.assertIn("config.ini", said)
+        self.assertEqual((self.project / "a.py").read_text(), "x = 1\n")
+        self.assertEqual(other.read_text(), "two\n")
+
+    def test_only_a_link_changed_in_the_last_turn(self):
+        other = self.root / "not-in-the-project"
+        other.write_text("one")
+        (self.project / "config.ini").symlink_to(other)
+        app = self.open(CHANGE, EDIT, "Edited a.py.", {"bash": "echo two > config.ini"}, "Done.")
+        self.say("Please make x two in the file a.py")
+        self.assertIn("config.ini", self.say("Update config.ini too"))
+        with mock.patch.object(app, "select", lambda *a, **k: 1):
+            said = self.say("/undo")
+        self.assertIn("outside the project", " ".join(said.split()))
+        self.assertEqual((self.project / "a.py").read_text(), "x = 2\n")
+        self.assertEqual(other.read_text(), "two\n")
+        # The external-only turn is no longer the one being undone.
+        with mock.patch.object(app, "select", lambda *a, **k: 1):
+            earlier = self.say("/undo")
+        self.assertNotIn("config.ini", earlier)
+        self.assertEqual((self.project / "a.py").read_text(), "x = 1\n")
+
+    def test_comparing_a_backup_after_undo_does_not_open_a_restored_link(self):
+        other = self.root / "not-in-the-project"
+        other.write_text("one\n")
+        link = self.project / "config.ini"
+        link.symlink_to(other)
+        app = self.open(CHANGE, {"bash": "rm config.ini; echo one > config.ini"}, "Replaced config.ini.")
+        self.say("Please replace config.ini with a local copy")
+        self.assertFalse(link.is_symlink())
+        compare = terminal.filecmp.cmp
+        def check(a, b, **kwargs):
+            self.assertNotIn(other, (a.resolve(), b.resolve()), "do not compare against a target outside the project")
+            return compare(a, b, **kwargs)
+        with mock.patch.object(app, "select", lambda *a, **k: 1), mock.patch.object(terminal.filecmp, "cmp", check):
+            self.say("/undo")
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(other.read_text(), "one\n")
+
     def test_a_new_file_that_the_answer_does_not_name(self):
         app = self.open(CHANGE, {"bash": "echo 'x = 2' > a.py; echo 1 > dump.rdb"}, "Made it two.", {"bash": "rm dump.rdb"}, "Made it two. The dump is gone.")
         shown = self.say("Please make x two in the file a.py")

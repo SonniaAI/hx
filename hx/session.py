@@ -78,6 +78,13 @@ class Past:
         s, m = self.state(), Marks(folder, self.at)
         return (m, s["start"], s["end"]) if s.get("start") and s.get("end") and m.git.is_dir() else None
 
+    def outside_notice(self) -> str:
+        names = self["outside_links"] or []
+        if not names:
+            return ""
+        links = ", ".join(n if n.isprintable() else repr(n) for n in names[:8]) + (" …" if len(names) > 8 else "")
+        return f"Files changed outside the project through these links: {links}. Undo cannot restore those files."
+
     def everything(self) -> str:
         """the whole answer, and what the reviewer said that the rules did not accept"""
         text = (self.at / "answer.md").read_text(encoding="utf-8")
@@ -189,7 +196,11 @@ class Session:
         finally:
             models = {name: m.name + (f":{m.effort}" if m.effort else "") for name, m in (("small", self.small), ("reviewer", self.reviewer)) if m}
             p.put(models=models, status=status, minutes=spent + (time.time() - began) / 60, dollars=dollars(coder.spent), committed=bool(p["head"]) and self._head() != p["head"])
+            if coder.outside_links:
+                p.put(outside_links=sorted(coder.outside_links.union(p["outside_links"] or [])))
             self._changes(p)
+            if status != "done" and (notice := p.outside_notice()):
+                self.tell(notice)
             for old in self.past()[:-KEEP]:
                 shutil.rmtree(old.at / "files.git", ignore_errors=True)
             self.over(p, coder)
@@ -219,6 +230,10 @@ class Session:
     def undo(self, force: bool = False) -> tuple[list[str], list[str]]:
         """Puts the files of the last request that changed something back: (files put back, files that somebody has changed since). With the latter nothing is done, unless force."""
         for p in reversed(self.past()):
+            if not p["undone"] and (notice := p.outside_notice()):
+                if not p["files"]:
+                    raise NoMark(f"{notice} No project files to restore for this request. Earlier edits were left alone.")
+                self.tell(notice)
             if p["files"] and not p["undone"]:
                 if not (m := p.marks(self.folder)):
                     raise NoMark(f"The state before the last change ({', '.join(p['files'][:12])}) is no longer stored, so HX cannot revert it. Nothing was changed.")
@@ -294,6 +309,8 @@ def report(p: Past, done: Outcome, plan: str = "") -> list[str]:
     out = []
     if p["files"]:
         out.append(f"Changed: {', '.join(p['files'][:12])}{' …' if len(p['files']) > 12 else ''}. " + ("Committed during this request." if p["committed"] else "Nothing is committed."))
+    if notice := p.outside_notice():
+        out.append(notice)
     if any(s.get("step") == "review" and not s.get("answered") for s in done.steps):
         out.append("The reviewer did not answer, so this change has not been reviewed.")
     if done.noticed:

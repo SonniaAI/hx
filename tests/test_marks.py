@@ -24,6 +24,45 @@ class Undo(Case):
         self.assertEqual(self.there_and_back(lambda: (self.project / ".gitignore").write_text("build/\n")), [".gitignore"])
         self.assertEqual(((self.project / ".env").read_text(), (self.project / "secret" / "k").read_text()), ("KEY=1\n", "1"))
 
+    def test_a_new_file_in_an_empty_directory_is_not_an_old_ignored_file(self):
+        (self.project / "lib").mkdir()
+        self.assertEqual(self.there_and_back(lambda: (self.project / "lib/added.txt").write_text("new")), ["lib/added.txt"])
+        self.assertFalse((self.project / "lib/added.txt").exists())
+
+    def test_mixed_directory_keeps_only_the_ignored_paths_out_of_undo(self):
+        folder = self.project / "a folder"
+        (folder / "generated").mkdir(parents=True)
+        (folder / "generated/old").write_text("user data")
+        (folder / "local.cfg").write_text("user settings")
+        ignore = self.project / ".gitignore"
+        ignore.write_text("local.cfg\ngenerated/\n")
+
+        def edit():
+            ignore.write_text("")
+            (folder / "new.py").write_text("new code")
+
+        self.assertEqual(self.there_and_back(edit), [".gitignore", "a folder/new.py"])
+        self.assertFalse((folder / "new.py").exists())
+        self.assertEqual((folder / "local.cfg").read_text(), "user settings")
+        self.assertEqual((folder / "generated/old").read_text(), "user data")
+
+    def test_unreadable_sibling_does_not_hide_a_new_file(self):
+        folder = self.project / "lib"
+        folder.mkdir()
+        old = folder / "private"
+        old.write_text("old")
+        old.chmod(0)
+        if os.access(old, os.R_OK):
+            self.skipTest("root can read everything")
+
+        def edit():
+            old.chmod(0o600)
+            (folder / "new.py").write_text("new code")
+
+        self.assertEqual(self.there_and_back(edit), ["lib/new.py"])
+        self.assertEqual(old.read_text(), "old")
+        self.assertFalse((folder / "new.py").exists())
+
     def test_line_ends_come_back_as_they_were(self):
         (self.project / ".gitattributes").write_text("* text=auto\n*.bat text eol=crlf\n")
         (self.project / "a.txt").write_bytes(b"a\r\nb\r\n")

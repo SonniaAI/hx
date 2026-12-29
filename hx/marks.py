@@ -24,10 +24,24 @@ class NoMark(RuntimeError):
     """The state of the folder could not be kept."""
 
 
+def link_above(folder: Path, name: str) -> Path | None:
+    """Never follow a replacement directory link while copying or reverting a child."""
+    rel = Path(name)
+    if rel.is_absolute() or ".." in rel.parts:
+        raise NoMark("Cannot restore a path outside the project.")
+    parent = folder
+    for part in rel.parts[:-1]:
+        parent /= part
+        if parent.is_symlink():
+            return parent
+    return None
+
+
 class Marks:
     def __init__(self, folder: Path, home: Path) -> None:
         """home: where the copies lie"""
         self.folder, self.home, self.git = Path(folder), Path(home), Path(home) / "files.git"
+        self.links: set[str] = set()  # project paths, never their targets
         self.unborn: list[bytes] = []  # repositories inside without a commit, at the last `git add`
 
     def _run(self, *arguments: str, seconds: int = 300, index: Path | None = None, given: bytes = b"") -> bytes:
@@ -67,14 +81,20 @@ class Marks:
             raise NoMark("git gave no name for this state.")
         if first:
             (self.git / "info" / "first").write_text(name, encoding="utf-8")
-            (self.git / "info" / "unseen").write_bytes(self._run("ls-files", "-z", "--others", "--directory"))
+            # Keep the original omissions, not their enclosing folders: tomorrow's
+            # source file can be the first non-ignored file in an old folder.
+            rows = self._run("status", "--porcelain=v1", "-z", "--no-renames", "--ignored=matching", "--untracked-files=all")
+            unseen = [r[3:] for r in rows.split(b"\0") if r.startswith((b"!! ", b"?? "))]  # ignored or unreadable
+            (self.git / "info" / "unseen").write_bytes(b"\0".join(unseen))
         return name
 
     def _look_inside(self) -> None:
         """Of a submodule, or another repository inside the folder, git keeps only the name of its commit. With an entry below it in the index, git reads its files like all others."""
         before: list[bytes] = []
         while True:
-            links = [e.split(b"\t", 1)[1] for e in self._run("ls-files", "-s", "-z").split(b"\0") if e.startswith(b"160000 ")]
+            entries = self._run("ls-files", "-s", "-z").split(b"\0")
+            self.links = {os.fsdecode(e.split(b"\t", 1)[1]) for e in entries if e.startswith(b"120000 ")}
+            links = [e.split(b"\t", 1)[1] for e in entries if e.startswith(b"160000 ")]
             inside = sorted({*links, *self.unborn})
             if not inside:
                 return
@@ -142,12 +162,16 @@ class Marks:
 
     def _copy(self, name: str, keep: Path) -> None:
         """An earlier copy may hold what you have written, and be the only one of it: it is never replaced."""
+        if keep.is_symlink() or link_above(keep, name):
+            raise NoMark(f"Cannot back up {name} through a symbolic link.")
         path, to, n = self.folder / name, keep / name, 1
         try:
             to.parent.mkdir(parents=True, exist_ok=True)
         except (FileExistsError, NotADirectoryError):  # a file and a folder of one name, one after the other
             return self._copy(name, keep / ".more")
-        while to.exists() and not (to.is_file() and filecmp.cmp(path, to, shallow=False)):
+        while to.is_symlink() or to.exists():
+            if not to.is_symlink() and to.is_file() and filecmp.cmp(path, to, shallow=False):
+                return
             n += 1
             to = keep / f"{name}.{n}"
         shutil.copy2(path, to)
@@ -157,13 +181,19 @@ class Marks:
         added = {str(self.folder / name) for sort, name in changes if sort == "A"}
         for sort, name in changes:  # git would delete such a folder with all that is in it
             path = self.folder / name
-            if sort != "A" and path.is_dir() and not path.is_symlink() and not (path / ".git").exists():
+            if parent := link_above(self.folder, name):
+                if sort != "A" and str(parent) in added:
+                    continue  # the added link itself will be removed before restoring any children
+                raise NoMark(f"Cannot restore {name}: {parent.relative_to(self.folder)} is a symbolic link now. Nothing was put back.")
+            if sort != "A" and not path.is_symlink() and path.is_dir() and not (path / ".git").exists():
                 if other := next((f for at, _, files in os.walk(path) for f in (os.path.join(at, x) for x in files) if f not in added), ""):
                     raise NoMark(f"{name} is a folder now and contains {other}. Nothing was put back. Move that file first.")
         for sort, name in sorted(changes, key=lambda c: c[0] != "A"):  # what is new goes first, it can stand where an old file has to be
             path = self.folder / name
+            if link_above(self.folder, name):
+                raise NoMark(f"Stopped restoring {name}: its folder became a symbolic link.")
             mode = 0
-            if path.is_file() and not path.is_symlink():
+            if not path.is_symlink() and path.is_file():
                 mode = path.stat().st_mode
                 if keep:
                     self._copy(name, keep)
@@ -172,7 +202,7 @@ class Marks:
                     path.unlink()
                 continue
             self._run("--literal-pathspecs", "checkout", "-q", state, "--", name)
-            if mode and path.is_file() and not path.is_symlink():  # git knows only whether a file can be executed
+            if mode and not path.is_symlink() and path.is_file():  # git knows only whether a file can be executed
                 path.chmod(mode & 0o666 | ((mode & 0o444) >> 2 if path.stat().st_mode & 0o100 else 0))
         return [name for _, name in changes]
 

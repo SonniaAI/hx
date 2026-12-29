@@ -18,7 +18,7 @@ import threading
 import time
 from typing import Any, Callable
 
-from . import join, remarks, stay, twins
+from . import join, linked, remarks, stay, twins
 from .engine import Fact
 from .guard import ANYWAY, Guard
 from .marks import Marks, NoMark
@@ -137,6 +137,7 @@ class Coder:
         self.tell, self.watch, self.stopped = tell or (lambda _: None), watch or (lambda *_: None), threading.Event()
         self.marks, self.spent, self.lock = Marks(self.folder, self.home), {}, threading.Lock()
         self.calls: list[tuple[float, float, str]] = []  # began, ended and input of every tool call
+        self.outside_links: set[str] = set()  # local link names, not part of a diff
         self.timed = True  # is it known of every call when it ran?
         self.review_base = ""  # the original draft's baseline, independent of subsequent edits
         self.seen = ""  # the files after the last command of an engine that waits for us; empty: not known
@@ -253,9 +254,23 @@ class Coder:
         except OSError:
             pass
 
+    def _watch(self, step: str, command: str) -> None:
+        self.local.command = command
+        self.watch(step, command)
+
+    def _record_links(self, seen: linked.Observation) -> None:
+        if seen and (names := linked.changed(seen)):
+            with self.lock:
+                self.outside_links.update(names)
+
     def _around(self, begins: bool) -> str:
         """The same for a command of a model, which hears with its result what you have changed. Otherwise it takes your lines for a mistake of its own and removes them."""
+        if not begins:
+            self._record_links(getattr(self.local, "targets", {}))
+            self.local.targets = {}
         self._pause(begins)
+        if begins:
+            self.local.targets = linked.before(self.folder, self.marks.links, getattr(self.local, "command", ""))
         if not begins or not self.untold:
             return ""
         names, self.untold = self.untold, []
@@ -342,7 +357,7 @@ class Coder:
     def _work_on(self, step: str, system: str, question: str, on_reply: Callable[[str], str | None] | None = None) -> str:
         """the small model works with the shell until it is done"""
         try:
-            reply, used = self.small.work(Job(step, system, question, self.home / step, on_reply, self.guard, self.watch, self.left, ran=lambda *x: self._ran(step, *x), pause=self._around))
+            reply, used = self.small.work(Job(step, system, question, self.home / step, on_reply, self.guard, self._watch, self.left, ran=lambda *x: self._ran(step, *x), pause=self._around))
         except Trouble as exc:
             self._count(self.small, exc.used)
             raise
@@ -486,11 +501,13 @@ class Coder:
             return why, 126
         if self.exact:
             self._pause(True)
+        targets = linked.before(self.folder, self.marks.links, command)
         began, code = time.time(), 1
         try:
             output, code = shell(self.folder, command, seconds, self.stopped)
         finally:
             ended = time.time()
+            self._record_links(targets)
             try:
                 told, intact = self.guard.checked(command, code) if self.guard else ("", True)
             finally:

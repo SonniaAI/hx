@@ -36,13 +36,15 @@ On first launch you choose a working model and a strong reviewer, or select **No
 | `/rules` | list and search the rules in force; `/rules add` creates one |
 | `/why` | list the decisions that rules made and the facts they were based on |
 | `/model`, `/reviewer` | select the working model and the reviewer, or disable the review |
-| `/diff`, `/undo` | show or revert the last change |
+| `/diff`, `/undo` | show or revert changes to project files |
 | `/review` | have the reviewer read an edit that the rules considered too small for a review |
 | `/all` | show the complete findings behind a condensed answer |
 | `/good`, `/bad` | rate the result; the criticism is added to the context of later requests in this project |
 | `/privacy` | show the sharing state and the last trace, change the setting, delete what was sent |
 | Esc | interrupt; completed work is kept and "go on" resumes it |
 | `/help` | everything else, including images, `@file` references, themes and earlier conversations |
+
+**Undo only restores project files.** If `config.ini` links to a file outside the project, `/undo` can restore the link, not the settings in that file. Back up the settings separately. HX warns you when it sees a change through a link named in a command. It can miss changes inside scripts or tools, so don’t rely on a warning.
 
 You can type while HX is working; the model reads the message before its next step. HX keeps edits you save between commands and while a request is stopped. [File rules](docs/rules.md) explain what happens if you save during a command. Short errands such as "run it again with -v" take a single model call and no review. HX condenses a long conversation when the context window is nearly full; `/compact` does it earlier.
 

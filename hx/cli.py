@@ -406,7 +406,7 @@ def cmd_request(a: argparse.Namespace) -> int:
             if look:
                 raise Wrong(str(exc)) from None
             last = (talk.past() or [None])[-1]
-            raise Wrong(f"{exc}\n" + (f"The changes made so far are in the folder: {', '.join(last['files'][:12])}. `hx --undo` reverts them." if last and last["files"] else "Nothing was changed.")
+            raise Wrong(f"{exc}\n" + (f"The changes made so far are in the folder: {', '.join(last['files'][:12])}. `hx --undo` reverts them." if last and last["files"] else "No project files were recorded as changed.")
                         + " `hx -p --resume` continues from the last completed step.") from None
         finally:
             for t in waiting:

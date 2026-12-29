@@ -31,6 +31,7 @@ from rich.text import Text
 from . import __version__, account, editor, hook, place, stay, traces, wishes
 from .agent import STEPS, Coder
 from .engine import Fact
+from .marks import link_above
 from .models import ENGINES, Engine, FreeHand, Job, Spec, Stopped, Trouble, Used, _worker, engine
 from .rules import coding, painted
 from .session import NOTICED, Past, Session, dollars, short, unreviewed
@@ -173,6 +174,12 @@ class Here(Engine):
 
     def _begin(self, job: Job) -> Callable[[str], tuple[str, Used]]:
         return self.screen.front(self.inner, job)
+
+
+def local_file(folder: Path, name: str) -> bool:
+    """Back up and compare ordinary project files, never the targets of restored links."""
+    path = folder / name
+    return not link_above(folder, name) and not path.is_symlink() and path.is_file()
 
 
 class Talk(Session):
@@ -516,6 +523,8 @@ class Terminal(ui.Interactive):
         say = self.renderer.notice
         if p["files"]:
             say(f"Changed: {', '.join(p['files'][:8])}{' …' if len(p['files']) > 8 else ''}. " + ("Committed during this request." if p["committed"] else "Not committed. /undo reverts it."))
+        if notice := p.outside_notice():
+            say(notice, "warn")
         if any(s.get("step") == "review" and not s.get("answered") for s in done.steps):
             say("The reviewer did not answer, so this change has not been reviewed.", "warn")
         if unreviewed(p, done, self.reviewer) and self.setup and self.setup.reviewer:
@@ -534,7 +543,14 @@ class Terminal(ui.Interactive):
             row = account.row(p, coder.spent if coder else {}, self.small.name if self.small else "", self.reviewer.name if self.reviewer else "", self.cwd, bool(account.mine().get("share_names")))
             threading.Thread(target=account.report, args=(row, self.cwd, p["consent"]), daemon=True).start()
 
-        if coder and self.straight and not p["files"] and p["kind"] == "change":
+        # A turn can have an external effect but no project diff. Tie its warning
+        # to the exact checkpoint, not the most recent request with local files.
+        if coder and coder.outside_links:
+            self._wait_snapshot()
+            if not self.snaps.disabled and (entries := self.snaps.entries()):
+                self.kept.setdefault("link_notices", {})[entries[-1]["commit"]] = p.outside_notice()
+
+        if coder and self.straight and not p["files"] and not p["outside_links"] and p["kind"] == "change":
             p.put(kind="talk")
 
     # the steps of HX
@@ -992,11 +1008,11 @@ class Terminal(ui.Interactive):
         self._wait_snapshot()
         entries = [] if self.snaps.disabled else self.snaps.entries()
         names = [name for sort, name in self.snaps.changes_since(entries[-1]["commit"]) if sort != "D"] if entries else []
-        names = [n for n in names if (self.cwd / n).is_file() and not (self.cwd / n).is_symlink()]
+        names = [n for n in names if local_file(self.cwd, n)]
         if not names:
             return None
         home, n = self.talk.here[-1] if self.talk.here else self.dir, 1
-        while (kept := home / ("undone" if n == 1 else f"undone.{n}")).exists():
+        while os.path.lexists(kept := home / ("undone" if n == 1 else f"undone.{n}")):
             n += 1
         for name in names:
             (kept / name).parent.mkdir(parents=True, exist_ok=True)
@@ -1033,12 +1049,17 @@ class Terminal(ui.Interactive):
 
     def undo(self) -> None:
         copies = self.copies()
+        if not self.snaps.disabled and (entries := self.snaps.entries()):
+            if notice := self.kept.get("link_notices", {}).get(entries[-1]["commit"]):
+                self.say(notice, "warn")
         with self.yours_kept(copies):
             super().undo()
-        if copies and all((self.cwd / f.relative_to(copies)).is_file() and filecmp.cmp(f, self.cwd / f.relative_to(copies), shallow=False) for f in copies.rglob("*") if f.is_file()):
-            shutil.rmtree(copies, ignore_errors=True)  # nothing was undone
-        elif copies:
-            self.say(f"The replaced versions, including anything you saved during that request, are in {copies}", "dim")
+        if copies:
+            names = [str(f.relative_to(copies)) for f in copies.rglob("*") if f.is_symlink() or not f.is_dir()]
+            if all(local_file(copies, n) and local_file(self.cwd, n) and filecmp.cmp(copies / n, self.cwd / n, shallow=False) for n in names):
+                shutil.rmtree(copies, ignore_errors=True)  # nothing was undone
+            else:
+                self.say(f"The replaced versions, including anything you saved during that request, are in {copies}", "dim")
         for p in map(Past, reversed(self.talk.here)):
             if p["files"] and not p["undone"]:
                 if (m := p.marks(self.cwd)) and not m[0].since(m[1], p["files"]):
