@@ -15,6 +15,7 @@ from rich.console import Console
 
 from base import Case, Fake, git
 from hx import cli, place, terminal
+from hx.models import Spec
 from hx.setup import Setup
 from test_agent import CHANGE, JOB, QUESTION, remark
 from test_freehand import Model
@@ -600,6 +601,16 @@ class CommandLine(Interface):
         self.assertEqual(len(seen), 2)
         self.assertEqual(Setup.read().small.engine, "muse")
         self.assertEqual(Setup.read().reviewer.engine, "claude")
+
+    def test_the_first_start_asks_whether_requests_may_be_used(self):
+        fh.set_trust(self.project, True)
+        Setup(Spec("freehand", "m"), None).write()
+        for choice, shared in ((None, None), (1, False), (0, True)):
+            (place.home() / "privacy.json").unlink(missing_ok=True)
+            with mock.patch.dict(os.environ, {"CI": ""}), mock.patch("freehand.cli.startup_select", side_effect=[choice]) as pick, mock.patch.object(terminal.Terminal, "run", lambda app: 0):
+                terminal.start(self.project)
+            self.assertEqual((pick.call_args.args[0], [name for name, _ in pick.call_args.args[1]]), (terminal.traces.TITLE, ["Allow", "Don't allow"]))
+            self.assertEqual(terminal.traces.settings().get("sharing"), shared)
 
     def test_no_sign_in_does_not_select_an_account(self):
         with mock.patch.object(terminal, "ready", return_value=False):

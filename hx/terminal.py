@@ -1179,7 +1179,7 @@ def start(here: Path, first: str = "", go_on: bool = False, which: str | None = 
     if fh.trust(here) is None and ask_trust(here) is None:
         return 0
     if traces.notice_due(here):
-        n = library.startup_select(traces.TITLE, [("Continue", ""), ("Turn sharing off", "")], filterable=False, subtitle=traces.TEXT.replace("\n", "\n "))
+        n = library.startup_select(traces.TITLE, [("Allow", ""), ("Don't allow", "")], filterable=False, subtitle=traces.TEXT)
         if n is not None:  # Esc: nothing is shared, and the next start asks again
             traces.accept(n == 0)
     s = Setup.read()

@@ -305,6 +305,19 @@ def cmd_interface(a: argparse.Namespace) -> int:
     return terminal.start(here, " ".join(a.words).strip(), a.go_on, a.resume or None, a.resume == "")
 
 
+def may_share() -> None:
+    """The question that the interface asks at its first start, for those who begin with `hx -p`. Without an answer nothing is shared, and the next time asks again"""
+    tell(f"{traces.TITLE}\n{traces.TEXT.replace('/privacy', '`hx privacy`')}")
+    while True:
+        print("Allow? [Y/n] ", end="", file=sys.stderr, flush=True)
+        answer = sys.stdin.readline()
+        if not answer:
+            return
+        if (word := answer.strip().lower()) in ("", "y", "yes", "n", "no"):
+            traces.accept(word not in ("n", "no"))
+            return
+
+
 def cmd_request(a: argparse.Namespace) -> int:
     look = a.list or a.undo or a.good or a.bad is not None
     resume = a.resume is not None
@@ -336,9 +349,7 @@ def cmd_request(a: argparse.Namespace) -> int:
         s.reviewer = None
     sharing: traces.Sharing | None = traces.Sharing(here)
     if not look and someone_there() and traces.notice_due(here):
-        tell(f"{traces.TITLE}\n{traces.TEXT.replace('/privacy off', '`hx privacy off`')}\nThis request is not shared. Sharing starts with the next one.\n")
-        traces.accept()
-        sharing = None
+        may_share()
     signed_in = bool(account.mine().get("key"))
     small, reviewer = (engine(s.small, here, lambda line: tell(f"  {line}")), engine(s.reviewer, here, lambda line: tell(f"  {line}")) if s.reviewer else None) if s else (None, None)
     waiting: list[threading.Thread] = []

@@ -1,6 +1,6 @@
 # Privacy
 
-By default HX sends a trace to Sonnia after each request. This page documents the contents of a trace, the masking and its limits, the other connections that HX makes, and how to stop sharing and delete traces.
+On first launch HX asks: "Allow Sonnia AI to use your requests and responses to improve HX?" If you allow it, HX sends a trace to Sonnia after each request. This page documents the contents of a trace, the masking and its limits, the other connections that HX makes, and how to stop sharing and delete traces.
 
 | To | Run |
 |---|---|
@@ -13,7 +13,7 @@ In a conversation, `/privacy` offers the same functions.
 
 ## When a trace is sent
 
-Nothing is sent before HX has shown you the notice about traces. In the terminal interface it appears before the first prompt and offers "Continue" and "Turn sharing off". `hx -p` in a terminal prints it to stderr. Only requests that begin after the notice are shared.
+Nothing is sent before you have answered the question. The terminal interface asks before the first prompt, `hx -p` in a terminal before the first request. If you leave the question unanswered, nothing is shared, and the next start asks again. Only requests that begin after you have allowed it are shared.
 
 A trace is sent when a request ends. If the outcome changes later, because you undo or rate the change, or because HX finds at a later start that its files were edited or reverted, the trace is sent again under the same `id` and replaces the earlier version.
 
@@ -118,7 +118,7 @@ The environment variables `HX_SHARE=0` and `DO_NOT_TRACK=1` have the same effect
 
 ## CI, trials and other agents
 
-HX sends no traces if the variable `CI` is set, or if it runs without a terminal and the notice has never been shown to this user. `hx trial` never sends traces. Work in other agents, through `hx hooks` or `hx gateway`, produces none either.
+HX sends no traces if the variable `CI` is set, or if it runs without a terminal and this user has never been asked. `hx trial` never sends traces. Work in other agents, through `hx hooks` or `hx gateway`, produces none either.
 
 ## Enterprise
 

@@ -271,15 +271,34 @@ class Consent(Traces):
         traces.wait(5)
         self.nothing_sent()
 
-    def test_the_notice_says_what_was_agreed(self):
-        self.assertEqual(traces.TITLE, "HX learns from use")
-        self.assertIn("Secrets are masked on this machine first.", traces.TEXT)
+    def test_the_question_at_the_first_start(self):
+        self.assertEqual(traces.TITLE, "Allow Sonnia AI to use your requests and responses to improve HX?")
+        for told in ("commands and code changes", "secrets masked", "/privacy"):
+            self.assertIn(told, traces.TEXT)
         self.assertTrue(traces.notice_due(self.project))
         traces.accept()
         self.assertFalse(traces.notice_due(self.project))
         kept = json.loads((place.home() / "privacy.json").read_text())
-        self.assertEqual((kept["notice"], kept["version"]), (1, traces.__version__))
+        self.assertEqual((kept["notice"], kept["version"]), (traces.NOTICE, traces.__version__))
         self.assertTrue(re.match(r"\d{4}-\d\d-\d\dT", kept["seen"]))
+
+    def test_who_has_only_seen_the_earlier_notice_is_asked(self):
+        traces._set(notice=1, sharing=True)
+        self.assertEqual((traces.notice_due(self.project), traces.why_not(self.project)), (True, traces.UNSEEN))
+        traces._set(notice=1, sharing=False)
+        self.assertFalse(traces.notice_due(self.project), "a no stays a no")
+
+    def test_the_question_before_a_single_request(self):
+        import io
+        from hx import cli
+        for typed, shared in (("\n", True), ("maybe\ny\n", True), ("n\n", False), ("", None)):
+            (place.home() / "privacy.json").unlink(missing_ok=True)
+            err = io.StringIO()
+            with mock.patch.object(cli.sys, "stdin", io.StringIO(typed)), mock.patch.object(cli.sys, "stderr", err):
+                cli.may_share()
+            self.assertIn("improve HX?", err.getvalue())
+            self.assertEqual(traces.settings().get("sharing"), shared, typed)
+            self.assertEqual(traces.notice_due(self.project), shared is None)
 
 
 class Sending(Traces):
@@ -356,7 +375,7 @@ class Sending(Traces):
 
 class Command(Traces):
     def test_state_last_and_switches(self):
-        self.assertIn("notice", self.hx("privacy")[1])
+        self.assertIn("not been asked", self.hx("privacy")[1])
         self.assertEqual(self.hx("privacy", "last")[0], 1)
         traces.accept()
         self.ask()

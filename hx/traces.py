@@ -26,15 +26,13 @@ import urllib.request
 
 from . import __version__, account, masks, place
 
-NOTICE = 1  # a new number shows the notice again
-TITLE = "HX learns from use"
-TEXT = """After each request HX sends a trace to Sonnia: your request, the reply, commands and tool calls, the diff, the reviewer's findings and how it turned out.
-Secrets are masked on this machine first. Command output and files that did not change stay here. We learn rules from traces and use them to improve HX.
-/privacy off stops it at any time. Details: hx.sonnia.ai/docs/privacy"""
+NOTICE = 2  # a new number asks again
+TITLE = "Allow Sonnia AI to use your requests and responses to improve HX?"
+TEXT = "This includes commands and code changes, with secrets masked. You can change it at any time with /privacy."
 REPLY, PATCH, CALLS, INPUT = 20_000, 200_000, 400, 2_000
 WAITING, WAITING_BYTES, SENT = 50, 20_000_000, 20
 SECONDS = 10.0
-UNSEEN = "the notice about it has not been shown yet"
+UNSEEN = "you have not been asked yet"
 _running: list[threading.Thread] = []
 _one = threading.Lock()
 
@@ -49,7 +47,7 @@ def settings() -> dict[str, Any]:
 
 
 def notice_due(folder: Path | str) -> bool:
-    """Does the notice have to be shown? Not where nothing would be shared anyway."""
+    """Do you still have to be asked? Not where nothing would be shared anyway."""
     return not seen() and why_not(folder) == UNSEEN
 
 
@@ -63,7 +61,7 @@ def seen() -> bool:
 
 
 def accept(sharing: bool = True) -> None:
-    """The notice has been shown, and this is the answer. Only requests that begin from now on are shared."""
+    """You have been asked, and this is the answer. Only requests that begin from now on are shared."""
     _set(notice=NOTICE, version=__version__, seen=time.strftime("%Y-%m-%dT%H:%M:%S%z"), sharing=sharing, since=time.time())
 
 
