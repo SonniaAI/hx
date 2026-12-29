@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 import os
+import shlex
 import signal
 import sys
 import threading
@@ -523,10 +524,19 @@ class Around(Interface):
             self.assertIn("export EDITOR=nano", self.say("/context"))
             self.assertIn("export EDITOR=nano", self.say("/rules edit"))
 
+    def test_an_editor_error_does_not_submit_the_template(self):
+        self.open()
+        with mock.patch.dict(os.environ, {"EDITOR": "false", "VISUAL": ""}), mock.patch.object(terminal.wishes, "pro", return_value=True), \
+                mock.patch.object(terminal.wishes, "own", return_value=""), mock.patch.object(terminal.wishes, "checked") as checked:
+            self.assertIn("Nothing was saved", self.say("/rules edit"))
+            checked.assert_not_called()
+
     def test_your_rules_in_the_editor(self):
         self.open()
         good = {"ok": True, "rules": [{"reads": "it reads so"}], "marks": []}
-        with mock.patch.dict(os.environ, {"EDITOR": "sed -i 1iRULE", "VISUAL": ""}), mock.patch.object(terminal.wishes, "pro", lambda: True), mock.patch.object(terminal.wishes, "own", lambda: "Never run `x`.\n"), \
+        program = place.home() / "my editor.py"
+        program.write_text("import pathlib, sys\np = pathlib.Path(sys.argv[1])\np.write_text('RULE\\n' + p.read_text())\n")
+        with mock.patch.dict(os.environ, {"EDITOR": shlex.join([sys.executable, str(program)]), "VISUAL": ""}), mock.patch.object(terminal.wishes, "pro", lambda: True), mock.patch.object(terminal.wishes, "own", lambda: "Never run `x`.\n"), \
                 mock.patch.object(terminal.wishes, "checked", lambda text, model: (text, good)), mock.patch.object(terminal.wishes, "save") as save, \
                 mock.patch.object(self.app, "wait", lambda label, work, tail=None: (True, work())), mock.patch.object(self.app, "select", lambda *a, **k: 0):
             self.assertIn("Saved", self.say("/rules edit"))

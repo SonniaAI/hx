@@ -34,7 +34,7 @@ import threading
 import time
 from typing import Any
 
-from . import __version__, account, engine_cli, gateway_cli, hook, place, session, traces, wishes
+from . import __version__, account, editor, engine_cli, gateway_cli, hook, place, session, traces, wishes
 from .models import ENGINES, Spec, Stopped, Trouble, engine
 from .rules import coding, painted, questions, safety_question
 from .setup import OFFERS, Setup, SetupError, bash, options, ready, spec_of
@@ -528,12 +528,14 @@ def cmd_rules(a: argparse.Namespace) -> int:
     if what == "push":
         return save_rules(Path(rest[0]).read_text(encoding="utf-8"), a.yes) if rest else fail("No file given. Usage: hx rules push my.rules")
     if what == "edit":
-        import shlex
+        if not (words := editor.command()):
+            return fail(editor.MISSING)
         path = place.home() / "my.rules"
         old = wishes.own()
         place.write(path, old or wishes.TEMPLATE)
         while True:
-            subprocess.call([*shlex.split(os.environ.get("VISUAL") or os.environ.get("EDITOR") or "vi"), str(path)])
+            if error := editor.edit(path, words):
+                return fail(error)
             text = path.read_text(encoding="utf-8")
             if text == old:
                 print("Nothing was changed.")

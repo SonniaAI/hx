@@ -21,13 +21,13 @@ import time
 from typing import Any, Callable, Iterator
 
 from freehand import session as fh, ui
-from freehand.runtime import compaction, osutil
+from freehand.runtime import compaction
 from freehand.runtime.agent import Agent, Cancelled
 from rich.console import Group
 from rich.table import Table
 from rich.text import Text
 
-from . import __version__, account, hook, place, stay, traces, wishes
+from . import __version__, account, editor, hook, place, stay, traces, wishes
 from .agent import STEPS, Coder
 from .engine import Fact
 from .models import ENGINES, Engine, FreeHand, Job, Spec, Stopped, Trouble, Used, _worker, engine
@@ -58,7 +58,6 @@ GO_ON = {"go on", "continue", "go on please", "please go on", "please continue",
 CODE = re.compile(r"`[^`]+`|\b[\w/-]+\.[a-z]{1,5}\b|\b\w+\(\)|\b[a-z0-9]+_\w+\b|\b[a-z]+[A-Z]\w+\b")
 TALK = re.compile(r"\b(you|your|that|this|it|again)\b", re.I)
 LAST = 20_000  # tokens: up to this size /compact leaves the last exchange as it is, otherwise only its answer
-NO_EDITOR = "No editor was found. Set EDITOR to the one that you use, for example: export EDITOR=nano"
 ADDED = "\n\n# What the user has added while the work was under way. Where it differs from the words above, it counts"
 ERRAND = re.compile(r"\s*(please\s+)?(git|commit|push|pull|stage|stash)\b", re.I)
 OPEN = ("the request now", "# The request now\n\n")
@@ -473,15 +472,17 @@ class Terminal(ui.Interactive):
         """your own rules in $EDITOR. Only what the parser accepts is saved; mistakes are corrected once"""
         if not wishes.pro():
             return self.say("Your own rules are part of the Pro plan. /account shows how to connect an account.")
-        if not editor():
-            return self.say(NO_EDITOR, "err")
+        if not (words := editor.command()):
+            return self.say(editor.MISSING, "err")
         path, old, s = place.home() / "my.rules", wishes.own(), self.setup
         place.write(path, old or wishes.TEMPLATE)
         while True:
-            subprocess.call(osutil.resolve_command(osutil.split_command(editor()) + [str(path)]))
+            error = editor.edit(path, words)
             if self.log is not None:  # the editor may have left the alternate screen
                 sys.stdout.write("\x1b[?1049h")
                 sys.stdout.flush()
+            if error:
+                return self.say(error, "err")
             text = path.read_text(encoding="utf-8")
             if text == old:
                 return self.say("The rules are unchanged.", "dim")
@@ -858,9 +859,11 @@ class Terminal(ui.Interactive):
         if word == "/export":
             self.export(arg.strip())
             return None
-        if word == "/context" and not editor():
-            self.say(NO_EDITOR, "err")
-            return None
+        if word == "/context":
+            if not (words := editor.command()):
+                return self.say(editor.MISSING, "err")
+            if not (os.environ.get("VISUAL") or os.environ.get("EDITOR")):
+                os.environ["EDITOR"] = words[0]  # the engine's only fallback is vi
         got = super().command(text)
         if word == "/status":
             self.say(f"{self.models_line()}." + (f" With the reviewer and the steps beside this conversation: ${self.cost():.2f} at list prices" if self.cost() >= 0.005 else ""), "dim")
@@ -1150,15 +1153,6 @@ class Terminal(ui.Interactive):
             return self.say("This machine is not connected to an account, and HX does not require one. An account adds your own rules and those of your team. To connect it, run in a shell: hx login")
         me = account.call("GET", "/v1/me")
         self.say(f"{me.get('email', '')}, plan: {me.get('plan', 'free')} · {account.address()}/app/")
-
-
-def editor() -> str:
-    """the program that opens a file for you, or nothing if this machine has none"""
-    wanted = os.environ.get("VISUAL") or os.environ.get("EDITOR") or next((e for e in ("vi", "nano", "vim") if shutil.which(e)), "")
-    if not wanted or not shutil.which(osutil.split_command(wanted)[0]):
-        return ""
-    os.environ.setdefault("EDITOR", wanted)  # the library looks there and knows only vi
-    return wanted
 
 
 def packs() -> list[dict[str, Any]]:

@@ -30,6 +30,15 @@ class Cli(Case):
         engines = iter([small, reviewer])
         return mock.patch.object(cli, "engine", lambda spec, folder, tell=None: next(engines))
 
+    def test_rules_editor_errors_do_not_submit_or_save(self):
+        for editor, message in (("false", "Nothing was saved"), ("no_such_editor", "export EDITOR"), ('"unfinished', "export EDITOR")):
+            with self.subTest(editor=editor), mock.patch.dict(os.environ, {"VISUAL": "", "EDITOR": editor}), \
+                    mock.patch.object(cli.wishes, "own", return_value=""), mock.patch.object(cli, "save_rules") as save:
+                code, _, err = self.hx("rules", "edit")
+                self.assertNotEqual(code, 0)
+                self.assertIn(message, err)
+                save.assert_not_called()
+
     def test_what_is_a_command_and_what_a_request(self):
         for words, wanted in ((["setup"], "setup"), (["setup", "--small", "muse"], "setup"), (["setup", "the", "database"], "request"), (["fix it"], "request"), ([], "request"), (["--undo"], "request"),
                               (["rules"], "rules"), (["rules", "add", "x"], "rules"), (["check", "the", "tests"], "request"), (["check", "--base", "x"], "check"), (["login", "chatgpt"], "login"), (["learn"], "learn"), (["learn", "how", "it", "works"], "request")):
