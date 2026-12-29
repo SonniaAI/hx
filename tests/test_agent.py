@@ -1,4 +1,5 @@
 import json
+import time
 import unittest
 
 from base import Case, Fake, bash, git
@@ -72,6 +73,20 @@ class Steps(Case):
         self.assertEqual((self.project / "a.py").read_text(), "x = 1\n")
         self.assertFalse((self.project / "new.txt").exists())
         self.assertEqual(p["files"], [])
+
+    def test_what_the_user_saves_during_a_question_stays(self):
+        def part(job):
+            if job.step == "trials":
+                bash(job, "echo x > new.txt")
+                time.sleep(0.3)
+                (self.project / "a.py").write_text("x = 1  # mine\n")
+                (self.project / "mine.txt").write_text("mine\n")
+            return "It adds."
+        told = []
+        self.session(Fake(self.project, [QUESTION], part), tell=told.append).ask("How does it work?")
+        self.assertEqual(((self.project / "a.py").read_text(), (self.project / "mine.txt").read_text()), ("x = 1  # mine\n", "mine\n"))
+        self.assertFalse((self.project / "new.txt").exists())
+        self.assertTrue(any("left as they are: a.py, mine.txt" in t for t in told) and any("Reverted" in t and "new.txt" in t for t in told), told)
 
     def test_a_folder_without_git_has_no_changes_only_jobs(self):
         import shutil

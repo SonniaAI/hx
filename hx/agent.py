@@ -97,6 +97,7 @@ class Coder:
         self.tell, self.watch, self.stopped = tell or (lambda _: None), watch or (lambda *_: None), threading.Event()
         self.marks, self.spent, self.lock = Marks(self.folder, self.home), {}, threading.Lock()
         self.local = threading.local()  # what the step of this thread has used
+        self.ran_at: list[tuple[float, float]] = []  # when the commands of the models ran
 
     # what comes next
 
@@ -183,6 +184,8 @@ class Coder:
 
     def _ran(self, step: str, tool: str, given: str, ok: bool | None, seconds: float | None) -> None:
         """a tool call, for the trace of this request"""
+        if seconds is not None:
+            self.ran_at.append((time.time() - seconds - 0.2, time.time() + 0.1))
         try:
             with self.lock, open(self.home / "calls.jsonl", "a", encoding="utf-8", errors="replace") as out:
                 out.write(json.dumps({"step": step, "tool": tool, "input": given[:100_000], "ok": ok, "seconds": seconds}, ensure_ascii=False) + "\n")
@@ -256,10 +259,27 @@ class Coder:
         self.parts[name] = self._work_on(name, f"{text('question')}\n\n{text(name)}", self._asked())
         return {"characters": len(self.parts[name])}
 
+    def _by_a_command(self, name: str) -> bool:
+        """Was this file last changed while a command of a model ran? If not, the user or another program has changed it meanwhile."""
+        path = self.folder / name
+        try:
+            at = path.lstat().st_ctime
+        except OSError:  # it was deleted: its folder tells when
+            while not path.is_dir():
+                path = path.parent
+            at = path.stat().st_mtime
+        return any(a <= at <= b for a, b in self.ran_at)
+
     def _join(self) -> dict[str, Any]:
         self.answer = join.join([self.parts[p] for p in ("explain", "names", "trials")])
         changes = self.marks.changed(self.start, self.marks.take())  # a question changes nothing
-        return {"characters": len(self.answer), "put_back": self.marks.put_back(self.start, changes, self.home / "put-back") if changes else []}
+        own = [c for c in changes if self._by_a_command(c[1])]
+        if own:
+            self.marks.put_back(self.start, own, self.home / "put-back")
+            self.tell(f"Reverted, because a question changes no files: {', '.join(n for _, n in own[:12])}{' …' if len(own) > 12 else ''}. Copies: {self.home / 'put-back'}")
+        if other := [n for c, n in changes if (c, n) not in own]:
+            self.tell(f"Changed meanwhile, but not during a command of HX, and left as they are: {', '.join(other[:12])}{' …' if len(other) > 12 else ''}")
+        return {"characters": len(self.answer), "put_back": [n for _, n in own]}
 
     def _work(self) -> dict[str, Any]:
         self.answer = self.report = self._work_on("work", self._with_note(text("change")), self._asked())
