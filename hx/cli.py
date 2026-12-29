@@ -364,6 +364,8 @@ def look_back(s: session.Session, a: argparse.Namespace) -> int:
         if since and not back:
             raise Wrong(f"These files were edited since: {', '.join(since)}. --force reverts them anyway.")
         print(f"Put back: {', '.join(back)}" if back else "There is no change to revert.")
+        if back and last and (last.at / "undone").is_dir():
+            tell(f"The replaced versions, including anything you saved during that request, are in {last.at / 'undone'}")
         if back and (remains := s.still_committed(last)):
             tell(remains)
     if a.good or a.bad is not None:

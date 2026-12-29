@@ -61,6 +61,18 @@ class Cli(Case):
         self.assertEqual((code, out), (0, "Put back: a.py\n"))
         self.assertIn(f"git log {before[:12]}..HEAD", err)
 
+    def test_an_undo_says_where_the_replaced_files_are(self):
+        def act(job):
+            bash(job, "echo 'x = 2' > a.py")
+            (self.project / "mine.py").write_text("mine\n")  # saved by the user meanwhile
+            return "done"
+        with self.models(Fake(self.project, [CHANGE], [act])):
+            self.hx("-p", "--folder", str(self.project), "Make x two")
+        _, _, err = self.hx("--folder", str(self.project), "--undo")
+        kept = next((self.project / ".hx" / "requests").glob("*/undone"))
+        self.assertIn(str(kept), err)
+        self.assertEqual((kept / "mine.py").read_text(), "mine\n")
+
     def with_input(self, given, *words):
         """hx with a pipe on its standard input; given None: nobody writes to it or closes it"""
         read, write = os.pipe()
