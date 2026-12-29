@@ -518,8 +518,6 @@ class Terminal(ui.Interactive):
         """what HX says on the way. A run in the background waits with it until nobody is writing"""
         if line.strip() == "job: second pair of eyes" and self.reviewer:
             line = f"{self.reviewer.name} checks for missing requirements"
-        line = re.sub(r"\b0 remarks, 0 of them count$", "No remarks", re.sub(r"\b1 remarks, 1 of them count$", "1 remark, and it counts", re.sub(r"\b1 remarks, 0 of them count$", "1 finding, not accepted", line)))
-        line = line.replace(", 0 of them count", ", none of them counts").replace(", 1 of them count", ", 1 of them counts")
         if threading.current_thread() in self.speakers:
             self.renderer.notice(line.strip(), "warn" if line.startswith(("refused", "The ")) else "dim")
         else:
@@ -938,7 +936,7 @@ class Terminal(ui.Interactive):
 
     def hx_all(self, arg: str) -> None:
         last = next((p for p in reversed(self.talk.here) if (p / "answer.md").is_file()), None)
-        self.renderer.info(ui.Md((last / "answer.md").read_text(encoding="utf-8")) if last else Text("There is no answer yet.", style="dim"))
+        self.renderer.info(ui.Md(Past(last).everything()) if last else Text("There is no answer yet.", style="dim"))
 
     def judged(self, verdict: str, why: str) -> None:
         p = self.talk.judge(verdict, why)

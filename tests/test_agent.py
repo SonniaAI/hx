@@ -43,6 +43,19 @@ class Steps(Case):
         self.assertEqual((back, since, (self.project / "a.py").read_text()), (["a.py"], [], "x = 1\n"))
         self.assertEqual(git(self.project, "status", "--short"), "", "nothing of HX shows up in the repository")
 
+    def test_findings_that_are_not_accepted_can_be_read(self):
+        told: list[str] = []
+        points = [remark("negative numbers", 4), remark("maybe a comment", 1)]
+        small = Fake(self.project, [CHANGE, CHANGE], [edits("x = 2\\n"), edits("x = 3\\n", "completed"), edits("x = 4\\n")])
+        s = self.session(small, Fake(self.project, [json.dumps({"points": points}), json.dumps({"points": points[1:]})], name="strong"), tell=told.append)
+        p, _ = s.ask("Make x larger")
+        self.assertIn("2 findings, 1 accepted · /all shows the rest", told)
+        self.assertIn("maybe a comment", p.everything())
+        self.assertNotIn("negative numbers", p.everything())
+        self.assertNotIn("maybe a comment", (p.at / "answer.md").read_text())
+        s.ask("Larger still")
+        self.assertIn("1 finding, none accepted · /all shows the rest", told)
+
     def test_a_change_without_remarks_that_count(self):
         small = Fake(self.project, [CHANGE], [edits("x = 2\\n")])
         _, done = self.session(small, Fake(self.project, ['{"points": []}'], name="strong")).ask("x")

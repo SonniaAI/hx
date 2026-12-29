@@ -77,6 +77,12 @@ class Past:
         s, m = self.state(), Marks(folder, self.at)
         return (m, s["start"], s["end"]) if s.get("start") and s.get("end") and m.git.is_dir() else None
 
+    def everything(self) -> str:
+        """the whole answer, and what the reviewer said that the rules did not accept"""
+        text = (self.at / "answer.md").read_text(encoding="utf-8")
+        rest = [f"- {p['point']}" + (f" ({p['why']})" if p.get("why") else "") for s in self.state().get("log") or [] for i, p in enumerate(s.get("points") or []) if i not in (s.get("kept") or [])]
+        return text + ("\n**Findings of the reviewer that the rules did not accept, so nothing was done about them:**\n\n" + "\n".join(rest) + "\n" if rest else "")
+
     def line(self) -> str:
         cost = "" if self["dollars"] is None else f"${self['dollars']:.2f}"
         mark = {"good": "good", "bad": "bad"}.get(self["verdict"] or "", "") or ("taken back" if self["undone"] else "") or {"done": ""}.get(self["status"], self["status"] or "?")
@@ -304,7 +310,7 @@ def talk(s: Session, tell: Callable[[str], None], rules: Callable[[], str] = lam
                 p = s.judge(word[1:], rest.strip())
                 tell(f"Rated {word[1:]}." if p else "There is no completed request to rate.")
             elif word == "/all":
-                show((s.past()[-1].at / "answer.md").read_text(encoding="utf-8") if s.past() else "")
+                show(s.past()[-1].everything() if s.past() else "")
             elif word == "/new":
                 s.here = []
                 tell("A new conversation.")

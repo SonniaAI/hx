@@ -312,7 +312,7 @@ class Coder:
         self.kept = remarks.sort(points, diff)
         self.facts.add(("remarks_that_count", len(self.kept)))
         if reply is not None:
-            self.tell(f"{len(points)} remarks, {len(self.kept)} of them count")
+            self.tell("No findings" if not points else f"{len(points)} finding{'s' * (len(points) != 1)}, {len(self.kept) or 'none'} accepted" + (" · /all shows the rest" if len(self.kept) < len(points) else ""))
         return {"answered": reply is not None, "points": points, "kept": [points.index(p) for p in self.kept]}
 
     def _complete(self) -> dict[str, Any]:
