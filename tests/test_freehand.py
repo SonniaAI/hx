@@ -69,6 +69,18 @@ class WithFreeHand(Case):
         self.assertEqual(sent["messages"][0]["content"], "Be brief.")
         self.assertEqual(sent["key"], "Bearer secret-123")
 
+    def test_a_model_server_that_is_not_running(self):
+        """waiting does not start it, so nobody waits for minutes"""
+        e = self.engine()
+        self.model.server.shutdown()
+        self.model.server.server_close()
+        self.assertEqual(e.ask("Be brief.", "What is it?")[0], None)
+        self.assertTrue(e.trouble.startswith("fatal: "), e.trouble)
+        self.assertIn("nothing is listening at", e.trouble)
+        with self.assertRaises(Trouble) as caught:
+            e.work(self.job())
+        self.assertTrue(caught.exception.final)
+
     def test_work_with_rules_around_it(self):
         g = Guard(self.project, {"coding.safety": coding()["packs"]["safety"]["program"]}, self.root / "request")
         seen, replies = [], []
@@ -85,6 +97,16 @@ class WithFreeHand(Case):
         self.assertEqual(used["in"], 5000)
         self.assertEqual(self.model.asked[-1]["messages"][-1]["content"], "Go on.")
         self.assertIn("hx engine trace", (self.root / "request" / "work" / "session.txt").read_text())
+
+    def test_a_command_with_a_note_is_not_shown_as_failed(self):
+        from freehand.ui import bash_parts
+        e = self.engine({"bash": "echo fine"}, {"bash": "echo bad; exit 3"}, {"bash": "true"}, "done")
+        e.work(self.job(pause=lambda begins: "a note" if begins else "", left=lambda: 250.0))
+        results = [m["content"] for m in self.model.asked[-1]["messages"] if m["role"] == "tool"]
+        self.assertEqual([bash_parts(x)[1] for x in results], [True, False, True], results)
+        self.assertTrue(bash_parts(results[1])[2].startswith("exit 3"), results[1])
+        for x in results:
+            self.assertIn("[a note]\n[The time is nearly up. Finish now.]\n[exit ", x)
 
     def test_a_model_that_is_not_there(self):
         with self.assertRaises(Trouble):

@@ -1,4 +1,5 @@
 import json
+import time
 import unittest
 
 from base import Case, Fake, bash, git
@@ -42,6 +43,19 @@ class Steps(Case):
         self.assertEqual((back, since, (self.project / "a.py").read_text()), (["a.py"], [], "x = 1\n"))
         self.assertEqual(git(self.project, "status", "--short"), "", "nothing of HX shows up in the repository")
 
+    def test_findings_that_are_not_accepted_can_be_read(self):
+        told: list[str] = []
+        points = [remark("negative numbers", 4), remark("maybe a comment", 1)]
+        small = Fake(self.project, [CHANGE, CHANGE], [edits("x = 2\\n"), edits("x = 3\\n", "completed"), edits("x = 4\\n")])
+        s = self.session(small, Fake(self.project, [json.dumps({"points": points}), json.dumps({"points": points[1:]})], name="strong"), tell=told.append)
+        p, _ = s.ask("Make x larger")
+        self.assertIn("2 findings, 1 accepted · /all shows the rest", told)
+        self.assertIn("maybe a comment", p.everything())
+        self.assertNotIn("negative numbers", p.everything())
+        self.assertNotIn("maybe a comment", (p.at / "answer.md").read_text())
+        s.ask("Larger still")
+        self.assertIn("1 finding, none accepted · /all shows the rest", told)
+
     def test_a_change_without_remarks_that_count(self):
         small = Fake(self.project, [CHANGE], [edits("x = 2\\n")])
         _, done = self.session(small, Fake(self.project, ['{"points": []}'], name="strong")).ask("x")
@@ -72,6 +86,105 @@ class Steps(Case):
         self.assertEqual((self.project / "a.py").read_text(), "x = 1\n")
         self.assertFalse((self.project / "new.txt").exists())
         self.assertEqual(p["files"], [])
+
+    def test_what_you_change_during_a_question_stays(self):
+        def part(job):
+            if job.step == "trials":
+                bash(job, "echo broken > a.py; echo x > new.txt; rm migrations/1.sql")
+                time.sleep(0.7)
+                (self.project / "yours.txt").write_text("a draft\n")
+            return "It works like this."
+        told: list[str] = []
+        p, done = self.session(Fake(self.project, [QUESTION], part), tell=told.append).ask("How does it work?")
+        self.assertEqual((self.project / "yours.txt").read_text(), "a draft\n")
+        self.assertEqual(((self.project / "a.py").read_text(), (self.project / "new.txt").exists(), (self.project / "migrations" / "1.sql").exists()), ("x = 1\n", False, True))
+        self.assertEqual(p["files"], [], "it is no change of HX")
+        line = next(x for x in told if "a.py" in x)
+        self.assertIn("put-back", line)
+        self.assertNotIn("yours.txt", line)
+
+    def test_what_you_change_during_a_change_is_not_a_change_of_hx(self):
+        def act(job):
+            job.pause = lambda _: None  # an engine that does not wait for HX
+            bash(job, "echo 'x = 2' > a.py")
+            time.sleep(0.7)
+            (self.project / "yours.txt").write_text("a private draft\n")
+            return "done"
+        reviewer = Fake(self.project, ['{"points": []}'], name="strong")
+        s = self.session(Fake(self.project, [CHANGE], [act]), reviewer)
+        p, _ = s.ask("Make x larger")
+        self.assertEqual(p["files"], ["a.py"])
+        self.assertNotIn("private draft", reviewer.asked[0][1])
+        self.assertNotIn("private draft", (p.at / "change.diff").read_text(), "this is what a trace sends")
+        self.assertEqual(s.undo()[0], ["a.py"])
+        self.assertEqual((self.project / "yours.txt").read_text(), "a private draft\n")
+
+    def test_files_changed_during_a_question_stay_if_nobody_knows_who_changed_them(self):
+        def part(job):
+            (self.project / f"{job.step}.txt").write_text("by a program that reports no tool calls, or by you\n")
+            return "It works like this."
+        told: list[str] = []
+        p, _ = self.session(Fake(self.project, [QUESTION], part), tell=told.append).ask("How does it work?")
+        self.assertTrue((self.project / "trials.txt").exists())
+        self.assertIn("left as they are: explain.txt, names.txt, trials.txt", "\n".join(told))
+
+    def test_your_function_in_a_file_that_hx_changes_too(self):
+        (self.project / "a.py").write_text("x = 1\n" + "\n" * 9 + "def f():\n    pass\n")
+        def act(job):
+            bash(job, "sed -i.bak 's/x = 1/x = 2/' a.py; rm a.py.bak")
+            with open(self.project / "a.py", "a") as out:
+                out.write("\n\ndef yours():\n    return 42\n")
+            bash(job, "sed -i.bak 's/x = 2/x = 3/' a.py; rm a.py.bak")
+            (self.project / "yours.txt").write_text("a private draft\n")
+            return "done"
+        reviewer = Fake(self.project, ['{"points": []}'], name="strong")
+        s = self.session(Fake(self.project, [CHANGE], [act]), reviewer)
+        p, _ = s.ask("Make x larger")
+        self.assertEqual(p["files"], ["a.py"])
+        self.assertIn("+x = 3", reviewer.asked[0][1])
+        self.assertNotIn("+def yours", reviewer.asked[0][1])
+        self.assertNotIn("yours", (p.at / "change.diff").read_text())
+        self.assertEqual(s.undo()[0], ["a.py"])
+        self.assertTrue((self.project / "a.py").read_text().startswith("x = 1\n"))
+        self.assertIn("def yours", (self.project / "a.py").read_text())
+
+    def test_the_model_hears_once_what_you_have_changed(self):
+        heard = []
+        def act(job):
+            heard.append(bash(job, "echo 'x = 2' > a.py"))
+            (self.project / "yours.txt").write_text("a draft\n")
+            heard.extend(bash(job, c) for c in ("git status --short", "cat a.py"))
+            return "done"
+        self.session(Fake(self.project, [CHANGE], [act])).ask("x")
+        self.assertEqual(["edited these files while you work: yours.txt." in x for x in heard], [False, True, False])
+
+    def test_your_change_of_the_same_line_does_not_stop_the_request(self):
+        def act(job):
+            bash(job, "echo 'x = 2' > a.py")
+            (self.project / "a.py").write_text("x = 7\n")
+            bash(job, "cat a.py")
+            return "done"
+        p, _ = self.session(Fake(self.project, [CHANGE], [act])).ask("x")
+        self.assertEqual(p["files"], ["a.py"])
+
+    def test_only_your_change_during_a_request_needs_no_review(self):
+        def act(job):
+            bash(job, "cat a.py")
+            time.sleep(0.7)
+            (self.project / "yours.txt").write_text("a draft\n")
+            return "It is right already."
+        reviewer = Fake(self.project, name="strong")
+        self.session(Fake(self.project, [CHANGE], [act]), reviewer).ask("x")
+        self.assertEqual(reviewer.asked, [])
+
+    def test_a_file_that_both_have_changed_counts_as_changed_by_hx(self):
+        def act(job):
+            bash(job, "echo 'x = 2' > a.py")
+            time.sleep(0.7)
+            (self.project / "a.py").write_text("x = 2\ny = 1\n")
+            return "done"
+        p, _ = self.session(Fake(self.project, [CHANGE], [act])).ask("x")
+        self.assertEqual(p["files"], ["a.py"])
 
     def test_a_folder_without_git_has_no_changes_only_jobs(self):
         import shutil

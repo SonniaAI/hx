@@ -128,6 +128,46 @@ class Conversation(Interface):
         self.assertEqual((self.project / "a.py").read_text(), "x = 1\n")
         self.assertTrue(self.app.talk.past()[-1]["undone"])
 
+    def test_undo_keeps_what_you_changed_during_the_request(self):
+        reviewer = Fake(self.project, [json.dumps({"points": [remark("negative numbers", 4)]})], name="strong")
+        ask, file = reviewer.ask, self.project / "a.py"
+
+        def while_you_type(*a, **k):
+            file.write_text(file.read_text() + "\n" * 9 + "yours = 1\n")
+            (self.project / "draft.txt").write_text("a draft\n")
+            return ask(*a, **k)
+
+        reviewer.ask = while_you_type
+        file.write_text("x = 1\n" + "\n" * 9 + "z = 1\n")
+        self.open(CHANGE, {"bash": "sed -i.bak 's/x = 1/x = 2/' a.py; rm a.py.bak"}, "Made it two.", {"bash": "sed -i.bak 's/x = 2/x = 3/' a.py; rm a.py.bak"}, "Also negative ones.", reviewer=reviewer)
+        said = self.say("Please make x two in the file a.py")
+        self.assertIn("Changed: a.py.", said)
+        with mock.patch.object(self.app, "select", lambda *a, **k: 1):
+            said = self.say("/undo")
+        self.assertIn("Your own changes are kept: a.py, draft.txt", said)
+        self.assertEqual(file.read_text(), "x = 1\n" + "\n" * 9 + "z = 1\n" + "\n" * 9 + "yours = 1\n")
+        self.assertEqual((self.project / "draft.txt").read_text(), "a draft\n")
+        self.assertTrue(self.app.talk.past()[-1]["undone"])
+
+    def test_another_hx_works_in_this_folder(self):
+        from hx.cli import only_one
+        self.open(CHANGE, "unused")
+        with only_one(self.project / ".hx"):
+            said = " ".join(self.say("Please make x two in the file a.py").split())
+        self.assertIn("Another HX process is working in this folder", said)
+        self.assertIn("send your message again", said)
+        self.assertNotIn("go on", said, "that would continue something else")
+        self.assertNotIn("/undo", said)
+
+    def test_a_conversation_opened_again_tells_its_whole_cost(self):
+        reviewer = Fake(self.project, [json.dumps({"points": []})], name="strong")
+        app = self.open(CHANGE, EDIT, "Made it two.", reviewer=reviewer)
+        self.say("Please make x two in the file a.py")
+        app.goodbye()
+        again = self.window(app.dir)
+        again.replay()
+        self.assertIn(f"Resumed · 1 request so far · ${app.cost():.2f}", again.c.file.getvalue())
+
     def test_a_stopped_turn_has_an_end(self):
         """else the library takes it for one that still runs, and no other conversation in this folder can undo"""
         from freehand.runtime.agent import Cancelled
@@ -231,6 +271,14 @@ class Conversation(Interface):
         self.assertIn("Changed: a.py", self.say("go on"))
         self.assertEqual((len(reviewer.asked), len(self.model.asked)), (2, calls), "only the review runs again")
 
+    def test_go_on_without_a_request_before_it(self):
+        from hx.cli import only_one
+        self.open(EDIT, "I found something to do.")
+        with only_one(self.project / ".hx"):
+            self.say("Please make x two in the file a.py")
+        self.assertIn("There is nothing to continue", " ".join(self.say("go on").split()))
+        self.assertEqual((self.model.asked, (self.project / "a.py").read_text()), ([], "x = 1\n"))
+
     def test_a_model_that_breaks_off_is_said(self):
         self.open(404)
         self.assertIn("Enter “go on” to continue", self.say("Hello"))
@@ -298,6 +346,35 @@ class Around(Interface):
         self.assertEqual(again.cost(), app.cost())
         self.assertIn("You are welcome.", self.say("Thanks!"))
         self.assertGreater(len(self.users()), 2, "the model has the conversation before it")
+
+    def test_the_choice_of_the_model_begins_at_the_one_in_use(self):
+        from hx.setup import OFFERS
+        app = self.open()
+        for key in ("chatgpt", "openai"):
+            seen = []
+            app.setup.small = OFFERS[key].small
+            with mock.patch.object(app, "select", lambda title, rows, initial=0, **k: seen.append(rows[initial][1]) or initial):
+                self.assertIsNone(app.pick("small", "", [("Another model", "")]), "Enter changes nothing")
+            self.assertTrue(seen[0].startswith(OFFERS[key].title), seen)
+
+    def test_usage_has_the_whole_cost(self):
+        reviewer = Fake(self.project, [json.dumps({"points": []})], name="strong")
+        app = self.open(CHANGE, EDIT, "Made it two.", reviewer=reviewer)
+        self.say("Please make x two in the file a.py")
+        self.assertIn(f"With the reviewer and the steps beside this conversation: ${app.cost():.2f}", self.say("/usage"))
+
+    def test_a_copy_of_a_conversation_knows_its_requests(self):
+        reviewer = Fake(self.project, [json.dumps({"points": [remark("negative numbers", 4)]})], name="strong")
+        app = self.open(CHANGE, EDIT, "Made it two.", "Completed.", reviewer=reviewer)
+        self.say("Please make x two in the file a.py")
+        first, sent, cost = app.dir, app.kept["sent"][-1]["head"][:60], app.cost()
+        shown = self.say("/fork")
+        self.assertNotEqual(app.dir, first)
+        self.assertNotIn(sent, shown, "what HX tells the model is not shown as your words")
+        self.assertIn("Resumed · 1 request so far", shown)
+        self.assertEqual(app.cost(), cost)
+        self.assertIn("rule “Completion”", self.say("/why"))
+        self.assertIn(app.dir, [x["path"] for x in terminal.conversations(self.project)])
 
     def test_its_sessions_stay_out_of_freehands_list(self):
         app = self.open("Hello.")

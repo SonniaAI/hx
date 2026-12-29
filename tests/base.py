@@ -81,7 +81,9 @@ def bash(job: Job, command: str) -> str:
     why, note = job.guard.before(command) if job.guard else ("", "")
     if why:
         return why
+    yours = job.pause(True)
     done = subprocess.run(["bash", "-c", command], cwd=job.guard.folder if job.guard else None, capture_output=True, text=True)
+    job.pause(False)
     job.ran("bash", command, done.returncode == 0, 0.1)
     told = job.guard.after(command, done.returncode) if job.guard else ""
-    return "\n".join(x for x in (done.stdout + done.stderr, note, told) if x)
+    return "\n".join(x for x in (done.stdout + done.stderr, note, yours, told) if x)

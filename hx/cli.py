@@ -75,6 +75,10 @@ class Wrong(ValueError):
     """What was asked for cannot be done."""
 
 
+class Busy(Wrong):
+    """Another HX works in this folder, so nothing of this request has begun."""
+
+
 def tell(text: str = "") -> None:
     """Says what is going on. It goes to the error output, so that the answer alone can be written to a file."""
     print(text, file=sys.stderr, flush=True)
@@ -115,7 +119,7 @@ def only_one(home: Path) -> Iterator[None]:
             import fcntl
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise Wrong("Another HX process is working in this folder. Wait until it has finished.") from None
+            raise Busy("Another HX process is working in this folder. Wait until it has finished.") from None
         except (ImportError, OSError):
             pass
         yield
@@ -270,6 +274,13 @@ def cmd_request(a: argparse.Namespace) -> int:
                            tell=lambda line: tell(f"  {line}"), watch=watch, ask=question if someone_there() else None, over=over, share=sharing)
     if sharing and not look:
         sharing.begin()
+    if a.list and not (a.undo or a.good or a.bad is not None):  # reads only, so another HX may work meanwhile
+        try:
+            with only_one(here / ".hx"):
+                busy = False
+        except Busy:
+            busy = True
+        return look_back(talk, a, busy)
     with only_one(here / ".hx"):
         try:
             if look:
@@ -280,12 +291,12 @@ def cmd_request(a: argparse.Namespace) -> int:
                 return session.talk(talk, tell, lambda: rules_text("", colourful()), plan)
             got = talk.resume() if resume else talk.ask(text, a.kind, a.more)
         except KeyboardInterrupt:
-            tell("\nInterrupted. `hx --undo` reverts the changes made so far, `hx --resume` continues.")
+            tell("\nInterrupted. `hx --undo` reverts the changes made so far, `hx -p --resume` continues.")
             return 130
         except (Trouble, Stopped, RuntimeError) as exc:
             last = (talk.past() or [None])[-1]
             raise Wrong(f"{exc}\n" + (f"The changes made so far are in the folder: {', '.join(last['files'][:12])}. `hx --undo` reverts them." if last and last["files"] else "Nothing was changed.")
-                        + " `hx --resume` continues from the last completed step.") from None
+                        + " `hx -p --resume` continues from the last completed step.") from None
         finally:
             for t in waiting:
                 t.join(timeout=8)
@@ -302,10 +313,11 @@ def cmd_request(a: argparse.Namespace) -> int:
     return 0
 
 
-def look_back(s: session.Session, a: argparse.Namespace) -> int:
-    """about earlier requests, without any model"""
+def look_back(s: session.Session, a: argparse.Namespace, busy: bool = False) -> int:
+    """about earlier requests, without any model. busy: does another HX work here? Only then can the newest request be running"""
     if a.list:
-        print("\n".join(p.line() for p in s.past()) or 'No requests in this folder yet. Start with: hx "the request"')
+        past = s.past()
+        print("\n".join(p.line(busy and p is past[-1]) for p in past) or 'No requests in this folder yet. Start with: hx "the request"')
     if a.undo:
         back, since = s.undo(a.force)
         if since and not back:
@@ -674,10 +686,14 @@ def cmd_privacy(a: argparse.Namespace) -> int:
 def cmd_logout(a: argparse.Namespace) -> int:
     if a.words and a.words[0] not in ("hx", "sonnia"):
         return library("logout", *([] if a.words[0] == "chatgpt" else [a.words[0]]))
+    connected = bool(account.mine().get("key"))
     try:
         account.disconnect()
     except account.AccountError as exc:
         tell(f"The key could not be revoked on the server; revoke it at {account.address()}/app/. {exc}")
+    if not connected:
+        print("This machine was not connected to an account, so nothing has changed. To remove a model sign-in: hx logout chatgpt | openai | anthropic")
+        return 0
     print("This machine is disconnected from your account. Your own rules are no longer in force here; the coding pack still is.")
     return 0
 

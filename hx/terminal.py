@@ -6,16 +6,18 @@ open conversation, the others in the background.
 """
 from __future__ import annotations
 
+import contextlib
 import inspect
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import threading
 import time
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 from freehand import session as fh, ui
 from freehand.runtime.agent import Agent, Cancelled
@@ -58,7 +60,7 @@ OPEN = ("the request now", "# The request now\n\n")
 NEEDS: list[tuple[Any, str, str]] = [
     (ui.Interactive, "__init__", "session_dir cwd"), (ui.Interactive, "open", "session_dir cwd"), (ui.Interactive, "send", "text images"), (ui.Interactive, "handle", "text"),
     (ui.Interactive, "command", "text"), (ui.Interactive, "menu_commands", "skills"), (ui.Interactive, "observe", "kind data"), (ui.Interactive, "interrupt", ""), (ui.Interactive, "undo", ""),
-    (ui.Interactive, "help", ""), (ui.Interactive, "login", ""), (ui.Interactive, "print_banner", "c"), (ui.Interactive, "footer_parts", ""), (ui.Interactive, "goodbye", ""),
+    (ui.Interactive, "help", ""), (ui.Interactive, "login", ""), (ui.Interactive, "print_banner", "c"), (ui.Interactive, "footer_parts", ""), (ui.Interactive, "replay", "resumed every"), (ui.Interactive, "fork", ""), (ui.Interactive, "goodbye", ""),
     (ui.Interactive, "select", "title rows initial subtitle filterable"), (ui.Interactive, "wait", "label work"), (ui.Interactive, "say", "text style_"), (ui.Interactive, "set_config", "key value"),
     (ui.Interactive, "set_session_config", "key value"), (ui.Interactive, "refresh", ""), (ui.Interactive, "run", ""), (ui.Interactive, "resume", ""), (ui.Interactive, "start_over", ""), (ui.Interactive, "forget_inputs", ""), (ui, "session_rows", "found"), (ui.tui.InputArea, "_open_question", "request"), (ui.tui.InputArea, "_pending_questions", ""), (ui.Renderer, "replay", "entry"), (ui.Renderer, "doing", ""), (ui.Renderer, "notice", "text style_"),
     (ui.Renderer, "info", "renderable"), (ui.Renderer, "reply", "text"), (ui.Renderer, "command", "text"), (ui.Renderer, "user", "text"), (ui.Renderer, "__call__", "kind data"), (ui.Md, "__init__", "text"),
@@ -218,6 +220,7 @@ class Terminal(ui.Interactive):
         self.block, self.now, self.form = False, "", None
         self.asking_lock, self.later, self.speakers = threading.Lock(), [], set()
         self.kept: dict[str, Any] = {}
+        self.copied: dict[str, Any] = {}  # what HX knows of the conversation that /fork is copying
         self.offered: set[str] = set()  # rules that were offered in this conversation
         self.said_first = ""  # one line in the banner: the selected models, or why this is a new conversation
         super().__init__(session_dir, cwd, **more)
@@ -226,6 +229,8 @@ class Terminal(ui.Interactive):
 
     def open(self, session_dir: Path, *, cwd: Path | None = None) -> None:
         apart(session_dir)
+        if self.copied:
+            place.write(session_dir / "hx.json", self.copied)
         super().open(session_dir, cwd=cwd)
         a = self.agent
         a.__class__ = Front
@@ -292,7 +297,7 @@ class Terminal(ui.Interactive):
             self.finish_snapshot()
 
     def conduct(self, text: str, images: Any, on_cancel: Any) -> tuple[str, str]:
-        from .cli import Wrong, only_one
+        from .cli import Busy, Wrong, only_one
 
         s = self.setup
         if s is None:
@@ -306,6 +311,8 @@ class Terminal(ui.Interactive):
         a.added = self.added
         a.given, a.on_cancel, self.front_stopped = images, lambda: (setattr(self, "front_stopped", True), on_cancel and on_cancel()), False
         self.request, self.straight = text, bool(images) or straight(text, bool(t.here))
+        if not t.here and text.strip().lower().rstrip(".!") in GO_ON:  # a model that is told only this looks for work of its own
+            return "error", "There is nothing to continue: no request has been started in this conversation. Send the request itself, or open an earlier conversation with /resume."
         last = (t.past() or [None])[-1]
         self.listen(text)
         try:
@@ -316,6 +323,8 @@ class Terminal(ui.Interactive):
             if not self.front_stopped and on_cancel:
                 on_cancel()
             raise Cancelled() from None
+        except Busy as exc:
+            return "error", f"{exc} Then send your message again: ↑ brings it back. Nothing of it has been started."
         except (Trouble, Wrong, SetupError, RuntimeError) as exc:
             if self.stopping:
                 raise Cancelled() from None
@@ -518,8 +527,6 @@ class Terminal(ui.Interactive):
         """what HX says on the way. A run in the background waits with it until nobody is writing"""
         if line.strip() == "job: second pair of eyes" and self.reviewer:
             line = f"{self.reviewer.name} checks for missing requirements"
-        line = re.sub(r"\b0 remarks, 0 of them count$", "No remarks", re.sub(r"\b1 remarks, 1 of them count$", "1 remark, and it counts", re.sub(r"\b1 remarks, 0 of them count$", "1 finding, not accepted", line)))
-        line = line.replace(", 0 of them count", ", none of them counts").replace(", 1 of them count", ", 1 of them counts")
         if threading.current_thread() in self.speakers:
             self.renderer.notice(line.strip(), "warn" if line.startswith(("refused", "The ")) else "dim")
         else:
@@ -752,6 +759,12 @@ class Terminal(ui.Interactive):
         done = sum(p["dollars"] or 0 for p in map(Past, self.talk.here))
         return done + ((dollars(self.coder.spent) or 0) if self.busy and self.coder else 0)
 
+    def replay(self, resumed: bool = True, every: bool = False) -> None:
+        super().replay(False, every)
+        if resumed:  # what the library says here leaves out the reviewer and the steps beside the conversation
+            n = len(self.talk.here)
+            self.renderer.notice(f"Resumed · {n} request{'s' * (n != 1)} so far" + (f" · ${self.cost():.2f}" if self.cost() >= 0.005 else ""))
+
     def models_line(self) -> str:
         s = self.setup
         return f"{s.small.model}{f' ({s.small.effort})' if s.small.effort else ''} works, {s.reviewer.model + ' reviews' if s.reviewer else 'nobody reviews'}" if s else "no model yet"
@@ -799,6 +812,11 @@ class Terminal(ui.Interactive):
         if word == "/model":
             self.pick_small(arg.strip())
             return None
+        if word == "/usage":
+            super().command(text)
+            if self.cost() >= 0.005:
+                self.say(f"With the reviewer and the steps beside this conversation: ${self.cost():.2f} at list prices", "dim")
+            return None
         if word == "/export":
             self.export(arg.strip())
             return None
@@ -827,9 +845,13 @@ class Terminal(ui.Interactive):
         there = options(part)
         rows = [(getattr(OFFERS[k], part).model + f"  {getattr(OFFERS[k], part).effort}", OFFERS[k].title + ("" if ready(k) else f" · needs: {OFFERS[k].sign_in}")) for k in there]
         used = getattr(self.setup, part, None)
-        at = next((i for i, k in enumerate(there) if str(getattr(OFFERS[k], part)) == str(used)), next((i for i, k in enumerate(there) if used and getattr(OFFERS[k], part).model == used.model), len(rows) + len(more) - 1 if part == "reviewer" and not used else 0))
+        ways = {i: getattr(OFFERS[k], part) for i, k in enumerate(there)}
+        same = [i for i, o in ways.items() if used and (o.engine, o.model) == (used.engine, used.model) and o.options.items() <= used.options.items()]  # the ChatGPT plan and an OpenAI key offer the same model
+        at = (same or [i for i, o in ways.items() if used and o.model == used.model] or [len(rows) + len(more) - 1 if part == "reviewer" and not used else 0])[0]
         n = self.select("Working model" if part == "small" else "Reviewer", rows + more, initial=at, subtitle="Or specify one after the command: ENGINE/MODEL:EFFORT")  # Enter changes nothing
-        return None if n is None else getattr(OFFERS[there[n]], part) if n < len(there) else n - len(there)
+        if n is None or n in same and ways[n].effort == used.effort:
+            return None
+        return ways[n] if n < len(there) else n - len(there)
 
     def pick_small(self, arg: str) -> None:
         free = bool(self.setup and self.setup.small.engine == "builtin")
@@ -865,8 +887,48 @@ class Terminal(ui.Interactive):
             self.forget_inputs()
             self.start_over()
 
+    def fork(self) -> None:
+        self.copied = dict(self.kept)
+        try:
+            super().fork()
+        finally:
+            self.copied = {}
+
+    @contextlib.contextmanager
+    def yours_kept(self) -> Iterator[None]:
+        """/undo restores whole files. What you have changed in them during the request is put back afterwards."""
+        for p in map(Past, reversed(self.talk.here)):
+            s = p.state()
+            names = [*(s.get("theirs") or []), *(s.get("beside") or [])]
+            if names and (m := p.marks(self.cwd)):
+                break
+        else:
+            yield
+            return
+        shown = f"{', '.join(names[:8])}{' …' if len(names) > 8 else ''}"
+        self.say(f"You changed files yourself during the request: {shown}. /undo lists them too, but your changes are kept.", "warn")
+        marks, start, end = m
+        before = marks.take()
+        for n in names:
+            if (self.cwd / n).is_file():
+                (p.at / "yours" / n).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(self.cwd / n, p.at / "yours" / n)
+        yield
+        after = marks.take()
+        gone = [n for _, n in marks.changed(before, after) if n in names]
+        if not gone:
+            return
+        wanted = marks.moved(after, s["first"], start, [n for n in gone if n in s["beside"]]) if s.get("beside") else after
+        wanted = marks.moved(wanted, start, end, [n for n in gone if n in s["theirs"]])
+        kept = marks.put_back(wanted, marks.changed(wanted, after))
+        if kept:
+            self.say(f"Your own changes are kept: {', '.join(kept)}")
+        if lost := [n for n in gone if n not in kept]:
+            self.say(f"Your changes do not fit into the restored files: {', '.join(lost)}. The files from before /undo are in {p.at / 'yours'}", "warn")
+
     def undo(self) -> None:
-        super().undo()
+        with self.yours_kept():
+            super().undo()
         for p in map(Past, reversed(self.talk.here)):
             if p["files"] and not p["undone"]:
                 if (m := p.marks(self.cwd)) and not m[0].since(m[1], p["files"]):
@@ -936,7 +998,7 @@ class Terminal(ui.Interactive):
 
     def hx_all(self, arg: str) -> None:
         last = next((p for p in reversed(self.talk.here) if (p / "answer.md").is_file()), None)
-        self.renderer.info(ui.Md((last / "answer.md").read_text(encoding="utf-8")) if last else Text("There is no answer yet.", style="dim"))
+        self.renderer.info(ui.Md(Past(last).everything()) if last else Text("There is no answer yet.", style="dim"))
 
     def judged(self, verdict: str, why: str) -> None:
         p = self.talk.judge(verdict, why)

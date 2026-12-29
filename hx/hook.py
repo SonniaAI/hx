@@ -340,6 +340,10 @@ def switch(agent: str, on: bool) -> str:
     except ValueError as exc:
         return f"{title}: {path} is not valid JSON ({exc}), so HX did not modify it"
     before = json.dumps(data, sort_keys=True)
+    if not on and not _mine(data):
+        with contextlib.suppress(OSError):
+            without_skill(agent)
+        return f"{title}: no hooks of HX, nothing to remove"
     change(data, on)
     if json.dumps(data, sort_keys=True) != before:
         path.parent.mkdir(parents=True, exist_ok=True)

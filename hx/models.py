@@ -82,6 +82,7 @@ class Job:
     asks: Callable[..., bool] | None = None  # puts the question of a rule to the user, for a program whose commands are looked at in a process of their own
     session: str = ""  # a conversation of the program that this goes on from; afterwards the one that it was
     ran: Callable[[str, str, bool | None, float | None], None] = lambda *_: None  # hears of every tool call once it is over: tool, arguments, did it succeed (None: not known), seconds
+    pause: Callable[[bool], str] = lambda _: ""  # from an engine that waits for it: right before a command (True) and right after it (False). What it returns before a command, the model reads with the result
 
 
 def arguments(given: Any) -> str:
@@ -212,14 +213,19 @@ def _worker() -> Any:
                 args = args | {"timeout_s": int(max(20, min(float(args.get("timeout_s") or 300), 3600, left)))}
             except (TypeError, ValueError):
                 pass  # FreeHand explains what is wrong with it
+            note = "\n".join(x for x in (note, job.pause(True)) if x)
             self.code, began = None, time.time()
             try:
                 result = super().tool_bash(args, k)
             finally:
+                job.pause(False)
                 job.ran("bash", command, None if self.code is None else self.code == 0, round(time.time() - began, 1))
             if job.guard and self.code is not None:
                 note = "\n".join(x for x in (note, job.guard.after(command, self.code)) if x)
-            return result + (f"\n[{note}]" if note else "") + ("\n[The time is nearly up. Finish now.]" if left < 300 else "")
+            notes = [f"[{x}]" for x in (note, "The time is nearly up. Finish now." if left < 300 else "") if x]
+            body, _, end = result.rpartition("\n")
+            # the interface reads the last line as the exit status, so that has to stay the last one
+            return "\n".join(x for x in (body, *notes, end) if x) if notes and end.startswith(("[exit ", "[killed ")) else "\n".join((result, *notes))
 
     return Worker
 
@@ -307,7 +313,7 @@ class FreeHand(Engine):
                 self.running.discard(agent)
         used = self._spent(agent, before)
         if status not in ("replied", "done"):
-            raise Trouble(ours(" ".join(str(reply).split())) or status, used, final=status in ("stopped_usage_limit", "stopped_refusal"))
+            raise Trouble(ours(" ".join(str(reply).split())) or status, used, final=status in ("stopped_usage_limit", "stopped_refusal") or "nothing is listening at" in str(reply))
         return str(reply or ""), used
 
     def _answer(self, system: str, question: str, effort: str, seconds: int) -> tuple[str, Used]:

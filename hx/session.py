@@ -77,9 +77,17 @@ class Past:
         s, m = self.state(), Marks(folder, self.at)
         return (m, s["start"], s["end"]) if s.get("start") and s.get("end") and m.git.is_dir() else None
 
-    def line(self) -> str:
+    def everything(self) -> str:
+        """the whole answer, and what the reviewer said that the rules did not accept"""
+        text = (self.at / "answer.md").read_text(encoding="utf-8")
+        rest = [f"- {p['point']}" + (f" ({p['why']})" if p.get("why") else "") for s in self.state().get("log") or [] for i, p in enumerate(s.get("points") or []) if i not in (s.get("kept") or [])]
+        return text + ("\n**Findings of the reviewer that the rules did not accept, so nothing was done about them:**\n\n" + "\n".join(rest) + "\n" if rest else "")
+
+    def line(self, running: bool = True) -> str:
+        """running: can it still be? A process that was killed has left this status behind"""
+        status = "broken off" if self["status"] == "running" and not running else self["status"]
         cost = "" if self["dollars"] is None else f"${self['dollars']:.2f}"
-        mark = {"good": "good", "bad": "bad"}.get(self["verdict"] or "", "") or ("taken back" if self["undone"] else "") or {"done": ""}.get(self["status"], self["status"] or "?")
+        mark = {"good": "good", "bad": "bad"}.get(self["verdict"] or "", "") or ("taken back" if self["undone"] else "") or {"done": ""}.get(status, status or "?")
         return f"{(self['began'] or '')[:16].replace('T', ' '):16}  {self['kind'] or '?':8}  {duration(self['minutes'] or 0, True):>7}  {cost:>7}  {mark:11}  {short(self['request'] or '', 70)}"
 
 
@@ -189,9 +197,10 @@ class Session:
         try:
             if m := p.marks(self.folder):
                 marks, start, end = m
-                p.put(files=[name for _, name in marks.changed(start, end)])
+                yours = p.state().get("theirs") or []
+                p.put(files=[name for _, name in marks.changed(start, end) if name not in yours])
                 if p["files"]:
-                    write(p.at / "change.diff", marks.diff(start, end, "--binary") + "\n")
+                    write(p.at / "change.diff", marks.diff(start, end, "--binary", paths=[".", *(f":(exclude,literal){n}" for n in yours)]) + "\n")
         except NoMark:
             pass
 
@@ -208,7 +217,7 @@ class Session:
                 if since and not force:
                     return [], since
                 p.put(undone=True)
-                back = marks.put_back(start, marks.changed(start, end), p.at / "undone")
+                back = marks.put_back(start, [c for c in marks.changed(start, end) if c[1] in p["files"]], p.at / "undone")
                 self.over(p, None)  # type: ignore[arg-type]
                 self.share(p)
                 return back, since
@@ -303,7 +312,7 @@ def talk(s: Session, tell: Callable[[str], None], rules: Callable[[], str] = lam
                 p = s.judge(word[1:], rest.strip())
                 tell(f"Rated {word[1:]}." if p else "There is no completed request to rate.")
             elif word == "/all":
-                show((s.past()[-1].at / "answer.md").read_text(encoding="utf-8") if s.past() else "")
+                show(s.past()[-1].everything() if s.past() else "")
             elif word == "/new":
                 s.here = []
                 tell("A new conversation.")
