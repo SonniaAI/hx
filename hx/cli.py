@@ -274,6 +274,13 @@ def cmd_request(a: argparse.Namespace) -> int:
                            tell=lambda line: tell(f"  {line}"), watch=watch, ask=question if someone_there() else None, over=over, share=sharing)
     if sharing and not look:
         sharing.begin()
+    if a.list and not (a.undo or a.good or a.bad is not None):  # reads only, so another HX may work meanwhile
+        try:
+            with only_one(here / ".hx"):
+                busy = False
+        except Busy:
+            busy = True
+        return look_back(talk, a, busy)
     with only_one(here / ".hx"):
         try:
             if look:
@@ -306,10 +313,11 @@ def cmd_request(a: argparse.Namespace) -> int:
     return 0
 
 
-def look_back(s: session.Session, a: argparse.Namespace) -> int:
-    """about earlier requests, without any model"""
+def look_back(s: session.Session, a: argparse.Namespace, busy: bool = False) -> int:
+    """about earlier requests, without any model. busy: does another HX work here? Only then can the newest request be running"""
     if a.list:
-        print("\n".join(p.line() for p in s.past()) or 'No requests in this folder yet. Start with: hx "the request"')
+        past = s.past()
+        print("\n".join(p.line(busy and p is past[-1]) for p in past) or 'No requests in this folder yet. Start with: hx "the request"')
     if a.undo:
         back, since = s.undo(a.force)
         if since and not back:

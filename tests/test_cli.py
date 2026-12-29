@@ -119,6 +119,21 @@ class Cli(Case):
         self.assertIn("migrations/1.sql: Not allowed by the rule “old”: Write a new one.", out)
         self.assertEqual((self.project / "migrations/1.sql").read_text(), "changed\n", "check changes nothing")
 
+    def test_the_list_while_another_hx_works_and_after_one_was_killed(self):
+        import fcntl
+        with self.models(Fake(self.project, [CHANGE], [edits("x = 2\\n", "Made it two.")])):
+            self.hx("--folder", str(self.project), "Make x two")
+        at = next((self.project / ".hx/requests").glob("[0-9]*/request.json"))
+        at.write_text(json.dumps(json.loads(at.read_text()) | {"status": "running"}))
+        with open(self.project / ".hx" / "lock", "w") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            code, out, err = self.hx("--folder", str(self.project), "--list")
+            self.assertEqual(code, 0, err)
+            self.assertIn("running", out)
+        out = self.hx("--folder", str(self.project), "--list")[1]
+        self.assertIn("broken off", out)
+        self.assertNotIn("running", out)
+
     def test_two_at_once(self):
         import fcntl
         (self.project / ".hx").mkdir()

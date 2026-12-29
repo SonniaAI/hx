@@ -83,9 +83,11 @@ class Past:
         rest = [f"- {p['point']}" + (f" ({p['why']})" if p.get("why") else "") for s in self.state().get("log") or [] for i, p in enumerate(s.get("points") or []) if i not in (s.get("kept") or [])]
         return text + ("\n**Findings of the reviewer that the rules did not accept, so nothing was done about them:**\n\n" + "\n".join(rest) + "\n" if rest else "")
 
-    def line(self) -> str:
+    def line(self, running: bool = True) -> str:
+        """running: can it still be? A process that was killed has left this status behind"""
+        status = "broken off" if self["status"] == "running" and not running else self["status"]
         cost = "" if self["dollars"] is None else f"${self['dollars']:.2f}"
-        mark = {"good": "good", "bad": "bad"}.get(self["verdict"] or "", "") or ("taken back" if self["undone"] else "") or {"done": ""}.get(self["status"], self["status"] or "?")
+        mark = {"good": "good", "bad": "bad"}.get(self["verdict"] or "", "") or ("taken back" if self["undone"] else "") or {"done": ""}.get(status, status or "?")
         return f"{(self['began'] or '')[:16].replace('T', ' '):16}  {self['kind'] or '?':8}  {duration(self['minutes'] or 0, True):>7}  {cost:>7}  {mark:11}  {short(self['request'] or '', 70)}"
 
 
