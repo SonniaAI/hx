@@ -7,11 +7,13 @@ open conversation, the others in the background.
 from __future__ import annotations
 
 import contextlib
+import filecmp
 import inspect
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -884,8 +886,29 @@ class Terminal(ui.Interactive):
             self.forget_inputs()
             self.start_over()
 
+    def copies(self) -> Path | None:
+        """The files as they are before an undo. The library restores all that changed since a message, whoever changed it."""
+        self._wait_snapshot()
+        entries = [] if self.snaps.disabled else self.snaps.entries()
+        names = [name for sort, name in self.snaps.changes_since(entries[-1]["commit"]) if sort != "D"] if entries else []
+        names = [n for n in names if (self.cwd / n).is_file() and not (self.cwd / n).is_symlink()]
+        if not names:
+            return None
+        home, n = self.talk.here[-1] if self.talk.here else self.dir, 1
+        while (kept := home / ("undone" if n == 1 else f"undone.{n}")).exists():
+            n += 1
+        for name in names:
+            (kept / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(self.cwd / name, kept / name)
+        return kept
+
     def undo(self) -> None:
+        kept = self.copies()
         super().undo()
+        if kept and all((self.cwd / f.relative_to(kept)).is_file() and filecmp.cmp(f, self.cwd / f.relative_to(kept), shallow=False) for f in kept.rglob("*") if f.is_file()):
+            shutil.rmtree(kept, ignore_errors=True)  # nothing was undone
+        elif kept:
+            self.say(f"The replaced versions, including anything you saved during that request, are in {kept}", "dim")
         for p in map(Past, reversed(self.talk.here)):
             if p["files"] and not p["undone"]:
                 if (m := p.marks(self.cwd)) and not m[0].since(m[1], p["files"]):

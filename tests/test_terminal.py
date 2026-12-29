@@ -271,6 +271,20 @@ class Conversation(Interface):
         self.assertEqual(dict(seen).get("classify"), True, seen)
         self.assertEqual(dict(seen).get("work"), False, seen)
 
+    def test_an_undo_keeps_what_the_user_saved_meanwhile(self):
+        app = self.open(CHANGE, {"bash": "echo 'x = 2' > a.py; echo mine > mine.txt"}, "Made it two.")
+        self.say("Please make x two in the file a.py")
+        with mock.patch.object(app, "select", lambda *a, **k: 0):
+            self.say("/undo")
+        self.assertTrue((self.project / "mine.txt").exists())
+        self.assertEqual(list((self.project / ".hx").rglob("undone*")), [], "nothing was undone, so there is no copy")
+        with mock.patch.object(app, "select", lambda *a, **k: 1):
+            said = self.say("/undo")
+        self.assertFalse((self.project / "mine.txt").exists())
+        kept = next((self.project / ".hx").rglob("undone"))
+        self.assertEqual(((kept / "mine.txt").read_text(), (kept / "a.py").read_text()), ("mine\n", "x = 2\n"))
+        self.assertIn(kept.parent.name, said)
+
     def test_a_terminal_that_is_closed_ends_the_command_too(self):
         app = self.open(CHANGE, {"bash": "echo $$ > pid; exec sleep 60"}, "done")
         pid = self.project / "pid"
