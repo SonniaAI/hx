@@ -173,7 +173,7 @@ class Program(Server):
             for line in process.stdout or ():
                 try:
                     x = json.loads(line)
-                except ValueError:  # some programs print a greeting
+                except (ValueError, RecursionError):  # some programs print a greeting
                     continue
                 try:
                     self._got(x)

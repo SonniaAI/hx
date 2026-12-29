@@ -166,6 +166,12 @@ class Rules(Gateways):
         a.p.stdin.write('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_order","arguments":{"order_id":NaN}}}\n')
         self.assertEqual(self.names(), [])
 
+    def test_a_message_that_is_nested_too_deeply(self):
+        a = self.begin()
+        a.p.stdin.write("[" * 100000 + "\n")
+        a.p.stdin.flush()
+        self.assertEqual(a.text("get_order", order_id="7"), "get_order is done", "the gateway goes on")
+
     def test_reminders_and_what_has_been_called(self):
         a = self.begin()
         self.assertIn("cannot be opened again", a.text("close_order", order_id="none"))

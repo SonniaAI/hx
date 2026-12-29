@@ -614,7 +614,7 @@ def serve() -> int:
                 continue
             try:
                 m = json.loads(line, parse_constant=no_number)
-            except ValueError:
+            except (ValueError, RecursionError):  # the second one: a thousand brackets in each other
                 out({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "this is not JSON"}})
                 continue
             g.handle(m)
