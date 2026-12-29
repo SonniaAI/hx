@@ -71,6 +71,21 @@ class Steps(Case):
         self.assertEqual(done.steps[-1]["answered"], False)
         self.assertEqual(done.text, "done")
 
+    def test_a_model_that_does_not_exist_is_not_asked_again(self):
+        import os, sys
+        from unittest import mock
+        from hx.models import Claude, Spec
+        program = self.root / "bin" / "claude"
+        program.parent.mkdir()
+        program.write_text(f"#!{sys.executable}\nimport json, sys\nsys.stdin.read()\nprint(json.dumps(dict(type='result', subtype='success', is_error=True, result=\"There's an issue with the selected model (x). It may not exist or you may not have access to it. Run --model to pick a different model.\", usage={{}})))\n")
+        program.chmod(0o755)
+        with mock.patch.dict(os.environ, {"PATH": f"{program.parent}:{os.environ['PATH']}"}):
+            engine = Claude(Spec("claude", "x"), self.project)
+            self.assertIsNone(engine.ask("a", "b")[0])
+        self.assertIn("fatal: Claude Code: There's an issue with the selected model", engine.trouble)
+        self.assertNotIn("--model", engine.trouble, "HX has no such option")
+        self.assertIn("hx setup", engine.trouble)
+
     def test_a_question_is_shared_and_changes_nothing(self):
         def part(job):
             if job.step == "trials":
@@ -185,6 +200,31 @@ class Steps(Case):
             return "done"
         p, _ = self.session(Fake(self.project, [CHANGE], [act])).ask("x")
         self.assertEqual(p["files"], ["a.py"])
+    def test_what_the_user_saves_during_a_question_stays(self):
+        def part(job):
+            if job.step == "trials":
+                bash(job, "echo x > new.txt")
+                time.sleep(0.3)
+                (self.project / "a.py").write_text("x = 1  # mine\n")
+                (self.project / "mine.txt").write_text("mine\n")
+            return "It adds."
+        told = []
+        self.session(Fake(self.project, [QUESTION], part), tell=told.append).ask("How does it work?")
+        self.assertEqual(((self.project / "a.py").read_text(), (self.project / "mine.txt").read_text()), ("x = 1  # mine\n", "mine\n"))
+        self.assertFalse((self.project / "new.txt").exists())
+        line = next(t for t in told if "Reverted" in t)
+        self.assertTrue("new.txt" in line and "a.py" not in line and "mine.txt" not in line, told)
+
+    def test_an_undo_that_failed_can_be_repeated(self):
+        small = Fake(self.project, [CHANGE], [lambda job: bash(job, "rm a.py; mkdir a.py; echo 1 > a.py/b") or "done"])
+        s = self.session(small)
+        s.ask("x")
+        (self.project / "a.py" / "mine").write_text("1")
+        with self.assertRaises(RuntimeError):
+            s.undo()
+        (self.project / "a.py" / "mine").unlink()
+        self.assertEqual(sorted(s.undo()[0]), ["a.py", "a.py/b"])
+        self.assertEqual((self.project / "a.py").read_text(), "x = 1\n")
 
     def test_a_folder_without_git_has_no_changes_only_jobs(self):
         import shutil
@@ -292,6 +332,40 @@ class Jobs(Case):
         self.assertIn("three quite different ways", small.said[2])
         for said in small.said[1:]:
             self.assertIn("- `git push origin main`\nDo not look for a way round it.", said)
+    def test_the_form_after_another_block(self):
+        from hx.stay import form_of
+        found, around, wrong = form_of("It printed:\n\n```text\nmade demo\n```\n\nThat is all.\n\n" + form(("a", "met", "", ""), said="").strip() + "\n\nBye.")
+        self.assertEqual((found["requirements"][0]["what"], around, wrong), ("a", "It printed:\n\n```text\nmade demo\n```\n\nThat is all.\n\nBye.", ""))
+
+    def test_a_job_says_that_it_goes_on_after_the_review(self):
+        (self.project / "out.txt").write_text("hello\n")
+        good, told = ("greets", "met", "cat out.txt", "hello"), []
+        reviewer = Fake(self.project, [json.dumps({"points": []})], name="strong")
+        small = Fake(self.project, [JOB], [lambda job: [form(good)] * 3])
+        Session(self.project, small, reviewer, packs=SAFETY, tell=told.append).ask("Write out.txt with hello")
+        at = next(i for i, t in enumerate(told) if "second pair of eyes" in t)
+        self.assertIn("0 remarks, 0 of them count", told[at + 1])
+        self.assertNotIn("job: completing", told)
+        told.clear()
+        reviewer = Fake(self.project, [json.dumps({"points": [remark("the file has no second line", 4)]})], name="strong")
+        turns = [form(good), form(good, ("one line is enough", "met", "cat out.txt", "hello", 1))]
+        Session(self.project, Fake(self.project, [JOB], [lambda job: turns]), reviewer, packs=SAFETY, tell=told.append).ask("Write out.txt with hello")
+        self.assertIn("job: completing", [t.strip() for t in told])
+
+    def test_esc_ends_a_check_that_hx_runs_itself(self):
+        import os
+        import threading
+        from hx.agent import shell
+        stopped = threading.Event()
+        threading.Timer(0.5, stopped.set).start()
+        began = time.time()
+        with self.assertRaises(Stopped):
+            shell(self.project, "echo $$ > pid; exec sleep 6", 30, stopped)
+        self.assertLess(time.time() - began, 4)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int((self.project / "pid").read_text()), 0)
+        self.assertEqual(shell(self.project, "echo a; sleep 0.6; echo b; exit 3", 30, threading.Event()), ("a\nb\n", 3))
+        self.assertEqual(shell(self.project, "echo a; sleep 6", 1), ("a\n", 124))
 
     def test_going_in_circles(self):
         small, _, done = self.job([form(("a", "unmet", "", ""))] * 4)
@@ -300,6 +374,23 @@ class Jobs(Case):
         self.assertIn("read the task again from the top", small.said[3])
         self.assertGreater(small.harder_calls, 0)
         self.assertIn("- [ ] a", done.text, "it ends, and says what is open")
+
+    def test_a_job_without_its_proof_is_not_reported_as_finished(self):
+        import contextlib, io
+        from unittest import mock
+        from hx import cli
+        from hx.session import report
+        from hx.setup import Setup
+        (self.project / "out.txt").write_text("hello\n")
+        good, bad = ("greets", "met", "cat out.txt", "hello"), ("is fast", "unmet", "", "")
+        Setup(Fake(self.project).spec).write()
+        for turns, code, says in (([form(good)], 0, ""), ([form(good, bad)] * 4, 1, "1 of 2 requirements"), (["Finished!"] * 5, 1, "no proof")):
+            _, p, done = self.job(list(turns))
+            self.assertEqual(says in done.unproven and bool(done.unproven), bool(code), done.unproven)
+            self.assertEqual(any(done.unproven in line for line in report(p, done)) and bool(done.unproven), bool(code))
+            err = io.StringIO()
+            with mock.patch.object(cli, "engine", lambda *a: Fake(self.project, [JOB], [lambda job: list(turns)])), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                self.assertEqual(cli.main(["-p", "--folder", str(self.project), "--alone", "Write out.txt with hello"]), code, err.getvalue())
 
     def test_the_review_is_owed_an_answer(self):
         (self.project / "out.txt").write_text("hello\n")

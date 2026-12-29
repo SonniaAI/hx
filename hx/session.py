@@ -211,17 +211,22 @@ class Session:
         for p in reversed(self.past()):
             if p["files"] and not p["undone"]:
                 if not (m := p.marks(self.folder)):
-                    break
+                    raise NoMark(f"The state before the last change ({', '.join(p['files'][:12])}) is no longer stored, so HX cannot revert it. Nothing was changed.")
                 marks, start, end = m
                 since = marks.since(end, p["files"])
                 if since and not force:
                     return [], since
-                p.put(undone=True)
                 back = marks.put_back(start, [c for c in marks.changed(start, end) if c[1] in p["files"]], p.at / "undone")
+                p.put(undone=True)
                 self.over(p, None)  # type: ignore[arg-type]
                 self.share(p)
                 return back, since
         return [], []
+
+    @staticmethod
+    def still_committed(p: Past | None) -> str:
+        """An undo restores files. What was committed during the request stays in the history."""
+        return f"Commits made during that request remain. `git log {p['head'][:12]}..HEAD` lists what was committed since it began." if p and p["committed"] and p["head"] else ""
 
     def fates(self) -> None:
         """What became of earlier changes says more about them than any question to you: are the files as HX left them, changed further, or as they were before?"""
@@ -270,9 +275,11 @@ def report(p: Past, done: Outcome, plan: str = "") -> list[str]:
     """the lines under an answer"""
     out = []
     if p["files"]:
-        out.append(f"Changed: {', '.join(p['files'][:12])}{' …' if len(p['files']) > 12 else ''}. " + ("Committed, as requested." if p["committed"] else "Nothing is committed."))
+        out.append(f"Changed: {', '.join(p['files'][:12])}{' …' if len(p['files']) > 12 else ''}. " + ("Committed during this request." if p["committed"] else "Nothing is committed."))
     if any(s.get("step") == "review" and not s.get("answered") for s in done.steps):
         out.append("The reviewer did not answer, so this change has not been reviewed.")
+    if done.unproven:
+        out.append(done.unproven)
     if len(done.text) > len(done.short or done.text) + 200:
         out.append(f"Complete findings (names, values, experiments): {p.at / 'answer.md'}")
     cost = f", ${p['dollars']:.2f}" + (f" at list prices ({plan})" if plan else "") if p["dollars"] is not None else ""

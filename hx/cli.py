@@ -24,7 +24,10 @@ import contextlib
 import os
 from pathlib import Path
 import re
+import select
 import shutil
+import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -50,6 +53,8 @@ Conversations and single requests:
     hx --good, --bad WHY  rate the last result; later requests are told WHY
     hx request --help     further options: --kind, --full, --show, --alone, --hours,
                           --note, --file
+    Exit status of hx -p: 0 completed, 1 a job ended without proof of every
+    requirement, 2 not completed, 130 interrupted
 
 Rules:
     hx rules [PACK]       print the rules; also: mine, add WISH, edit, push FILE,
@@ -101,6 +106,50 @@ def question(what: str, say: str) -> bool:
             return sys.stdin.readline().strip().lower() in ("y", "yes", "j", "ja", "o", "oui", "s", "si", "sí")
         except (OSError, ValueError):
             return False
+
+
+MOST_INPUT, INPUT_WITHIN = 200_000, 10.0  # bytes, seconds
+
+
+def piped() -> str:
+    """what another program or a file hands over on standard input: git diff | hx -p "review this\""""
+    try:
+        f = sys.stdin.fileno()
+        kind = os.fstat(f).st_mode
+    except (OSError, ValueError, AttributeError):
+        return ""
+    if not (stat.S_ISFIFO(kind) or stat.S_ISREG(kind) or stat.S_ISSOCK(kind)):
+        return ""
+    # a program that starts HX may leave a pipe open and never write to it
+    if not stat.S_ISREG(kind) and os.name != "nt" and not select.select([f], [], [], INPUT_WITHIN)[0]:
+        tell(f"Nothing arrived on standard input within {INPUT_WITHIN:.0f} seconds. Continuing without it. If a slow command writes to it, save its output to a file and name the file in the request; if no input is intended, add < /dev/null.")
+        return ""
+    given = sys.stdin.buffer.read(MOST_INPUT + 1)
+    if len(given) > MOST_INPUT:
+        raise Wrong(f"Standard input has more than {MOST_INPUT:,} bytes. Save it to a file in the project and name the file in the request.")
+    if b"\0" in given:
+        raise Wrong("Standard input is not text. Save it to a file in the project and name the file in the request.")
+    return given.decode("utf-8", "replace").strip()
+
+
+@contextlib.contextmanager
+def terminated(leave: bool = False) -> Iterator[list[int]]:
+    """SIGTERM and SIGHUP end a request as Ctrl-C does: otherwise its commands would go on without HX. Yields the signal that came. The interface goes on after Ctrl-C, so there they raise SystemExit (leave)."""
+    came: list[int] = []
+
+    def end(number: int, _: Any) -> None:
+        came.append(number)
+        raise SystemExit(128 + number) if leave else KeyboardInterrupt
+
+    names = [getattr(signal, n) for n in ("SIGTERM", "SIGHUP") if hasattr(signal, n)] if threading.current_thread() is threading.main_thread() else []
+    mine = [n for n in names if signal.getsignal(n) is signal.SIG_DFL]  # nohup ignores SIGHUP, and that stays so
+    for n in mine:
+        signal.signal(n, end)
+    try:
+        yield came
+    finally:
+        for n in mine:
+            signal.signal(n, signal.SIG_DFL)
 
 
 def folder_of(a: argparse.Namespace) -> Path:
@@ -235,6 +284,9 @@ def cmd_request(a: argparse.Namespace) -> int:
     text = " ".join(a.words)
     if a.file or text == "-":
         text = sys.stdin.read() if (a.file or "-") == "-" else Path(a.file).read_text(encoding="utf-8", errors="replace")
+    elif not (look or resume or someone_there()):
+        given = piped()
+        text = f"{text}\n\n# Standard input\n\n{given}" if text.strip() and given else text or given
     text = text.strip().encode("utf-8", "replace").decode()
     if not (text or look or resume or someone_there()) or a.print and not (text or look or resume):
         raise Wrong('A request is missing, for example: hx -p "the question, the change or the job"')
@@ -281,7 +333,7 @@ def cmd_request(a: argparse.Namespace) -> int:
         except Busy:
             busy = True
         return look_back(talk, a, busy)
-    with only_one(here / ".hx"):
+    with only_one(here / ".hx"), terminated() as came:
         try:
             if look:
                 return look_back(talk, a)
@@ -292,8 +344,10 @@ def cmd_request(a: argparse.Namespace) -> int:
             got = talk.resume() if resume else talk.ask(text, a.kind, a.more)
         except KeyboardInterrupt:
             tell("\nInterrupted. `hx --undo` reverts the changes made so far, `hx -p --resume` continues.")
-            return 130
+            return 128 + came[0] if came else 130
         except (Trouble, Stopped, RuntimeError) as exc:
+            if look:
+                raise Wrong(str(exc)) from None
             last = (talk.past() or [None])[-1]
             raise Wrong(f"{exc}\n" + (f"The changes made so far are in the folder: {', '.join(last['files'][:12])}. `hx --undo` reverts them." if last and last["files"] else "Nothing was changed.")
                         + " `hx -p --resume` continues from the last completed step.") from None
@@ -310,7 +364,7 @@ def cmd_request(a: argparse.Namespace) -> int:
         tell(f"{name}: {used['runs']} run{'' if used['runs'] == 1 else 's'}, {used['in']:,} tokens in, {used['out']:,} out" + ("" if used.get("dollars") is None else f", ${used['dollars']:.2f}"))
     for line in session.report(past, done, plan):
         tell(line)
-    return 0
+    return 1 if done.unproven else 0
 
 
 def look_back(s: session.Session, a: argparse.Namespace, busy: bool = False) -> int:
@@ -319,10 +373,15 @@ def look_back(s: session.Session, a: argparse.Namespace, busy: bool = False) -> 
         past = s.past()
         print("\n".join(p.line(busy and p is past[-1]) for p in past) or 'No requests in this folder yet. Start with: hx "the request"')
     if a.undo:
+        last = next((p for p in reversed(s.past()) if p["files"] and not p["undone"]), None)
         back, since = s.undo(a.force)
         if since and not back:
             raise Wrong(f"These files were edited since: {', '.join(since)}. --force reverts them anyway.")
         print(f"Put back: {', '.join(back)}" if back else "There is no change to revert.")
+        if back and last and (last.at / "undone").is_dir():
+            tell(f"The replaced versions, including anything you saved during that request, are in {last.at / 'undone'}")
+        if back and (remains := s.still_committed(last)):
+            tell(remains)
     if a.good or a.bad is not None:
         p = s.judge("good" if a.good else "bad", a.bad or "")
         if not p:

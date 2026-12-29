@@ -41,6 +41,19 @@ class Guarding(Case):
         why, _ = self.guard({"coding.safety": SAFETY}).before("npm publish")
         self.assertIn("nobody is here to answer", why)
 
+    def test_what_the_user_wrote_into_a_forbidden_file_can_be_found(self):
+        told = []
+        g = self.guard({"mine": program(OLD)}, tell=told.append)
+        old = self.project / "migrations" / "1.sql"
+        for text in ("mine\n", "of the model\n", "of the model\n"):
+            old.write_text(text)
+            g.after("ls", 0)
+        kept = self.root / "request" / "put-back" / "migrations"
+        self.assertEqual({f.name: f.read_text() for f in kept.iterdir()}, {"1.sql": "mine\n", "1.sql.2": "of the model\n"})
+        self.assertIn("old_migrations", told[0])
+        for part in ("Reverted", "migrations/1.sql", str(kept.parent)):
+            self.assertIn(part, told[1])
+
     def test_a_forbidden_file_is_put_back(self):
         g = self.guard({"mine": program(OLD)})
         old = self.project / "migrations" / "1.sql"

@@ -5,6 +5,7 @@ the programs of models.py.
 """
 from __future__ import annotations
 
+import contextlib
 from dataclasses import dataclass, field
 import json
 import os
@@ -40,6 +41,20 @@ class Outcome:
     spent: dict[str, Used] = field(default_factory=dict)  # model -> tokens, dollars and runs
     short: str = ""  # what to read first
 
+    @property
+    def unproven(self) -> str:
+        """what a job that has ended still lacks. Empty: every requirement is proven, or it was no job"""
+        last = next((s for s in reversed(self.steps) if s.get("step") == "stay"), None)
+        if not last:
+            return ""
+        if not last.get("hands"):
+            return "The job ended with no proof of its result."
+        hand = last["hands"][-1]
+        n, of = sum(isinstance(i, int) for i, _ in hand["open"]), len(hand["form"])
+        if n:
+            return f"The job is not finished: {n} of {of} requirement{'' if of == 1 else 's'} {'is' if n == 1 else 'are'} not proven."
+        return "The job is not finished: see what was left open." if hand["open"] else ""
+
 
 def together(jobs: list[Callable[[], Any]]) -> list[Any]:
     """Runs them at the same time and returns what each returned, or the exception that it raised. An interrupt by the user is not held up by them."""
@@ -72,18 +87,29 @@ def as_json(reply: str) -> dict[str, Any]:
     return json.loads(found[0])
 
 
-def shell(folder: Path, command: str, seconds: int) -> tuple[str, int]:
-    """a command of HX itself: (what it printed, its exit code)"""
+def shell(folder: Path, command: str, seconds: int, stopped: threading.Event | None = None) -> tuple[str, int]:
+    """a command of HX itself: (what it printed, its exit code). stopped: the user wants an end"""
     p = subprocess.Popen(["bash", "-c", command], cwd=folder, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
-    try:
-        out, _ = p.communicate(timeout=seconds)
-        code = p.returncode
-    except subprocess.TimeoutExpired:
-        try:
+    end = time.monotonic() + seconds
+
+    def kill() -> bytes:
+        with contextlib.suppress(OSError):
             os.killpg(p.pid, signal.SIGKILL)
-        except OSError:
-            pass
-        out, code = p.communicate()[0], 124
+        return p.communicate()[0]
+    try:
+        while True:
+            try:
+                out, code = p.communicate(timeout=max(0.0, min(0.2, end - time.monotonic())))[0], p.returncode
+                break
+            except subprocess.TimeoutExpired:
+                if stopped and stopped.is_set():
+                    raise Stopped("stopped by you") from None
+                if time.monotonic() >= end:
+                    out, code = kill(), 124
+                    break
+    except BaseException:  # also Ctrl-C: the command has a session of its own and would go on
+        kill()
+        raise
     return out[-400_000:].decode(errors="replace"), code
 
 
@@ -362,6 +388,10 @@ class Coder:
         reply = self._ask(self.reviewer, text("job_reader"), f"# The task\n{self.request}\n\n# The files as they are\n{files}\n\n# The form\n{form}")
         self.points = [p for p in (reply or {}).get("points") or [] if isinstance(p, dict) and p.get("point")][:8]
         self.counted = remarks.sort(self.points, job=True)
+        if reply is not None:
+            self.tell(f"{len(self.points)} remarks, {len(self.counted)} of them count")
+        if self.counted:
+            self.tell("job: completing")
         return [f"{p['point']}\n   Do: {p.get('do', '')}" for p in self.counted]
 
     def _check(self, command: str, seconds: int) -> tuple[str, int]:
@@ -373,7 +403,7 @@ class Coder:
             self._pause(True)
         began = time.time()
         try:
-            output, code = shell(self.folder, command, seconds)
+            output, code = shell(self.folder, command, seconds, self.stopped)
         finally:
             if self.exact:
                 self._pause(False)

@@ -7,6 +7,7 @@ open conversation, the others in the background.
 from __future__ import annotations
 
 import contextlib
+import filecmp
 import inspect
 import json
 import os
@@ -175,6 +176,7 @@ class Talk(Session):
     def _coder(self, p: Past, before: str = "") -> Coder:
         coder = super()._coder(p, before)
         self.screen.coder, coder.announce = coder, self.screen.announce  # type: ignore[method-assign]
+        self.screen.keep()  # now, so that "go on" finds the request if this process is killed
         return coder
 
 
@@ -219,6 +221,7 @@ class Terminal(ui.Interactive):
         self.reviewer: Engine | None = None
         self.block, self.now, self.form = False, "", None
         self.asking_lock, self.later, self.speakers = threading.Lock(), [], set()
+        self.alone = False  # in a step in which no model writes to the screen
         self.kept: dict[str, Any] = {}
         self.copied: dict[str, Any] = {}  # what HX knows of the conversation that /fork is copying
         self.offered: set[str] = set()  # rules that were offered in this conversation
@@ -257,6 +260,7 @@ class Terminal(ui.Interactive):
         self.talk = Talk(self.cwd, None, tell=self.told, ask=self.may, watch=self.watched, share=traces.Sharing(self.cwd))  # type: ignore[arg-type]
         self.talk.screen = self
         self.talk.here = [self.talk.home / n for n in self.kept["requests"] if (self.talk.home / n).is_dir()]
+        self.killed()
         r = self.renderer
         if not hasattr(r, "of_freehand"):
             r.of_freehand = (r.replay, r.doing)
@@ -272,6 +276,16 @@ class Terminal(ui.Interactive):
         if s:
             self.kept["small"] = {"engine": s.small.engine, "model": s.small.model, "effort": s.small.effort, "options": s.small.options}
         place.write(self.dir / "hx.json", self.kept)
+
+    def killed(self) -> None:
+        """A process that was killed has not written that its last request ended. Without that the request looks completed."""
+        from .cli import Wrong, only_one
+
+        last = Past(self.talk.here[-1]) if self.talk.here else None
+        if last and last["status"] == "running":
+            with contextlib.suppress(Wrong), only_one(self.cwd / ".hx"):  # Wrong: another process works on it
+                self.agent.journal("interrupt")
+                last.put(status="broken off")
 
     def replayed(self, e: dict[str, Any]) -> None:
         """a step of an earlier conversation, as it looked live: what HX has sent does not stand there as if you had typed it"""
@@ -482,9 +496,11 @@ class Terminal(ui.Interactive):
         """the lines under an answer"""
         say = self.renderer.notice
         if p["files"]:
-            say(f"Changed: {', '.join(p['files'][:8])}{' …' if len(p['files']) > 8 else ''}. " + ("Committed, as requested." if p["committed"] else "Not committed. /undo reverts it."))
+            say(f"Changed: {', '.join(p['files'][:8])}{' …' if len(p['files']) > 8 else ''}. " + ("Committed during this request." if p["committed"] else "Not committed. /undo reverts it."))
         if any(s.get("step") == "review" and not s.get("answered") for s in done.steps):
             say("The reviewer did not answer, so this change has not been reviewed.", "warn")
+        if done.unproven:
+            say(done.unproven, "warn")
         if len(done.text) > len(done.short or done.text) + 200:
             say("/all shows the complete findings, including names, values and experiments.")
             self.agent.notes.append(f"[harness] Two other runs have collected names and values and tried things out for this question. All of it stands in {p.at / 'answer.md'}.")
@@ -507,6 +523,7 @@ class Terminal(ui.Interactive):
         self.flush()
         assert self.coder is not None
         step, rule = steps[0][0], self.coder.rule_of(steps[0])[0]
+        self.alone = step in ("classify", "join", "review")
         who = self.reviewer.name if self.reviewer else ""
         line, self.now = {
             "classify": ("", "Reading the request"),
@@ -527,7 +544,11 @@ class Terminal(ui.Interactive):
         """what HX says on the way. A run in the background waits with it until nobody is writing"""
         if line.strip() == "job: second pair of eyes" and self.reviewer:
             line = f"{self.reviewer.name} checks for missing requirements"
-        if threading.current_thread() in self.speakers:
+        if line.strip() == "job: completing":
+            line = "The small model resolves the findings"
+        line = re.sub(r"\b0 remarks, 0 of them count$", "No remarks", re.sub(r"\b1 remarks, 1 of them count$", "1 remark, and it counts", re.sub(r"\b1 remarks, 0 of them count$", "1 finding, not accepted", line)))
+        line = line.replace(", 0 of them count", ", none of them counts").replace(", 1 of them count", ", 1 of them counts")
+        if self.alone or threading.current_thread() in self.speakers:
             self.renderer.notice(line.strip(), "warn" if line.startswith(("refused", "The ")) else "dim")
         else:
             self.later.append(line)
@@ -894,8 +915,24 @@ class Terminal(ui.Interactive):
         finally:
             self.copied = {}
 
+    def copies(self) -> Path | None:
+        """The files as they are before an undo. The library restores all that changed since a message, whoever changed it and when."""
+        self._wait_snapshot()
+        entries = [] if self.snaps.disabled else self.snaps.entries()
+        names = [name for sort, name in self.snaps.changes_since(entries[-1]["commit"]) if sort != "D"] if entries else []
+        names = [n for n in names if (self.cwd / n).is_file() and not (self.cwd / n).is_symlink()]
+        if not names:
+            return None
+        home, n = self.talk.here[-1] if self.talk.here else self.dir, 1
+        while (kept := home / ("undone" if n == 1 else f"undone.{n}")).exists():
+            n += 1
+        for name in names:
+            (kept / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(self.cwd / name, kept / name)
+        return kept
+
     @contextlib.contextmanager
-    def yours_kept(self) -> Iterator[None]:
+    def yours_kept(self, copies: Path | None) -> Iterator[None]:
         """/undo restores whole files. What you have changed in them during the request is put back afterwards."""
         for p in map(Past, reversed(self.talk.here)):
             s = p.state()
@@ -909,10 +946,6 @@ class Terminal(ui.Interactive):
         self.say(f"You changed files yourself during the request: {shown}. /undo lists them too, but your changes are kept.", "warn")
         marks, start, end = m
         before = marks.take()
-        for n in names:
-            if (self.cwd / n).is_file():
-                (p.at / "yours" / n).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(self.cwd / n, p.at / "yours" / n)
         yield
         after = marks.take()
         gone = [n for _, n in marks.changed(before, after) if n in names]
@@ -924,15 +957,22 @@ class Terminal(ui.Interactive):
         if kept:
             self.say(f"Your own changes are kept: {', '.join(kept)}")
         if lost := [n for n in gone if n not in kept]:
-            self.say(f"Your changes do not fit into the restored files: {', '.join(lost)}. The files from before /undo are in {p.at / 'yours'}", "warn")
+            self.say(f"Your changes do not fit into the restored files: {', '.join(lost)}. The files from before /undo are in {copies}", "warn")
 
     def undo(self) -> None:
-        with self.yours_kept():
+        copies = self.copies()
+        with self.yours_kept(copies):
             super().undo()
+        if copies and all((self.cwd / f.relative_to(copies)).is_file() and filecmp.cmp(f, self.cwd / f.relative_to(copies), shallow=False) for f in copies.rglob("*") if f.is_file()):
+            shutil.rmtree(copies, ignore_errors=True)  # nothing was undone
+        elif copies:
+            self.say(f"The replaced versions, including anything you saved during that request, are in {copies}", "dim")
         for p in map(Past, reversed(self.talk.here)):
             if p["files"] and not p["undone"]:
                 if (m := p.marks(self.cwd)) and not m[0].since(m[1], p["files"]):
                     p.put(undone=True)
+                    if remains := self.talk.still_committed(p):
+                        self.say(remains, "warn")
                     self.over(p, None)
                     self.talk.share(p)
                 break
@@ -1153,4 +1193,13 @@ def start(here: Path, first: str = "", go_on: bool = False, which: str | None = 
     app = Terminal(at, here, s, first="/resume" if choose else first or None, overrides=config(s.small))
     app.said_first = note
     app.talk.sharing.begin(app.talk.fates)
-    return app.run()
+    from .cli import terminated
+
+    with terminated(leave=True):
+        try:
+            return app.run()
+        finally:
+            if app.busy:  # ended by a signal: the command of the model must not outlive HX
+                app.interrupt()
+                if app.worker:
+                    app.worker.join(10)

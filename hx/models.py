@@ -186,9 +186,25 @@ class Engine:
 
 
 # ------------------------------------------------------------------------------------------------------------------------------------------- FreeHand
+def _your_path(shell: str, command: str, env: dict[str, str], login: bool = True) -> list[str]:
+    """The engine starts a login shell, and /etc/profile of Debian and macOS sets PATH anew there: `python` would not be the one of the activated virtual environment."""
+    from freehand.runtime import osutil
+
+    argv: list[str] = osutil.of_freehand(shell, command, env, login)
+    if not login or osutil.WINDOWS or not env.get("PATH"):
+        return argv
+    env["HX_PATH"] = env["PATH"]
+    return [shell, "-lc", 'PATH=$HX_PATH:$PATH; unset HX_PATH; __hx=$1; shift; eval "$__hx"', "bash", command]
+
+
 @functools.lru_cache(maxsize=1)
 def _worker() -> Any:
+    from freehand.runtime import osutil
     from freehand.runtime.agent import Agent, tool_specs
+
+    if not hasattr(osutil, "of_freehand"):
+        osutil.of_freehand = osutil.bash_argv
+        osutil.bash_argv = _your_path
 
     class Worker(Agent):
         """FreeHand's agent. HX stands before and behind its one tool."""
@@ -467,7 +483,8 @@ class Claude(Program):
             raise Trouble(f"Claude Code returned no answer. {' '.join(errors.split())[-300:]}")
         if last.get("is_error") or last.get("subtype") != "success":
             why = " ".join(str(last.get("result") or last.get("subtype") or "").split())[:400]
-            raise Trouble(f"Claude Code: {why}", used, final=any(x in why.lower() for x in ("login", "log in", "usage limit", "limit reached", "api key")))
+            why = why.replace("Run --model to pick a different model.", "Choose another one with `hx setup`, or with /model or /reviewer in a conversation.")
+            raise Trouble(f"Claude Code: {why}", used, final=any(x in why.lower() for x in ("login", "log in", "usage limit", "limit reached", "api key", "issue with the selected model")))
         return str(last.get("result") or ""), used, str(last.get("session_id") or "")
 
     def _answer(self, system: str, question: str, effort: str, seconds: int) -> tuple[str, Used]:

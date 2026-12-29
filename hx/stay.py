@@ -64,8 +64,9 @@ def form_of(reply: str) -> tuple[dict[str, Any] | None, str, str]:
     at = reply.find('{"requirements"')
     if at >= 0:
         try:
-            form, _ = json.JSONDecoder().raw_decode(reply[at:])
-            return form, reply[:at].strip(), ""
+            form, end = json.JSONDecoder().raw_decode(reply[at:])
+            head, tail = re.sub(r"```[ \t]*(?:hand-in|json)?\s*$", "", reply[:at]).strip(), re.sub(r"^\s*```", "", reply[at + end:]).strip()
+            return form, "\n\n".join(x for x in (head, tail) if x), ""
         except ValueError as exc:
             return None, reply, str(exc)
     return None, reply, ""

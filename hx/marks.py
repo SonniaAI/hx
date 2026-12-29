@@ -4,7 +4,7 @@ What git ignores is not seen here: a build folder, for example, or a file .env t
 """
 from __future__ import annotations
 
-import contextlib
+import filecmp
 import os
 from pathlib import Path
 import re
@@ -16,6 +16,10 @@ import subprocess
 LEFTOVERS = ("/.hx/", "__pycache__/", "*.pyc", ".pytest_cache/", ".mypy_cache/", ".ruff_cache/", "node_modules/", ".venv/", "venv/", ".tox/", ".gradle/", "target/debug/", "target/release/", ".DS_Store", "*.swp")
 
 
+# what `git add` says about files that this user cannot read, and about a repository inside without a commit. It keeps all others
+UNREADABLE = re.compile(r"Permission denied|^error: unable to index file |does not have a commit checked out$|^warning: |^hint: ")
+
+
 class NoMark(RuntimeError):
     """The state of the folder could not be kept."""
 
@@ -24,63 +28,71 @@ class Marks:
     def __init__(self, folder: Path, home: Path) -> None:
         """home: where the copies lie"""
         self.folder, self.home, self.git = Path(folder), Path(home), Path(home) / "files.git"
+        self.unborn: list[bytes] = []  # repositories inside without a commit, at the last `git add`
 
-    def _run(self, *arguments: str, seconds: int = 300, inside: str = "", fine: tuple[int, ...] = (0,), index: Path | None = None, given: bytes = b"") -> bytes:
-        """inside: a repository in the folder, which gets an index of its own. fine: the exit codes that are no trouble. index: another index than the usual one"""
-        argv = ["git", "-c", "safe.directory=*", "-c", "core.autocrlf=false", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.quotePath=false", f"--git-dir={self.git}", f"--work-tree={self.folder / inside}", *arguments]
-        index = index or (self.git / "index-inside" if inside else None)
-        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | ({"GIT_INDEX_FILE": str(index)} if index else {})
+    def _run(self, *arguments: str, seconds: int = 300, index: Path | None = None, given: bytes = b"") -> bytes:
+        """index: another index than the usual one"""
+        argv = ["git", "-c", "safe.directory=*", "-c", "core.autocrlf=false", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.quotePath=false", f"--git-dir={self.git}", f"--work-tree={self.folder}", *arguments]
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | {"LC_ALL": "C"} | ({"GIT_INDEX_FILE": str(index)} if index else {})
         try:
-            done = subprocess.run(argv, cwd=self.folder / inside, env=env, input=given, capture_output=True, timeout=seconds)
+            done = subprocess.run(argv, cwd=self.folder, env=env, input=given, capture_output=True, timeout=seconds)
         except FileNotFoundError:
             raise NoMark("HX needs git to keep the files as they were.") from None
         except subprocess.TimeoutExpired:
             raise NoMark(f"git needed more than {seconds} seconds to look at this folder.") from None
-        self.complaint = done.stderr.decode(errors="replace")
-        if done.returncode not in fine:
-            raise NoMark(f"git: {done.stderr.decode(errors='replace').strip()[-300:]}")
+        said = done.stderr.decode(errors="replace").strip()
+        if arguments[0] == "add":
+            self.unborn = re.findall(rb"^error: '(.+)/' does not have a commit checked out$", done.stderr, re.M)
+        if done.returncode and not (arguments[0] == "add" and done.returncode == 1 and all(UNREADABLE.search(line) for line in said.splitlines())):
+            raise NoMark(f"git: {said[-300:]}")
         return done.stdout
 
     def take(self) -> str:
         """keeps the files as they are now and returns a name for this state"""
-        if not self.git.is_dir():
+        first = not self.git.is_dir()
+        if first:
             self.git.parent.mkdir(parents=True, exist_ok=True)
             self._run("init", "-q", "--template=")
             (self.git / "info").mkdir(exist_ok=True)
-            (self.git / "info" / "attributes").write_text("* -text -ident -filter -working-tree-encoding\n", encoding="utf-8")  # every byte stays as it is
+            (self.git / "info" / "attributes").write_text("* -text -ident -filter -working-tree-encoding\n", encoding="utf-8")  # every byte stays as it is, whatever .gitattributes says
             (self.git / "info" / "exclude").write_text("\n".join(LEFTOVERS) + "\n", encoding="utf-8")
-        name = self._tree()
+        self._run("add", "-A", "--ignore-errors", ".")
+        self._look_inside()
+        if not first:
+            self._leave_out()
+        name = self._run("write-tree").decode().strip()
         if not re.fullmatch(r"[0-9a-f]{40,64}", name):
             raise NoMark("git gave no name for this state.")
+        if first:
+            (self.git / "info" / "first").write_text(name, encoding="utf-8")
+            (self.git / "info" / "unseen").write_bytes(self._run("ls-files", "-z", "--others", "--directory"))
         return name
 
-    def _tree(self, inside: str = "", depth: int = 0) -> str:
-        """Git keeps only the commit of a repository that lies in the folder, and stops at one without a commit. So the files of such a repository are read by themselves and put into the tree."""
-        if inside:
-            (self.git / "index-inside").unlink(missing_ok=True)
-        others: list[str] = []
+    def _look_inside(self) -> None:
+        """Of a submodule, or another repository inside the folder, git keeps only the name of its commit. With an entry below it in the index, git reads its files like all others."""
+        before: list[bytes] = []
         while True:
-            self._run("add", "-A", "--ignore-errors", "--", ".", *(f":(exclude,literal){x}" for x in others), inside=inside, fine=(0, 1, 128))
-            more = [x for x in re.findall(r"'(.+?)/?' does not have a commit checked out", self.complaint) if x not in others]
-            if not more:
-                break
-            others += more
-        if "fatal:" in self.complaint:  # a file that nobody can read is only an error
-            raise NoMark(f"git: {self.complaint.strip()[-300:]}")
-        rows = self._run("ls-files", "-s", "-z", inside=inside).decode(errors="surrogateescape").split("\0")
-        others += [x for x in (r.split("\t", 1)[1] for r in rows if r.startswith("160000 ")) if x not in others]
-        name = self._run("write-tree", inside=inside).decode().strip()
-        for other in others if depth < 5 else []:
-            if not (self.folder / inside / other / ".git").exists():  # a submodule that is not there
-                continue
-            files = self._tree(os.path.join(inside, other), depth + 1)
-            index = self.git / "index-inside"
-            index.unlink(missing_ok=True)
-            self._run("read-tree", name, inside=inside or ".")
-            self._run("rm", "-r", "-q", "-f", "--cached", "--ignore-unmatch", "--", f":(literal){other}", inside=inside or ".")
-            self._run("read-tree", f"--prefix={other}/", files, inside=inside or ".")
-            name = self._run("write-tree", inside=inside or ".").decode().strip()
-        return name
+            links = [e.split(b"\t", 1)[1] for e in self._run("ls-files", "-s", "-z").split(b"\0") if e.startswith(b"160000 ")]
+            inside = sorted({*links, *self.unborn})
+            if not inside:
+                return
+            self._run("update-index", "-z", "--index-info", given=b"".join(b"0 " + b"0" * 40 + b"\t" + n + b"\0" for n in links))
+            if inside == before:  # it has no files
+                return
+            before, empty = inside, self._run("hash-object", "-w", "--stdin").strip()
+            self._run("update-index", "-z", "--index-info", given=b"".join(b"100644 " + empty + b"\t" + n + b"/.hx\0" for n in inside))
+            self._run("add", "-A", "--ignore-errors", ".")
+
+    def _leave_out(self) -> None:
+        """What was there at the start and could not be kept, for example an ignored file, is not new when the rules of git change: an undo would delete it."""
+        try:
+            first, unseen = (self.git / "info" / "first").read_text(encoding="utf-8"), set((self.git / "info" / "unseen").read_bytes().split(b"\0")) - {b""}
+        except OSError:  # kept by an earlier version
+            return
+        new = self._run("diff", "--cached", "--name-only", "--no-renames", "--diff-filter=A", "-z", first).split(b"\0")[:-1] if unseen else []
+        known = [n for n in new if n in unseen or any(n[:i + 1] in unseen for i, c in enumerate(n) if c == 47)]
+        if known:
+            self._run("update-index", "-z", "--force-remove", "--stdin", given=b"\0".join(known) + b"\0")
 
     def changed(self, before: str, after: str) -> list[tuple[str, str]]:
         """[("A" new, "D" deleted or "M" changed, path)]"""
@@ -112,23 +124,40 @@ class Marks:
         now = self.take()
         return [n for _, n in self.changed(state, now) if n in set(names)]
 
+    def _copy(self, name: str, keep: Path) -> None:
+        """An earlier copy may hold what you have written, and be the only one of it: it is never replaced."""
+        path, to, n = self.folder / name, keep / name, 1
+        try:
+            to.parent.mkdir(parents=True, exist_ok=True)
+        except (FileExistsError, NotADirectoryError):  # a file and a folder of one name, one after the other
+            return self._copy(name, keep / ".more")
+        while to.exists() and not (to.is_file() and filecmp.cmp(path, to, shallow=False)):
+            n += 1
+            to = keep / f"{name}.{n}"
+        shutil.copy2(path, to)
+
     def put_back(self, state: str, changes: list[tuple[str, str]], keep: Path | None = None) -> list[str]:
         """Brings files back to a state. keep: a folder for what they were until now."""
-        for _, name in changes:
+        added = {str(self.folder / name) for sort, name in changes if sort == "A"}
+        for sort, name in changes:  # git would delete such a folder with all that is in it
             path = self.folder / name
-            if keep and path.is_file() and not path.is_symlink():
-                with contextlib.suppress(FileExistsError, NotADirectoryError):  # a file and a folder of one name, one after the other
-                    (keep / name).parent.mkdir(parents=True, exist_ok=True)
-                    n, to = 1, keep / name
-                    while to.exists():  # an earlier copy may hold what you have written
-                        n, to = n + 1, keep / f"{name}.{n + 1}"
-                    shutil.copy2(path, to)
+            if sort != "A" and path.is_dir() and not path.is_symlink() and not (path / ".git").exists():
+                if other := next((f for at, _, files in os.walk(path) for f in (os.path.join(at, x) for x in files) if f not in added), ""):
+                    raise NoMark(f"{name} is a folder now and contains {other}. Nothing was put back. Move that file first.")
         for sort, name in sorted(changes, key=lambda c: c[0] != "A"):  # what is new goes first, it can stand where an old file has to be
+            path = self.folder / name
+            mode = 0
+            if path.is_file() and not path.is_symlink():
+                mode = path.stat().st_mode
+                if keep:
+                    self._copy(name, keep)
             if sort == "A":
-                with contextlib.suppress(FileNotFoundError, NotADirectoryError):
-                    (self.folder / name).unlink()
-            else:
-                self._run("--literal-pathspecs", "checkout", "-q", state, "--", name)
+                if path.is_symlink() or path.is_file():
+                    path.unlink()
+                continue
+            self._run("--literal-pathspecs", "checkout", "-q", state, "--", name)
+            if mode and path.is_file() and not path.is_symlink():  # git knows only whether a file can be executed
+                path.chmod(mode & 0o666 | ((mode & 0o444) >> 2 if path.stat().st_mode & 0o100 else 0))
         return [name for _, name in changes]
 
     def drop(self) -> None:

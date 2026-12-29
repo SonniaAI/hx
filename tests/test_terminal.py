@@ -2,6 +2,8 @@
 import contextlib
 import io
 import json
+import os
+import signal
 import sys
 import threading
 import time
@@ -278,6 +280,78 @@ class Conversation(Interface):
             self.say("Please make x two in the file a.py")
         self.assertIn("There is nothing to continue", " ".join(self.say("go on").split()))
         self.assertEqual((self.model.asked, (self.project / "a.py").read_text()), ([], "x = 1\n"))
+    def test_a_request_whose_process_was_killed(self):
+        app = self.open(CHANGE, EDIT, "Made it two.", "Still two.")
+        real, seen = app.talk._run, []
+
+        def killed(p, coder, work):  # what stands on the disk at that moment is all that a killed process leaves
+            seen.append((json.loads((app.dir / "hx.json").read_text())["requests"], p.at.name))
+            return real(p, coder, work)
+        with mock.patch.object(app.talk, "_run", killed):
+            self.say("Please make x two in the file a.py")
+        self.assertEqual(seen[0][0], [seen[0][1]], "the conversation knows the request from its beginning")
+        place.write(app.talk.here[-1] / "request.json", place.read(app.talk.here[-1] / "request.json") | {"status": "running"})
+        journal = next(app.dir.rglob("journal.jsonl"))
+        journal.write_text("".join(x + "\n" for x in journal.read_text().splitlines() if '"turn_end"' not in x))
+        again = self.window(app.dir)
+        again.replay()
+        said = again.c.file.getvalue()
+        self.assertIn("Interrupted", said)
+        self.assertNotIn("Worked for", said)
+        third = self.window(app.dir)
+        third.replay()
+        self.assertEqual(third.c.file.getvalue().count("Interrupted"), 1)
+
+    def test_a_connection_that_fails_is_said_at_once(self):
+        """while the request is read or reviewed nobody else writes, so there is nothing to wait for"""
+        app, seen = self.open(CHANGE, EDIT, "Made it two."), []
+        real = app.announce
+
+        def announce(steps, kind):
+            real(steps, kind)
+            t = threading.Thread(target=lambda: app.told(f"refused at {steps[0][0]}. Trying again in 5 s."))
+            t.start()
+            t.join()
+            seen.append((steps[0][0], f"refused at {steps[0][0]}" in app.c.file.getvalue()))
+        app.announce = announce
+        self.say("Please make x two in the file a.py")
+        self.assertEqual(dict(seen).get("classify"), True, seen)
+        self.assertEqual(dict(seen).get("work"), False, seen)
+
+    def test_an_undo_keeps_what_the_user_saved_meanwhile(self):
+        app = self.open(CHANGE, {"bash": "echo 'x = 2' > a.py; echo mine > mine.txt"}, "Made it two.")
+        self.say("Please make x two in the file a.py")
+        with mock.patch.object(app, "select", lambda *a, **k: 0):
+            self.say("/undo")
+        self.assertTrue((self.project / "mine.txt").exists())
+        self.assertEqual(list((self.project / ".hx").rglob("undone*")), [], "nothing was undone, so there is no copy")
+        with mock.patch.object(app, "select", lambda *a, **k: 1):
+            said = self.say("/undo")
+        self.assertFalse((self.project / "mine.txt").exists())
+        kept = next((self.project / ".hx").rglob("undone"))
+        self.assertEqual(((kept / "mine.txt").read_text(), (kept / "a.py").read_text()), ("mine\n", "x = 2\n"))
+        self.assertIn(kept.parent.name, said)
+
+    def test_a_terminal_that_is_closed_ends_the_command_too(self):
+        app = self.open(CHANGE, {"bash": "echo $$ > pid; exec sleep 60"}, "done")
+        pid = self.project / "pid"
+
+        def run():
+            app.handle("Please make x two in the file a.py")
+            for _ in range(200):
+                if pid.exists() and pid.read_text().strip():
+                    break
+                time.sleep(0.05)
+            os.kill(os.getpid(), signal.SIGTERM)
+            time.sleep(5)
+            return 0
+        with mock.patch.object(terminal, "Terminal", lambda *a, **k: app), mock.patch.object(app, "run", run), mock.patch.object(terminal.traces, "notice_due", lambda *a: False):
+            with self.assertRaises(SystemExit) as end:
+                terminal.start(self.project)
+        self.assertEqual(end.exception.code, 143)
+        self.assertFalse(app.worker and app.worker.is_alive())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int(pid.read_text()), 0)
 
     def test_a_model_that_breaks_off_is_said(self):
         self.open(404)
