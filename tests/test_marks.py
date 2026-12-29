@@ -54,3 +54,13 @@ class Undo(Case):
         (self.project / "a.py").chmod(0o600)
         self.there_and_back(lambda: (self.project / "a.py").write_text("x = 2\n"))
         self.assertEqual((self.project / "a.py").stat().st_mode & 0o777, 0o600)
+
+    def test_what_git_cannot_read_stops_nothing(self):
+        subprocess.run(["git", "init", "-q", str(self.project / "sub")], capture_output=True)
+        (self.project / "sub" / "x").write_text("1")
+        (self.project / "no").write_text("1")
+        (self.project / "no").chmod(0)
+        if os.access(self.project / "no", os.R_OK):
+            self.skipTest("root can read everything")
+        self.assertEqual(self.there_and_back(lambda: [(self.project / "a.py").write_text("x = 2\n"), (self.project / "no").chmod(0o644), (self.project / "new").write_text("")]), ["a.py", "new"])
+        self.assertEqual(((self.project / "a.py").read_text(), (self.project / "no").read_text(), (self.project / "new").exists()), ("x = 1\n", "1", False))

@@ -15,6 +15,10 @@ import subprocess
 LEFTOVERS = ("/.hx/", "__pycache__/", "*.pyc", ".pytest_cache/", ".mypy_cache/", ".ruff_cache/", "node_modules/", ".venv/", "venv/", ".tox/", ".gradle/", "target/debug/", "target/release/", ".DS_Store", "*.swp")
 
 
+# what `git add` says about files that this user cannot read, and about a repository inside without a commit. It keeps all others
+UNREADABLE = re.compile(r"Permission denied|^error: unable to index file |does not have a commit checked out$|^warning: |^hint: ")
+
+
 class NoMark(RuntimeError):
     """The state of the folder could not be kept."""
 
@@ -26,15 +30,16 @@ class Marks:
 
     def _run(self, *arguments: str, seconds: int = 300, given: bytes = b"") -> bytes:
         argv = ["git", "-c", "safe.directory=*", "-c", "core.autocrlf=false", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.quotePath=false", f"--git-dir={self.git}", f"--work-tree={self.folder}", *arguments]
-        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | {"LC_ALL": "C"}
         try:
             done = subprocess.run(argv, cwd=self.folder, env=env, input=given, capture_output=True, timeout=seconds)
         except FileNotFoundError:
             raise NoMark("HX needs git to keep the files as they were.") from None
         except subprocess.TimeoutExpired:
             raise NoMark(f"git needed more than {seconds} seconds to look at this folder.") from None
-        if done.returncode:
-            raise NoMark(f"git: {done.stderr.decode(errors='replace').strip()[-300:]}")
+        said = done.stderr.decode(errors="replace").strip()
+        if done.returncode and not (arguments[0] == "add" and done.returncode == 1 and all(UNREADABLE.search(line) for line in said.splitlines())):
+            raise NoMark(f"git: {said[-300:]}")
         return done.stdout
 
     def take(self) -> str:
