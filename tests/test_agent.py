@@ -159,6 +159,17 @@ class Jobs(Case):
         self.assertTrue(done.text.startswith("All done."))
         self.assertIn("- [x] greets", done.text)
 
+    def test_the_rules_hold_for_the_commands_of_the_form(self):
+        remote = self.root / "remote.git"
+        git(self.root, "init", "-q", "--bare", str(remote))
+        git(self.project, "remote", "add", "origin", str(remote))
+        push = "git push origin HEAD:main && echo pushed"
+        small, p, done = self.job([form(("it is published", "met", push, "pushed"))] * 4)
+        self.assertEqual(git(remote, "for-each-ref").strip(), "", "nothing has arrived")
+        self.assertIn("nobody is here to answer", small.said[1])
+        self.assertIn("- [ ] it is published", done.text)
+        self.assertEqual(json.loads((p.at / "decisions.jsonl").read_text().splitlines()[0])["rule"], "Pushing")
+
     def test_going_in_circles(self):
         small, _, done = self.job([form(("a", "unmet", "", ""))] * 4)
         self.assertEqual([s.split(":")[0].split(",")[0] for s in small.said[1:]], ["Not accepted yet"] * 3)

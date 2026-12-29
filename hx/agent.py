@@ -298,10 +298,19 @@ class Coder:
         self.counted = remarks.sort(self.points, job=True)
         return [f"{p['point']}\n   Do: {p.get('do', '')}" for p in self.counted]
 
+    def _shown(self, command: str, seconds: int) -> tuple[str, int]:
+        """A command of the form. HX runs it, but the model has written it, so the rules hold for it as for any other"""
+        why = self.guard.before(command)[0] if self.guard else ""
+        if why:
+            return why, 126
+        output, code = shell(self.folder, command, seconds)
+        told = self.guard.after(command, code) if self.guard else ""
+        return f"{output}\n{told}" if told else output, code
+
     def _stay(self) -> dict[str, Any]:
         self.points: list[dict[str, Any]] = []
         self.counted: list[dict[str, Any]] = []
-        keeper = self.keeper = stay.Keeper(lambda command, seconds: shell(self.folder, command, seconds), self.left, self._review_job if self.reviewer else None, self.small.harder)
+        keeper = self.keeper = stay.Keeper(self._shown, self.left, self._review_job if self.reviewer else None, self.small.harder)
         self._work_on("stay", self._with_note(text("job")) + (f"\n\n{self.note}" if self.note else ""), self._asked(), keeper.reply)
         proof = keeper.proof()
         self.answer = keeper.said + (f"\n\nChecked by HX:\n{proof}" if proof else "")
