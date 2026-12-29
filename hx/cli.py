@@ -359,10 +359,13 @@ def look_back(s: session.Session, a: argparse.Namespace) -> int:
     if a.list:
         print("\n".join(p.line() for p in s.past()) or 'No requests in this folder yet. Start with: hx "the request"')
     if a.undo:
+        last = next((p for p in reversed(s.past()) if p["files"] and not p["undone"]), None)
         back, since = s.undo(a.force)
         if since and not back:
             raise Wrong(f"These files were edited since: {', '.join(since)}. --force reverts them anyway.")
         print(f"Put back: {', '.join(back)}" if back else "There is no change to revert.")
+        if back and (remains := s.still_committed(last)):
+            tell(remains)
     if a.good or a.bad is not None:
         p = s.judge("good" if a.good else "bad", a.bad or "")
         if not p:

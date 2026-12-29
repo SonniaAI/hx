@@ -56,6 +56,10 @@ class Cli(Case):
         with self.models(Fake(self.project, [CHANGE], [commits])):
             _, _, err = self.hx("--folder", str(self.project), "Make x two and commit it")
         self.assertIn("Committed during this request", err)
+        before = git(self.project, "rev-parse", "HEAD~1").strip()
+        code, out, err = self.hx("--folder", str(self.project), "--undo")
+        self.assertEqual((code, out), (0, "Put back: a.py\n"))
+        self.assertIn(f"git log {before[:12]}..HEAD", err)
 
     def with_input(self, given, *words):
         """hx with a pipe on its standard input; given None: nobody writes to it or closes it"""

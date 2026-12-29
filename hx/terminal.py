@@ -890,6 +890,8 @@ class Terminal(ui.Interactive):
             if p["files"] and not p["undone"]:
                 if (m := p.marks(self.cwd)) and not m[0].since(m[1], p["files"]):
                     p.put(undone=True)
+                    if remains := self.talk.still_committed(p):
+                        self.say(remains, "warn")
                     self.over(p, None)
                     self.talk.share(p)
                 break

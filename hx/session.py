@@ -214,6 +214,11 @@ class Session:
                 return back, since
         return [], []
 
+    @staticmethod
+    def still_committed(p: Past | None) -> str:
+        """An undo restores files. What was committed during the request stays in the history."""
+        return f"Commits made during that request remain. `git log {p['head'][:12]}..HEAD` lists what was committed since it began." if p and p["committed"] and p["head"] else ""
+
     def fates(self) -> None:
         """What became of earlier changes says more about them than any question to you: are the files as HX left them, changed further, or as they were before?"""
         later: set[str] = set()
