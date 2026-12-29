@@ -1,5 +1,7 @@
 import unittest
 
+import time
+
 from hx.shell import read
 
 
@@ -145,6 +147,12 @@ class Shell(unittest.TestCase):
     def test_a_database_on_another_machine(self):
         self.assertIn("redis-cli flushall", read("redis-cli -h prod -p 6380 -n 2 flushall").runs)
         self.assertIn("redis-cli flushall", read("redis-cli flushall").runs)
+
+    def test_find_inside_find_takes_no_time(self):
+        began = time.time()
+        self.assertIn("rm -r", read("find . -exec " * 5 + "rm -r x").runs)
+        read("find . -exec " * 18 + "ls")
+        self.assertLess(time.time() - began, 1)
 
     def test_how_a_command_in_a_line_has_ended(self):
         known = ["t", "cd a && t", "t && b", "bash -c 't'", "set -euo pipefail; t | tail; b", "set -e; t; b", "set -e\nt\nb", "(cd a && t)", "(t) && b", "timeout 60 t", "t > log 2>&1 && b", "a | b && t", "t && a | b", "a; t && b", "a || b && t", "t\n", "t;", "a\nt", "bash <<E\nt\nE", "cat a | xargs t", "t &&\n b"]

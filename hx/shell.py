@@ -415,6 +415,7 @@ def _handed(program: str, words: list[str]) -> list[str]:
             rest = rest[at + 1 :]
             end = next((i for i, w in enumerate(rest) if w == ";" or w == "+" and i and rest[i - 1] == "{}"), len(rest))
             out.append(shlex.join(rest[:end]))
+            rest = rest[end:]  # an -exec inside belongs to the command that has just been taken
         return out
     rest = list(words[1:])
     if program == "kubectl" and "exec" in rest and "--" in rest:
