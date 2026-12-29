@@ -1,6 +1,6 @@
 # Models and sign-in
 
-HX uses two models. The **working model** is small and executes the request. An optional **reviewer** checks changes and jobs. A short edit fully specified by your request can skip that step. Use `/review` to request it. On first launch, choose the working model and then the reviewer, or select **No reviewer**. HX displays sign-in instructions alongside each option. Esc cancels without saving. Your choices are stored locally. In a conversation, `/model` changes the working model and `/reviewer` changes or disables the reviewer. `hx setup` does the same non-interactively and lists what is available.
+The **working model** executes your request. An optional **reviewer** checks changes and jobs. A short edit fully specified by your request can skip that step. Use `/review` to request it. On first launch, choose the working model and then the reviewer, or select **No reviewer**. HX displays sign-in instructions alongside each option. Esc cancels without saving. Your choices are stored locally. In a conversation, `/model` changes the working model and `/reviewer` changes or disables the reviewer. `hx setup` does the same non-interactively and lists what is available.
 
 HX runs models either in its built-in engine, which calls the provider's API, or through the vendor's own command-line program:
 
@@ -16,7 +16,9 @@ HX runs models either in its built-in engine, which calls the provider's API, or
 
 The working model and reviewer can come from different providers. For example, GPT-6.3 Astra can review a change made by a model from another provider. The settings above are available combinations, not benchmark results.
 
-Our [Coding Agent Index estimate](https://hx.sonnia.ai/#number) applies to **Muse Ember 1.1** as the working model and **Claude Opus 5.6** as the reviewer. Other combinations have different costs and scores. With a subscription, usage counts against your plan’s allowance.
+The [Coding Agent Index estimate](https://hx.sonnia.ai/#number) describes the research runtime, not a measurement of this client. The cost projection uses **Muse Ember 1.1** (max) as the baseline and includes **Claude Opus 5.6** (medium) review. The question comparison used Ember alone as the working model. The change proxy averages results from Ember and **GPT-6.1 Terra** (high) where both ran; 73 of the 113 changes have only Terra results. No performance gain is credited for terminal tasks pending a stronger control.
+
+Your choice of models affects both quality and cost. With a subscription, usage counts against your plan’s allowance.
 
 ```bash
 hx setup --small chatgpt --reviewer claude
