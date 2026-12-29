@@ -418,7 +418,7 @@ def cmd_request(a: argparse.Namespace) -> int:
     print(done.text if a.full else done.short or done.text, flush=True)
     tell()
     for name, used in done.spent.items():
-        tell(f"{name}: {used['runs']} run{'' if used['runs'] == 1 else 's'}, {used['in']:,} tokens in, {used['out']:,} out" + ("" if used.get("dollars") is None else f", ${used['dollars']:.2f}"))
+        tell(f"{name}: {used['runs']} run{'' if used['runs'] == 1 else 's'}, {used['in']:,} tokens in, {used['out']:,} out" + ", " + session.price(used.get("dollars"), used.get("known_dollars", 0)))
     for line in session.report(past, done, plan):
         tell(line)
     return 1 if done.unproven else 0

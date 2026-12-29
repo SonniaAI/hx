@@ -22,7 +22,7 @@ from typing import Any, Callable
 from .agent import Coder, Outcome, shell
 from .guard import Ask, Guard
 from .marks import Marks, NoMark
-from .models import Engine, Used
+from .models import Engine, Stopped, Used, known
 from .place import write
 from .words import an
 
@@ -44,6 +44,14 @@ def dollars(spent: dict[str, Used]) -> float | None:
     """what the models have cost at list prices, or None if a price is not known"""
     costs = [s.get("dollars") for s in spent.values()]
     return None if None in costs else sum(costs)
+
+
+def price(total: float | None, subtotal: float = 0.0) -> str:
+    if total is None and not subtotal:
+        return "cost unavailable"
+    amount = subtotal if total is None else total
+    shown = "<$0.01" if 0 < amount < .005 else f"${amount:.2f}"
+    return shown + (" (partial)" if total is None else "")
 
 
 _writing = threading.Lock()
@@ -94,7 +102,7 @@ class Past:
     def line(self, running: bool = True) -> str:
         """running: can it still be? A process that was killed has left this status behind"""
         status = "broken off" if self["status"] == "running" and not running else self["status"]
-        cost = "" if self["dollars"] is None else f"${self['dollars']:.2f}"
+        cost = "" if status == "running" else price(self["dollars"], self["known_dollars"] or 0)
         mark = {"good": "good", "bad": "bad"}.get(self["verdict"] or "", "") or ("taken back" if self["undone"] else "") or {"done": ""}.get(status, status or "?")
         return f"{(self['began'] or '')[:16].replace('T', ' '):16}  {self['kind'] or '?':8}  {duration(self['minutes'] or 0, True):>7}  {cost:>7}  {mark:11}  {short(self['request'] or '', 70)}"
 
@@ -187,7 +195,7 @@ class Session:
             write(p.at / "answer.md", done.text + "\n")
             p.put(kind=done.kind, answer=done.short or done.text)
             return done
-        except KeyboardInterrupt:
+        except (KeyboardInterrupt, Stopped):
             status = "stopped"
             raise
         except Exception as exc:
@@ -195,7 +203,8 @@ class Session:
             raise
         finally:
             models = {name: m.name + (f":{m.effort}" if m.effort else "") for name, m in (("small", self.small), ("reviewer", self.reviewer)) if m}
-            p.put(models=models, status=status, minutes=spent + (time.time() - began) / 60, dollars=dollars(coder.spent), committed=bool(p["head"]) and self._head() != p["head"])
+            p.put(models=models, status=status, minutes=spent + (time.time() - began) / 60, dollars=dollars(coder.spent),
+                  known_dollars=sum(known(x) for x in coder.spent.values()), committed=bool(p["head"]) and self._head() != p["head"])
             if coder.outside_links:
                 p.put(outside_links=sorted(coder.outside_links.union(p["outside_links"] or [])))
             self._changes(p)
@@ -319,7 +328,9 @@ def report(p: Past, done: Outcome, plan: str = "") -> list[str]:
         out.append(done.unproven)
     if len(done.text) > len(done.short or done.text) + 200:
         out.append(f"Complete findings (names, values, experiments): {p.at / 'answer.md'}")
-    cost = f", ${p['dollars']:.2f}" + (f" at list prices ({plan})" if plan else "") if p["dollars"] is not None else ""
+    cost = ", " + price(p["dollars"], p["known_dollars"] or 0)
+    if plan and (p["dollars"] is not None or p["known_dollars"]):
+        cost += f" at list prices ({plan})"
     out.append(f"{an(done.kind).capitalize()}, " + duration(p["minutes"]) + cost + f". Everything the models did: {p.at}")
     return out
 

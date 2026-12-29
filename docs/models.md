@@ -4,7 +4,9 @@ Start `hx` in your project. Choose the **working model** that will answer questi
 
 - `/model` changes the working model. `/reviewer` changes or disables the reviewer.
 - `/review` requests a review, for example after a small edit that skipped automatic review.
-- `/status` shows your selections and estimated costs. These are list prices, not a bill. If you use a subscription, requests count against its limits.
+- `/status` shows your selections and the estimated cost of requests in this conversation. `/usage` shows more detail. These are list prices, not a bill. If you use a subscription, requests count against its limits.
+
+The conversation estimate includes the working model, the reviewer and steps such as classifying your request. If you interrupt a job and continue it, HX keeps the usage already reported. `/resume` shows the estimate for each conversation. **Partial** means HX could price only part of the work. **Cost unavailable** means HX has no usable price. A provider may not report usage before a disconnection. Older conversations may be missing charges, and separate activities such as creating rules and running trials are not included.
 
 ## Sign in to your provider
 

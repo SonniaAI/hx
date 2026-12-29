@@ -46,7 +46,11 @@ class Trouble(RuntimeError):
 
 
 class Stopped(RuntimeError):
-    """You have stopped the request."""
+    """You stopped the request. A model may already have reported usage."""
+
+    def __init__(self, text: str, used: Used | None = None) -> None:
+        super().__init__(text)
+        self.used = used
 
 
 @dataclass(frozen=True)
@@ -83,6 +87,7 @@ class Job:
     session: str = ""  # a conversation of the program that this goes on from; afterwards the one that it was
     ran: Callable[[str, str, bool | None, float | None], None] = lambda *_: None  # hears of every tool call once it is over: tool, arguments, did it succeed (None: not known), seconds
     pause: Callable[[bool], str] = lambda _: ""  # from an engine that waits for it: right before a command (True) and right after it (False). What it returns before a command, the model reads with the result
+    charge: Callable[[Used], None] | None = None  # for each reply, before a verifier or a reviewer can interrupt the job
 
 
 def arguments(given: Any) -> str:
@@ -109,8 +114,23 @@ def answered(job: Job) -> Iterator[None]:
             listener.join(2)
 
 
+def known(usage: Used) -> float:
+    """The part that can be priced, not necessarily the full cost."""
+    return usage.get("known_dollars") or usage.get("dollars") or 0.0
+
+
+def reported(usage: Used) -> Used:
+    """A reply with no reported tokens or cost isn't evidence that it was free."""
+    if not any(usage.get(k) for k in ("in", "out", "dollars")):
+        return usage | {"dollars": None}
+    return usage
+
+
 def add(a: Used, b: Used) -> Used:
-    return {k: None if a.get(k) is None or b.get(k) is None else a[k] + b[k] for k in NOTHING}
+    total = {k: None if a.get(k) is None or b.get(k) is None else a[k] + b[k] for k in NOTHING}
+    if total["dollars"] is None and (part := known(a) + known(b)):
+        total["known_dollars"] = part
+    return total
 
 
 def priced(model: str, used: Used) -> Used:
@@ -148,7 +168,8 @@ class Engine:
     def ask(self, system: str, question: str, effort: str | None = None, seconds: int = 1500) -> tuple[str | None, Used]:
         """One question without tools: (the answer or None, what it cost). Why there is none stands in `trouble`."""
         try:
-            return self._answer(system, question, effort or self.spec.effort, seconds)
+            answer, used = self._answer(system, question, effort or self.spec.effort, seconds)
+            return answer, reported(used)
         except Trouble as exc:
             self.trouble = ("fatal: " if exc.final else "") + str(exc)
             return None, exc.used
@@ -164,9 +185,14 @@ class Engine:
         for _ in range(80):
             try:
                 reply, more = say(text)
-            except Trouble as exc:
-                exc.used = add(used, exc.used)
+            except (Trouble, Stopped) as exc:
+                if job.charge and exc.used is not None:
+                    job.charge(exc.used)
+                exc.used = add(used, exc.used or NOTHING)
                 raise
+            more = reported(more)
+            if job.charge:
+                job.charge(more)
             used = add(used, more)
             told = job.guard.whole_run() if job.guard and not self.sees_commands else ""
             text = (job.on_reply(reply) if job.on_reply else None) or ""
@@ -329,10 +355,10 @@ class FreeHand(Engine):
         try:
             status, reply = agent.submit(text, interactive=False)
         except Cancelled:
-            used = self._spent(agent, before)
+            used = reported(self._spent(agent, before))
             if late.is_set():
                 raise Trouble(f"{self.name} was stopped at the time limit" + (f". It did not get through at the end: {self.refusal}" if self.refusal else ""), used, final=True) from None
-            raise Stopped("stopped by you") from None
+            raise Stopped("stopped by you", used) from None
         finally:
             timer.cancel()
             with self.lock:
@@ -382,6 +408,17 @@ class FreeHand(Engine):
 
 
 # ------------------------------------------------------------------------------------------------------------------------------ programs of the vendors
+@contextmanager
+def retain_usage(receipt: Callable[[], Used]) -> Iterator[None]:
+    """An external program may have printed usage before it was stopped."""
+    try:
+        yield
+    except (Stopped, Trouble) as exc:
+        if isinstance(exc, Stopped) or exc.used.get("dollars") is None:
+            exc.used = reported(receipt())
+        raise
+
+
 class Program(Engine):
     def _run(self, argv: list[str], given: str, seconds: float, hear: Callable[[dict[str, Any]], None], env: dict[str, str] | None = None, folder: Path | None = None) -> str:
         """Runs the program and hears every line of JSON that it prints. Returns the end of its error output."""
@@ -422,7 +459,7 @@ class Program(Engine):
                     self.running.discard(p)
                 self._end(p)
             if late.is_set():
-                raise Trouble(f"{self.name} was stopped at the time limit", final=True)
+                raise Trouble(f"{self.name} was stopped at the time limit", NOTHING | {"dollars": None}, final=True)
             if stopped:
                 raise Stopped("stopped by you")
             size = errors.seek(0, os.SEEK_END)
@@ -479,14 +516,18 @@ class Claude(Program):
             elif e.get("type") == "result":
                 last.update(e)
 
-        try:
-            errors = self._run(["claude", "-p", *(["--model", self.spec.model] if self.spec.model else []), "--output-format", "stream-json", "--verbose", *argv, *self._args()], text, seconds, hear, env, folder)
-        finally:
-            for tool, given, began in calls.values():
-                ran(tool, given, None, round(time.time() - began, 1))
-        u = last.get("usage") or {}
-        cached = int(u.get("cache_read_input_tokens") or 0)
-        used = {"in": int(u.get("input_tokens") or 0) + int(u.get("cache_creation_input_tokens") or 0) + cached, "cached": cached, "out": int(u.get("output_tokens") or 0), "dollars": last.get("total_cost_usd")}
+        def receipt() -> Used:
+            u = last.get("usage") or {}
+            cached = int(u.get("cache_read_input_tokens") or 0)
+            return {"in": int(u.get("input_tokens") or 0) + int(u.get("cache_creation_input_tokens") or 0) + cached, "cached": cached, "out": int(u.get("output_tokens") or 0), "dollars": last.get("total_cost_usd")}
+
+        with retain_usage(receipt):
+            try:
+                errors = self._run(["claude", "-p", *(["--model", self.spec.model] if self.spec.model else []), "--output-format", "stream-json", "--verbose", *argv, *self._args()], text, seconds, hear, env, folder)
+            finally:
+                for tool, given, began in calls.values():
+                    ran(tool, given, None, round(time.time() - began, 1))
+        used = receipt()
         if not self.spec.model and isinstance(last.get("modelUsage"), dict) and last["modelUsage"]:  # the one that your own settings name
             self.name = max(last["modelUsage"], key=lambda m: (last["modelUsage"][m] or {}).get("costUSD") or 0)
         if not last:
@@ -531,10 +572,15 @@ class Antigravity(Program):
 
     def _call(self, text: str, effort: str, seconds: float, conversation: str, home: Path, folder: Path | None = None) -> tuple[str, Used, str]:
         last: dict[str, Any] = {}
-        errors = self._run(["agy", "-p", self._word(text, home), "--output-format", "json", "--model", self.spec.model, *(["--effort", effort] if effort else []), *(["--conversation", conversation] if conversation else []), "--dangerously-skip-permissions", *self._args()],
-                           "", seconds, last.update, folder=folder)
-        u = last.get("usage") or {}
-        used = priced(self.spec.model, {"in": int(u.get("input_tokens") or 0), "cached": int(u.get("cache_read_tokens") or 0), "out": int(u.get("output_tokens") or 0) + int(u.get("thinking_tokens") or 0)})
+
+        def receipt() -> Used:
+            u = last.get("usage") or {}
+            return priced(self.spec.model, {"in": int(u.get("input_tokens") or 0), "cached": int(u.get("cache_read_tokens") or 0), "out": int(u.get("output_tokens") or 0) + int(u.get("thinking_tokens") or 0)})
+
+        with retain_usage(receipt):
+            errors = self._run(["agy", "-p", self._word(text, home), "--output-format", "json", "--model", self.spec.model, *(["--effort", effort] if effort else []), *(["--conversation", conversation] if conversation else []), "--dangerously-skip-permissions", *self._args()],
+                               "", seconds, last.update, folder=folder)
+        used = receipt()
         if last.get("error") or not last.get("response"):
             why = " ".join(str(last.get("error") or errors or "no answer").split())[:400]
             raise Trouble(f"Antigravity: {why}", used, final=any(x in why.lower() for x in ("sign in", "login", "quota")))
@@ -581,9 +627,14 @@ class Muse(Program):
 
         path = home / f"task-{uuid.uuid4().hex[:6]}.md"
         path.write_text(text, encoding="utf-8", errors="replace")
-        errors = self._run(["muse", "exec", "--json", "--model", self.spec.model, *(["--reasoning-effort", effort] if effort else []), "--workspace", str(folder), "--trust-workspace", "--approval-mode", "never", *(["--session-id", session] if session else ["--no-session-log"]), "--prompt-file", str(path), *(more or []), *self._args()],
-                           "", seconds, hear, folder=folder)
-        used = priced(self.spec.model, spent)
+
+        def receipt() -> Used:
+            return priced(self.spec.model, spent)
+
+        with retain_usage(receipt):
+            errors = self._run(["muse", "exec", "--json", "--model", self.spec.model, *(["--reasoning-effort", effort] if effort else []), "--workspace", str(folder), "--trust-workspace", "--approval-mode", "never", *(["--session-id", session] if session else ["--no-session-log"]), "--prompt-file", str(path), *(more or []), *self._args()],
+                               "", seconds, hear, folder=folder)
+        used = receipt()
         if end.get("terminal") != "completed" or not end.get("text"):
             why = " ".join(str(end.get("reason") or end.get("text") or errors or "no answer").split())[-400:]
             raise Trouble(f"Muse Code: {why}", used, final="quota" in why.lower() or "login" in why.lower())

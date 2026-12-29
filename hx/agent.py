@@ -22,7 +22,7 @@ from . import join, linked, remarks, stay, twins
 from .engine import Fact
 from .guard import ANYWAY, Guard
 from .marks import Marks, NoMark
-from .models import Engine, Job, Stopped, Trouble, Used
+from .models import NOTHING, Engine, Job, Stopped, Trouble, Used, add
 from .rules import decide
 from .words import text
 
@@ -222,7 +222,7 @@ class Coder:
                 for told in got:
                     if isinstance(told, BaseException):
                         raise told
-        except KeyboardInterrupt:
+        except (KeyboardInterrupt, Stopped):
             self.stopped.set()
             for m in (self.small, self.reviewer):
                 if m:
@@ -321,17 +321,22 @@ class Coder:
 
     # the models
 
-    def _count(self, engine: Engine, used: Used) -> None:
+    def _count(self, engine: Engine, used: Used, first: bool = True) -> None:
         with self.lock:
             for s in (self.spent.setdefault(engine.name, {}), getattr(self.local, "used", {})):
-                for k, n in (used | {"runs": 1}).items():
-                    s[k] = None if n is None or s.get(k, 0) is None else s.get(k, 0) + n  # None: the price is not known
+                s.update(add(s or NOTHING, used))
+                s["runs"] = s.get("runs", 0) + int(first)
 
     def _ask(self, engine: Engine, system: str, question: str, effort: str | None = None, seconds: int = 1500) -> dict[str, Any] | None:
         """one question without tools, answered with a JSON object"""
         crashed = False
         for wait in (5, 60, 300, 0):
-            reply, used = engine.ask(system, question, effort, seconds)
+            try:
+                reply, used = engine.ask(system, question, effort, seconds)
+            except Stopped as exc:
+                if exc.used is not None:
+                    self._count(engine, exc.used)
+                raise
             self._count(engine, used)
             if reply is not None:
                 try:
@@ -356,12 +361,25 @@ class Coder:
 
     def _work_on(self, step: str, system: str, question: str, on_reply: Callable[[str], str | None] | None = None) -> str:
         """the small model works with the shell until it is done"""
+        first = True
+
+        def charge(used: Used) -> None:
+            # A single run may need several replies. Its verifier can be interrupted
+            # or call another model. Never attribute the reviewer's usage to this run.
+            nonlocal first
+            self._count(self.small, used, first)
+            first = False
+
+        job = Job(step, system, question, self.home / step, on_reply, self.guard, self._watch, self.left,
+                  ran=lambda *x: self._ran(step, *x), pause=self._around, charge=charge)
         try:
-            reply, used = self.small.work(Job(step, system, question, self.home / step, on_reply, self.guard, self._watch, self.left, ran=lambda *x: self._ran(step, *x), pause=self._around))
+            reply, used = self.small.work(job)
         except Trouble as exc:
-            self._count(self.small, exc.used)
+            if first:  # stopped before the engine supplied a reply
+                charge(exc.used)
             raise
-        self._count(self.small, used)
+        if first:  # an engine that reports only the aggregate
+            charge(used)
         return reply
 
     def _asked(self) -> str:

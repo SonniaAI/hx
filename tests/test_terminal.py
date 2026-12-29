@@ -628,8 +628,10 @@ class Around(Interface):
 
     def test_status_names_the_reviewer_and_the_whole_cost(self):
         self.open()
-        with mock.patch.object(self.app, "cost", lambda: 0.31):
-            shown = " ".join(self.say("/status").split())
+        at = self.app.talk.home / "one"
+        terminal.Past(at).put(status="done", dollars=.31)
+        self.app.talk.here.append(at)
+        shown = " ".join(self.say("/status").split())
         self.assertIn("nobody reviews", shown)
         self.assertIn("$0.31", shown)
 

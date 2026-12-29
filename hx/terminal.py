@@ -32,9 +32,9 @@ from . import __version__, account, editor, hook, place, stay, traces, wishes
 from .agent import STEPS, Coder
 from .engine import Fact
 from .marks import link_above
-from .models import ENGINES, Engine, FreeHand, Job, Spec, Stopped, Trouble, Used, _worker, engine
+from .models import ENGINES, Engine, FreeHand, Job, Spec, Stopped, Trouble, Used, _worker, engine, known
 from .rules import coding, painted
-from .session import NOTICED, Past, Session, dollars, short, unreviewed
+from .session import NOTICED, Past, Session, dollars, price, short, unreviewed
 from .setup import OFFERS, Setup, SetupError, options, ready, spec_of
 from .voice import dress, of_library, ours, ours_in
 from .words import an
@@ -159,8 +159,6 @@ class Here(Engine):
     def ask(self, system: str, question: str, effort: str | None = None, seconds: int = 1500) -> tuple[str | None, Used]:
         try:
             return self.inner.ask(system, question, effort, seconds)
-        except Stopped:
-            raise KeyboardInterrupt from None
         finally:
             self.name, self.trouble = self.inner.name, self.inner.trouble
 
@@ -668,13 +666,9 @@ class Terminal(ui.Interactive):
                 if inner.effort:
                     inner._think(a, inner.effort)
                 text, self.block = (fh.context_block(self.cwd, project=self.trusted()) if self.block else "") + text, False
-                before, a.job = dict(a.meta), job
+                a.job = job
                 try:
                     return inner._submit(a, text, job.left())
-                except Stopped:
-                    assert self.coder is not None
-                    self.coder._count(inner, inner._spent(a, before))  # what was stopped has cost something as well
-                    raise
                 finally:
                     a.job = None
             with self.queue_lock:  # what you have typed meanwhile
@@ -817,8 +811,18 @@ class Terminal(ui.Interactive):
         return {**COMMANDS, **{name: ours(about) for name, about in super().menu_commands(skills).items()}}
 
     def cost(self) -> float:
-        done = sum(p["dollars"] or 0 for p in map(Past, self.talk.here))
-        return done + ((dollars(self.coder.spent) or 0) if self.busy and self.coder else 0)
+        return estimate(self.talk.here, self.coder if self.busy else None)[0]
+
+    def cost_label(self, detail: bool = False) -> str:
+        amount, partial = estimate(self.talk.here, self.coder if self.busy else None)
+        if not partial and amount < .005 and not (detail and amount):
+            return ""
+        shown = price(None if partial else amount, amount)
+        return shown + (" at list prices" if detail and amount else "")
+
+    def cost_note(self) -> str:
+        shown = self.cost_label(detail=True)
+        return f"With the reviewer and the steps beside this conversation: {shown}" if shown else ""
 
     def _intervals(self) -> list[tuple[float, float]]:
         """Successful turns only. For older conversations we have whole seconds for the start."""
@@ -864,7 +868,8 @@ class Terminal(ui.Interactive):
         receipt()
         if resumed:  # what the library says here leaves out the reviewer and the steps beside the conversation
             n = len(self.talk.here)
-            self.renderer.notice(f"Resumed · {n} request{'s' * (n != 1)} so far" + (f" · ${self.cost():.2f}" if self.cost() >= 0.005 else ""))
+            spent = self.cost_label()
+            self.renderer.notice(f"Resumed · {n} request{'s' * (n != 1)} so far" + (f" · {spent}" if spent else ""))
 
     def models_line(self) -> str:
         s = self.setup
@@ -874,7 +879,7 @@ class Terminal(ui.Interactive):
         s, room = self.setup, self.c.width
         count = f"{sum(len(p.get('rules') or []) for p in packs())} rules"
         head = " · ".join(([s.small.model + (f" {s.small.effort}" if s.small.effort and room > 90 else ""), f"reviewer {s.reviewer.model}" if s.reviewer else "no reviewer"] if s else []) + [count])
-        spent = f"${self.cost():.2f}" if self.cost() >= 0.005 else ""
+        spent = self.cost_label()
         if spent and room < 110:  # FreeHand gives up the right side first in a small window
             return f"{head} · {spent}", self.context_level(), ""
         return head, self.context_level(), spent
@@ -888,8 +893,8 @@ class Terminal(ui.Interactive):
             c.print(Text(f" {self.said_first}", style="accent"))
 
     def goodbye(self) -> str:
-        spent = self.cost()
-        return " · ".join(["Conversation kept", *([f"${spent:.2f} at list prices"] if spent >= 0.005 else []), f"hx -c continues this conversation (or hx --resume {self.dir.name})"])
+        spent = self.cost_label(detail=True)
+        return " · ".join(["Conversation kept", *([spent] if spent else []), f"hx -c continues this conversation (or hx --resume {self.dir.name})"])
 
     # commands
 
@@ -915,8 +920,8 @@ class Terminal(ui.Interactive):
             return None
         if word == "/usage":
             super().command(text)
-            if self.cost() >= 0.005:
-                self.say(f"With the reviewer and the steps beside this conversation: ${self.cost():.2f} at list prices", "dim")
+            if note := self.cost_note():
+                self.say(note, "dim")
             return None
         if word == "/export":
             self.export(arg.strip())
@@ -928,7 +933,7 @@ class Terminal(ui.Interactive):
                 os.environ["EDITOR"] = words[0]  # the engine's only fallback is vi
         got = super().command(text)
         if word == "/status":
-            self.say(f"{self.models_line()}." + (f" With the reviewer and the steps beside this conversation: ${self.cost():.2f} at list prices" if self.cost() >= 0.005 else ""), "dim")
+            self.say(f"{self.models_line()}. {self.cost_note()}".rstrip(), "dim")
         return got
 
     def set_config(self, key: str, value: Any) -> None:
@@ -990,7 +995,7 @@ class Terminal(ui.Interactive):
         found = [x for x in conversations(self.cwd) if x["path"] != self.dir]
         if not found:
             return self.say("No earlier conversation here.", "dim")
-        n = self.select("Go on with a conversation", ui.session_rows(found))
+        n = self.select("Go on with a conversation", conversation_rows(found, self.talk.home))
         if n is not None:
             self.open(found[n]["path"], cwd=self.cwd)
             self.forget_inputs()
@@ -1271,6 +1276,44 @@ def apart(at: Path) -> None:
     told = place.read(at / "session.json")
     if told.get("interactive"):
         place.write(at / "session.json", told | {"interactive": False})
+
+
+def estimate(requests: list[Path], active: Coder | None = None) -> tuple[float, bool]:
+    """Priced portion of a conversation and whether something has no price."""
+    amount, partial = 0.0, False
+    for at in dict.fromkeys(requests):
+        # A resumed coder already includes what the request had spent on disk.
+        if active and at == active.home and active.spent:
+            with active.lock:
+                amount += sum(known(s) for s in active.spent.values())
+                partial |= dollars(active.spent) is None
+            continue
+        p = Past(at)
+        if p["dollars"] is not None:
+            amount += p["dollars"]
+        else:
+            amount += p["known_dollars"] or 0
+            partial |= not (active and at == active.home and p["status"] == "running")
+    return amount, partial
+
+
+def conversation_rows(found: list[dict[str, Any]], home: Path) -> list[tuple[str, str]]:
+    """The engine only sees the visible calls. Show the same estimate as /status."""
+    rows = []
+    for item in found:
+        names = place.read(item["path"] / "hx.json").get("requests")
+        if not isinstance(names, list) or not names:
+            rows.extend(ui.session_rows([item]))  # legacy conversation without HX receipts
+            continue
+        paths = [home / n for n in names if isinstance(n, str) and n not in ("", ".", "..") and Path(n).name == n and not (home / n).is_symlink()]
+        amount, partial = estimate(paths)
+        partial |= len(paths) != len(names)
+        # Suppress just the foreground price, without changing the provider's own totals.
+        title, details = ui.session_rows([item | {"meta": {}}])[0]
+        if partial or amount:
+            details += " · " + price(None if partial else amount, amount)
+        rows.append((title, details))
+    return rows
 
 
 def conversations(here: Path) -> list[dict[str, Any]]:
