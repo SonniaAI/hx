@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 import os
 from pathlib import Path
 import re
+import shlex
 
 WRAPPERS = {"env", "nohup", "time", "command", "exec", "xargs", "nice", "ionice", "timeout", "gtimeout", "stdbuf", "setsid", "sudo", "doas", "builtin", "caffeinate", "coproc", "busybox", "watch", "flock", "parallel", "taskset", "chrt", "unbuffer", "chronic", "strace"}
 WRAPPER_VALUES = {  # their options that take a value
@@ -19,6 +20,13 @@ WRAPPER_VALUES = {  # their options that take a value
     "stdbuf": {"-i", "-o", "-e", "--input", "--output", "--error"}, "time": {"-f", "-o", "--format", "--output"}, "exec": {"-a"}, "watch": {"-n", "--interval"}, "flock": {"-w", "-E", "--timeout"}, "parallel": {"-j", "--jobs"}, "strace": {"-e", "-o", "-p"},
 }
 OPERANDS = {"timeout", "gtimeout", "flock", "taskset", "chrt"}  # the first word behind their options is not the program
+# programs that start another one: the words before it, and their options that take a value
+STARTERS = {
+    **dict.fromkeys(("npx", "bunx", "pnpx", "uvx"), {""}), "npm": {"exec", "x"}, "pnpm": {"exec", "dlx"}, "yarn": {"exec", "dlx"}, "bun": {"x"},
+    **dict.fromkeys(("uv", "poetry", "pipenv", "pdm", "rye", "pipx"), {"run"}), "bundle": {"exec"},
+}
+STARTER_VALUES = {"-p", "--package", "--with", "--python", "--extra", "--group", "--env-file", "--from", "--spec", "--project", "--directory", "--filter", "-C", "-w", "--workspace"}
+DEEPEST = 10  # commands inside commands
 MOST = 1000  # so many files of a line are looked at
 KEYWORDS = {"if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "!", "{", "}", "case", "esac", "function"}
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
@@ -337,15 +345,35 @@ def read(command: str, folder: Path | str = ".", depth: int = 0, at: tuple[str, 
             r.runs += [f"{' '.join(plain[:n])} {o}" for o in options[:20] for n in range(1, min(len(plain), 3) + 1)]
             r.runs += [f"{program} {o} {f}" for o in options[:20] for f in files[:MOST]]
             r.names += files + [n for w in [*plain[1:], *named] for x in _parts(w) for a in here for n in _names(x, base, a)]
+            if depth < DEEPEST and (started := _started(program, words)):
+                more = read(shlex.join(started), folder, depth + 1, at)
+                r.runs, r.names = r.runs + more.runs, r.names + more.names
         _add(whole, r, sure)
-        for text in texts * (depth < 4):
+        for text in texts * (depth < DEEPEST):
             _add(whole, read(text, folder, depth + 1, at), sure)
         if words and words[0] in ("cd", "pushd") and (to := tuple(filter(None, (_moved(words, a, base) for a in at)))):
             at = to if s.then in ("&&", ";", "") and "(" not in command else tuple(dict.fromkeys(at + to))[:4]  # behind a bracket it may count no more
-    for text in [t for t, shell in inner if shell is None] * (depth < 4):
+    for text in [t for t, shell in inner if shell is None] * (depth < DEEPEST):
         _add(whole, read(text, folder, depth + 1, at), False)
     whole.runs, whole.names, whole.sure = _once(whole.runs, 6 * MOST), _once(whole.names, MOST), _once(whole.sure, 6 * MOST)
     return whole
+
+
+def _started(program: str, words: list[str]) -> list[str]:
+    """the command that `npx`, `uv run` or `python -m` starts"""
+    rest = list(words[1:])
+    if re.fullmatch(r"python[\d.]*|py", program):
+        return rest[rest.index("-m") + 1 :] if "-m" in rest and all(w.startswith("-") for w in rest[: rest.index("-m")]) else []
+    needs = STARTERS.get(program, set())
+    while rest and (rest[0].startswith("-") or needs and needs != {""}):
+        w = rest.pop(0)
+        if w in needs:
+            needs = set()
+        elif not w.startswith("-"):
+            return []
+        elif w in STARTER_VALUES and rest:
+            rest.pop(0)
+    return [re.sub(r"(?<=.)@[^/]*$", "", rest[0]), *rest[1:]] if rest and program in STARTERS else []  # vercel@latest
 
 
 def _takes(option: str, values: set[str]) -> bool:

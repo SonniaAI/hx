@@ -94,6 +94,22 @@ class Shell(unittest.TestCase):
         self.runs("sudo npm install x", "npm install", "sudo npm install")
         self.runs("ls | xargs rm -f", "xargs rm")
 
+    def test_programs_started_by_another(self):
+        for before in ("npx", "npx --yes", "npx -p x", "bunx", "npm exec --", "pnpm exec", "pnpm dlx", "yarn dlx", "uv run", "uv run --with x", "poetry run", "bundle exec", "sudo npx"):
+            self.runs(f"{before} vercel deploy --prod", "vercel deploy", "vercel --prod")
+        self.runs("npx vercel@latest deploy", "vercel deploy")
+        self.runs("python3 -m twine upload dist/*", "twine upload")
+        self.runs("uv run python -m pytest -q", "pytest", "python -m")
+        self.assertIn("pytest", read("uv run pytest -q").sure)
+        self.assertNotIn("push", read("uv add run push; npm run exec push; python a.py -m push").runs)
+
+    def test_deep_inside(self):
+        import shlex
+        line = "git push --force"
+        for _ in range(7):
+            line = f"bash -c {shlex.quote(line)}"
+        self.runs(line, "git push --force")
+
     def test_how_a_command_in_a_line_has_ended(self):
         known = ["t", "cd a && t", "t && b", "bash -c 't'", "set -euo pipefail; t | tail; b", "set -e; t; b", "set -e\nt\nb", "(cd a && t)", "(t) && b", "timeout 60 t", "t > log 2>&1 && b", "a | b && t", "t && a | b", "a; t && b", "a || b && t", "t\n", "t;", "a\nt", "bash <<E\nt\nE", "cat a | xargs t", "t &&\n b"]
         lost = ["t | tail", "t 2>&1 | tail -20", "t; b", "t || b", "a || t", "bash -c 't | tail'", "! t", "set -e; t | tail; b", "set -e; t && a; b", "t && a || b", "t &", "(t) | tail", "if t; then a; fi", "while true; do t; done", "echo $(t)", "echo `t`", "t > log; b", "bash <<E\nt\na || b\nE", "t | tee log"]
