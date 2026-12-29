@@ -185,6 +185,11 @@ class Jobs(Case):
         self.assertTrue(done.text.startswith("All done."))
         self.assertIn("- [x] greets", done.text)
 
+    def test_the_form_after_another_block(self):
+        from hx.stay import form_of
+        found, around, wrong = form_of("It printed:\n\n```text\nmade demo\n```\n\nThat is all.\n\n" + form(("a", "met", "", ""), said="").strip() + "\n\nBye.")
+        self.assertEqual((found["requirements"][0]["what"], around, wrong), ("a", "It printed:\n\n```text\nmade demo\n```\n\nThat is all.\n\nBye.", ""))
+
     def test_going_in_circles(self):
         small, _, done = self.job([form(("a", "unmet", "", ""))] * 4)
         self.assertEqual([s.split(":")[0].split(",")[0] for s in small.said[1:]], ["Not accepted yet"] * 3)
