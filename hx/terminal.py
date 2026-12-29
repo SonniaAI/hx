@@ -1110,4 +1110,13 @@ def start(here: Path, first: str = "", go_on: bool = False, which: str | None = 
     app = Terminal(at, here, s, first="/resume" if choose else first or None, overrides=config(s.small))
     app.said_first = note
     app.talk.sharing.begin(app.talk.fates)
-    return app.run()
+    from .cli import terminated
+
+    with terminated(leave=True):
+        try:
+            return app.run()
+        finally:
+            if app.busy:  # ended by a signal: the command of the model must not outlive HX
+                app.interrupt()
+                if app.worker:
+                    app.worker.join(10)

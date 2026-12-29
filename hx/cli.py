@@ -129,13 +129,13 @@ def piped() -> str:
 
 
 @contextlib.contextmanager
-def terminated() -> Iterator[list[int]]:
-    """SIGTERM and SIGHUP end a request as Ctrl-C does: otherwise its commands would go on without HX. Yields the signal that came."""
+def terminated(leave: bool = False) -> Iterator[list[int]]:
+    """SIGTERM and SIGHUP end a request as Ctrl-C does: otherwise its commands would go on without HX. Yields the signal that came. The interface goes on after Ctrl-C, so there they raise SystemExit (leave)."""
     came: list[int] = []
 
     def end(number: int, _: Any) -> None:
         came.append(number)
-        raise KeyboardInterrupt
+        raise SystemExit(128 + number) if leave else KeyboardInterrupt
 
     names = [getattr(signal, n) for n in ("SIGTERM", "SIGHUP") if hasattr(signal, n)] if threading.current_thread() is threading.main_thread() else []
     mine = [n for n in names if signal.getsignal(n) is signal.SIG_DFL]  # nohup ignores SIGHUP, and that stays so

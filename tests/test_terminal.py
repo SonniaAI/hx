@@ -2,6 +2,8 @@
 import contextlib
 import io
 import json
+import os
+import signal
 import sys
 import threading
 import time
@@ -269,6 +271,28 @@ class Conversation(Interface):
         self.assertEqual(dict(seen).get("classify"), True, seen)
         self.assertEqual(dict(seen).get("work"), False, seen)
 
+    def test_a_terminal_that_is_closed_ends_the_command_too(self):
+        app = self.open(CHANGE, {"bash": "echo $$ > pid; exec sleep 60"}, "done")
+        pid = self.project / "pid"
+
+        def run():
+            app.handle("Please make x two in the file a.py")
+            for _ in range(200):
+                if pid.exists() and pid.read_text().strip():
+                    break
+                time.sleep(0.05)
+            os.kill(os.getpid(), signal.SIGTERM)
+            time.sleep(5)
+            return 0
+        with mock.patch.object(terminal, "Terminal", lambda *a, **k: app), mock.patch.object(app, "run", run), mock.patch.object(terminal.traces, "notice_due", lambda *a: False):
+            with self.assertRaises(SystemExit) as end:
+                terminal.start(self.project)
+        self.assertEqual(end.exception.code, 143)
+        self.assertFalse(app.worker and app.worker.is_alive())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int(pid.read_text()), 0)
+
+    def test_a_model_that_breaks_off_is_said(self):
         self.open(404)
         self.assertIn("Enter “go on” to continue", self.say("Hello"))
 
