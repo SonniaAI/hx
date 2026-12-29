@@ -159,6 +159,15 @@ class Conversation(Interface):
         self.assertNotIn("go on", said, "that would continue something else")
         self.assertNotIn("/undo", said)
 
+    def test_a_conversation_opened_again_tells_its_whole_cost(self):
+        reviewer = Fake(self.project, [json.dumps({"points": []})], name="strong")
+        app = self.open(CHANGE, EDIT, "Made it two.", reviewer=reviewer)
+        self.say("Please make x two in the file a.py")
+        app.goodbye()
+        again = self.window(app.dir)
+        again.replay()
+        self.assertIn(f"Resumed · 1 request so far · ${app.cost():.2f}", again.c.file.getvalue())
+
     def test_a_stopped_turn_has_an_end(self):
         """else the library takes it for one that still runs, and no other conversation in this folder can undo"""
         from freehand.runtime.agent import Cancelled

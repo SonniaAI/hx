@@ -60,7 +60,7 @@ OPEN = ("the request now", "# The request now\n\n")
 NEEDS: list[tuple[Any, str, str]] = [
     (ui.Interactive, "__init__", "session_dir cwd"), (ui.Interactive, "open", "session_dir cwd"), (ui.Interactive, "send", "text images"), (ui.Interactive, "handle", "text"),
     (ui.Interactive, "command", "text"), (ui.Interactive, "menu_commands", "skills"), (ui.Interactive, "observe", "kind data"), (ui.Interactive, "interrupt", ""), (ui.Interactive, "undo", ""),
-    (ui.Interactive, "help", ""), (ui.Interactive, "login", ""), (ui.Interactive, "print_banner", "c"), (ui.Interactive, "footer_parts", ""), (ui.Interactive, "goodbye", ""),
+    (ui.Interactive, "help", ""), (ui.Interactive, "login", ""), (ui.Interactive, "print_banner", "c"), (ui.Interactive, "footer_parts", ""), (ui.Interactive, "replay", "resumed every"), (ui.Interactive, "goodbye", ""),
     (ui.Interactive, "select", "title rows initial subtitle filterable"), (ui.Interactive, "wait", "label work"), (ui.Interactive, "say", "text style_"), (ui.Interactive, "set_config", "key value"),
     (ui.Interactive, "set_session_config", "key value"), (ui.Interactive, "refresh", ""), (ui.Interactive, "run", ""), (ui.Interactive, "resume", ""), (ui.Interactive, "start_over", ""), (ui.Interactive, "forget_inputs", ""), (ui, "session_rows", "found"), (ui.tui.InputArea, "_open_question", "request"), (ui.tui.InputArea, "_pending_questions", ""), (ui.Renderer, "replay", "entry"), (ui.Renderer, "doing", ""), (ui.Renderer, "notice", "text style_"),
     (ui.Renderer, "info", "renderable"), (ui.Renderer, "reply", "text"), (ui.Renderer, "command", "text"), (ui.Renderer, "user", "text"), (ui.Renderer, "__call__", "kind data"), (ui.Md, "__init__", "text"),
@@ -753,6 +753,12 @@ class Terminal(ui.Interactive):
     def cost(self) -> float:
         done = sum(p["dollars"] or 0 for p in map(Past, self.talk.here))
         return done + ((dollars(self.coder.spent) or 0) if self.busy and self.coder else 0)
+
+    def replay(self, resumed: bool = True, every: bool = False) -> None:
+        super().replay(False, every)
+        if resumed:  # what the library says here leaves out the reviewer and the steps beside the conversation
+            n = len(self.talk.here)
+            self.renderer.notice(f"Resumed · {n} request{'s' * (n != 1)} so far" + (f" · ${self.cost():.2f}" if self.cost() >= 0.005 else ""))
 
     def models_line(self) -> str:
         s = self.setup
