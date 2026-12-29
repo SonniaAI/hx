@@ -61,6 +61,17 @@ class Cli(Case):
         self.assertEqual((code, out), (0, "Put back: a.py\n"))
         self.assertIn(f"git log {before[:12]}..HEAD", err)
 
+    def test_an_undo_without_the_earlier_state_does_not_claim_that_nothing_changed(self):
+        import shutil
+        with self.models(Fake(self.project, [CHANGE], [edits("x = 2\\n")])):
+            self.hx("-p", "--folder", str(self.project), "Make x two")
+        shutil.rmtree(next((self.project / ".hx" / "requests").glob("*/files.git")))
+        code, out, err = self.hx("--folder", str(self.project), "--undo")
+        self.assertEqual((code, out), (2, ""), err)
+        self.assertIn("a.py", err)
+        self.assertIn("no longer", err)
+        self.assertNotIn("Traceback", err)
+
     def test_an_undo_says_where_the_replaced_files_are(self):
         def act(job):
             bash(job, "echo 'x = 2' > a.py")

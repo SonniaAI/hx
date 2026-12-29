@@ -202,7 +202,7 @@ class Session:
         for p in reversed(self.past()):
             if p["files"] and not p["undone"]:
                 if not (m := p.marks(self.folder)):
-                    break
+                    raise NoMark(f"The state before the last change ({', '.join(p['files'][:12])}) is no longer stored, so HX cannot revert it. Nothing was changed.")
                 marks, start, end = m
                 since = marks.since(end, p["files"])
                 if since and not force:
