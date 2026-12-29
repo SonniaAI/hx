@@ -355,6 +355,19 @@ class Around(Interface):
         self.say("Please make x two in the file a.py")
         self.assertIn(f"With the reviewer and the steps beside this conversation: ${app.cost():.2f}", self.say("/usage"))
 
+    def test_a_copy_of_a_conversation_knows_its_requests(self):
+        reviewer = Fake(self.project, [json.dumps({"points": [remark("negative numbers", 4)]})], name="strong")
+        app = self.open(CHANGE, EDIT, "Made it two.", "Completed.", reviewer=reviewer)
+        self.say("Please make x two in the file a.py")
+        first, sent, cost = app.dir, app.kept["sent"][-1]["head"][:60], app.cost()
+        shown = self.say("/fork")
+        self.assertNotEqual(app.dir, first)
+        self.assertNotIn(sent, shown, "what HX tells the model is not shown as your words")
+        self.assertIn("Resumed · 1 request so far", shown)
+        self.assertEqual(app.cost(), cost)
+        self.assertIn("rule “Completion”", self.say("/why"))
+        self.assertIn(app.dir, [x["path"] for x in terminal.conversations(self.project)])
+
     def test_its_sessions_stay_out_of_freehands_list(self):
         app = self.open("Hello.")
         self.say("Hello")
