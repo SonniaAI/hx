@@ -30,3 +30,27 @@ class Undo(Case):
         (self.project / "b.bat").write_bytes(b"a\nb\n")
         self.there_and_back(lambda: [(self.project / n).write_bytes(b"other\n") for n in ("a.txt", "b.bat")])
         self.assertEqual(((self.project / "a.txt").read_bytes(), (self.project / "b.bat").read_bytes()), (b"a\r\nb\r\n", b"a\nb\n"))
+
+    def test_a_file_that_became_a_folder(self):
+        def change():
+            (self.project / "a.py").unlink()
+            (self.project / "a.py").mkdir()
+            (self.project / "a.py" / "b").write_text("1")
+        self.there_and_back(change)
+        self.assertEqual((self.project / "a.py").read_text(), "x = 1\n")
+
+    def test_nothing_is_lost_in_a_folder_that_stands_in_the_way(self):
+        m = Marks(self.project, self.root / "request")
+        start = m.take()
+        (self.project / "a.py").unlink()
+        (self.project / "a.py").mkdir()
+        changes = m.changed(start, m.take())
+        (self.project / "a.py" / "mine").write_text("1")
+        with self.assertRaises(NoMark):
+            m.put_back(start, changes)
+        self.assertTrue((self.project / "a.py" / "mine").exists())
+
+    def test_a_private_file_stays_private(self):
+        (self.project / "a.py").chmod(0o600)
+        self.there_and_back(lambda: (self.project / "a.py").write_text("x = 2\n"))
+        self.assertEqual((self.project / "a.py").stat().st_mode & 0o777, 0o600)

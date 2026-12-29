@@ -85,15 +85,26 @@ class Marks:
 
     def put_back(self, state: str, changes: list[tuple[str, str]], keep: Path | None = None) -> list[str]:
         """Brings files back to a state. keep: a folder for what they were until now."""
-        for sort, name in changes:
+        added = {str(self.folder / name) for sort, name in changes if sort == "A"}
+        for sort, name in changes:  # git would delete such a folder with all that is in it
             path = self.folder / name
-            if keep and path.is_file() and not path.is_symlink():
-                (keep / name).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(path, keep / name)
+            if sort != "A" and path.is_dir() and not path.is_symlink() and not (path / ".git").exists():
+                if other := next((f for at, _, files in os.walk(path) for f in (os.path.join(at, x) for x in files) if f not in added), ""):
+                    raise NoMark(f"{name} is a folder now and contains {other}. Nothing was put back. Move that file first.")
+        for sort, name in sorted(changes, key=lambda c: c[0] != "A"):  # first what is new: it can stand where something comes back
+            path = self.folder / name
+            mode = 0
+            if path.is_file() and not path.is_symlink():
+                mode = path.stat().st_mode
+                if keep:
+                    (keep / name).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(path, keep / name)
             if sort == "A":
                 path.unlink(missing_ok=True)
-            else:
-                self._run("checkout", "-q", state, "--", name)
+                continue
+            self._run("--literal-pathspecs", "checkout", "-q", state, "--", name)
+            if mode and path.is_file() and not path.is_symlink():  # git knows only whether a file can be executed
+                path.chmod(mode & 0o666 | ((mode & 0o444) >> 2 if path.stat().st_mode & 0o100 else 0))
         return [name for _, name in changes]
 
     def drop(self) -> None:
