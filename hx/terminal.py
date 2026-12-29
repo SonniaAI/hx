@@ -835,9 +835,13 @@ class Terminal(ui.Interactive):
         there = options(part)
         rows = [(getattr(OFFERS[k], part).model + f"  {getattr(OFFERS[k], part).effort}", OFFERS[k].title + ("" if ready(k) else f" · needs: {OFFERS[k].sign_in}")) for k in there]
         used = getattr(self.setup, part, None)
-        at = next((i for i, k in enumerate(there) if str(getattr(OFFERS[k], part)) == str(used)), next((i for i, k in enumerate(there) if used and getattr(OFFERS[k], part).model == used.model), len(rows) + len(more) - 1 if part == "reviewer" and not used else 0))
+        ways = {i: getattr(OFFERS[k], part) for i, k in enumerate(there)}
+        same = [i for i, o in ways.items() if used and (o.engine, o.model) == (used.engine, used.model) and o.options.items() <= used.options.items()]  # the ChatGPT plan and an OpenAI key offer the same model
+        at = (same or [i for i, o in ways.items() if used and o.model == used.model] or [len(rows) + len(more) - 1 if part == "reviewer" and not used else 0])[0]
         n = self.select("Working model" if part == "small" else "Reviewer", rows + more, initial=at, subtitle="Or specify one after the command: ENGINE/MODEL:EFFORT")  # Enter changes nothing
-        return None if n is None else getattr(OFFERS[there[n]], part) if n < len(there) else n - len(there)
+        if n is None or n in same and ways[n].effort == used.effort:
+            return None
+        return ways[n] if n < len(there) else n - len(there)
 
     def pick_small(self, arg: str) -> None:
         free = bool(self.setup and self.setup.small.engine == "builtin")

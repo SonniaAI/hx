@@ -339,6 +339,16 @@ class Around(Interface):
         self.assertIn("You are welcome.", self.say("Thanks!"))
         self.assertGreater(len(self.users()), 2, "the model has the conversation before it")
 
+    def test_the_choice_of_the_model_begins_at_the_one_in_use(self):
+        from hx.setup import OFFERS
+        app = self.open()
+        for key in ("chatgpt", "openai"):
+            seen = []
+            app.setup.small = OFFERS[key].small
+            with mock.patch.object(app, "select", lambda title, rows, initial=0, **k: seen.append(rows[initial][1]) or initial):
+                self.assertIsNone(app.pick("small", "", [("Another model", "")]), "Enter changes nothing")
+            self.assertTrue(seen[0].startswith(OFFERS[key].title), seen)
+
     def test_its_sessions_stay_out_of_freehands_list(self):
         app = self.open("Hello.")
         self.say("Hello")
