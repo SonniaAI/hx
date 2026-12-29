@@ -15,16 +15,19 @@ from typing import Any
 from . import account, masks, traces
 
 _SIGNS = re.compile(r"\b(always|never|from now on|from here on|going forward|in (?:the )?future|every time|each time|whenever|do(?: not|n['’]?t) (?:ever|you ever)|at no time|by default|"
-                    r"(?:un)?less i (?:say|ask|tell)|i (?:always|never) want|as a (?:general )?rule|for all (?:later|future|further)|remember (?:to|that)|make it a (?:habit|rule)|no longer|stop (?:using|doing|adding|running|creating|committing|pushing))\b", re.I)
+                    r"in general|generally|(?:un)?less i (?:say|ask|tell)|i (?:always|never) want|as a (?:general )?rule|for all (?:later|future|further)|remember (?:to|that)|make it a (?:habit|rule)|no longer|stop (?:using|doing|adding|running|creating|committing|pushing)|"
+                    r"ab (?:jetzt|sofort)|von nun an|in zukunft|künftig|immer|nie(?:mals)?|grundsätzlich|désormais|à l['’]avenir|toujours|jamais|a partir de ahora|de ahora en adelante|siempre|nunca)\b", re.I)
 MOST = 4000  # characters of a request that the model reads for this
 
-FIND = """A developer has sent the message below to a coding agent. Decide whether it states a standing preference about how the agent has to work: an instruction that is meant to hold for later requests as well, not only for this one.
+FIND = """A developer has sent the message below to a coding agent. Find out whether a part of it is a standing preference: an instruction about how the agent has to work that is meant to hold for later requests too.
 
-These are no standing preferences: a description of what the code has to do ("the function must always return a list", "never cache errors"), a bug report ("it never finishes"), a question, quoted or pasted text, and an instruction for this request alone.
+It is one if the developer says so (from now on, always, never, in future, in general, every time, for the whole project) and it is about the agent's own way of working: which tools it uses, what it must not touch or run, what it has to ask before, what it has to do along with a change, how it writes code, text or answers.
+It is none if it describes what the code or the product has to do ("the function must always return a list", "never cache errors", "users should never see a stack trace"), reports a fault ("it never finishes"), asks something, quotes or pastes text, or holds for this request alone ("this time", "for this change").
 
-If there is none, or you are in doubt, reply with exactly: none
-If there is one but the sentences below cannot express it, reply with exactly: none
-Otherwise reply with a heading of two to four words and below it the rule, one sentence if possible, built only from the forms described below. No code block, no explanation. Use the names of commands and folders from the message and invent none. Do not make the rule stricter or wider than the message.
+Reply with one of these three, and nothing else:
+- none
+- a heading of two to four words and below it the rule, one sentence if possible, built only from the forms described below. No code block, no explanation. Use the names of commands and folders from the message; for a tool that is to be replaced, name the commands of the old one that do the same work. Do not make the rule stricter or wider than the message. Not running a command, not changing certain files, and asking before either of them can always be written as a rule.
+- note: and the preference in one short sentence, as an instruction to the agent, in the language of the message, if there is one but the forms below cannot express it. They see only commands and files, so a way of writing, for example, is a note.
 
 """
 ADD = """Put the wish of a developer into the grammar described below. Reply with a heading of two to four words and the sentence or sentences below it, without a code block and without an explanation. Begin with `Never` if it must not happen at all, with `Ask before` if the developer wants to be asked, and with `When ..., remember:` if the agent should only be told. Use only the forms and conditions shown here, word for word. Give the reason behind `because` if the wish contains one or it is plain. If the grammar cannot express the wish, reply with one line that begins with CANNOT: and says why.
@@ -154,6 +157,8 @@ def find(request: str, writer: Callable[[], Any], folder: Path) -> Offer | None:
     rule = _plain(reply)
     if not rule or re.match(r"\W*none\b", rule, re.I):
         return None
+    if m := re.match(r"\W*note:\s*(\S.*)", rule, re.I | re.S):
+        return Offer(" ".join(m[1].split())[:400], why="no rule")
     if traces.why_not(folder) or masks.mask(rule) != rule:  # the check runs on the server, and nobody has asked for it
         return Offer(said, why="not checked")
     try:

@@ -34,6 +34,7 @@ Keep a copy of what holds. Then read the task again from the top as if somebody 
 }
 WHY = {
     "unmet": "you say it is not met",
+    "refused": "refused by a rule or by the user",
     "unproven": "nothing shows it",
     "claimed": "you say it is met, but your command does not show it",
     "rest": "left open",
@@ -76,8 +77,9 @@ class Keeper:
     """shell(command, seconds) -> (output, exit code); left() -> seconds that remain; review(form as text) -> what a strong model that has
     read the work once still wants to see; harder() makes the agent think harder from here on"""
 
-    def __init__(self, shell: Callable[[str, int], tuple[str, int]], left: Callable[[], float], review: Callable[[str], list[str]] | None = None, harder: Callable[[], Any] | None = None) -> None:
-        self.shell, self.left, self.review, self.harder = shell, left, review, harder
+    def __init__(self, shell: Callable[[str, int], tuple[str, int]], left: Callable[[], float], review: Callable[[str], list[str]] | None = None, harder: Callable[[], Any] | None = None,
+                 refused: Callable[[], Any] | None = None) -> None:
+        self.shell, self.left, self.review, self.harder, self.refused = shell, left, review, harder, refused or (lambda: False)
         self.was_read = self.accepted = False
         self.remarks: list[str] = []
         self.log: list[dict[str, Any]] = []
@@ -108,11 +110,11 @@ class Keeper:
         shown = 0
         seen: list[tuple[str, int | None]] = []
         for i, row in enumerate(rows, 1):
-            says = row.get("state") if row.get("state") in ("met", "unproven", "unmet") else "unproven"
+            says = row.get("state") if row.get("state") in ("met", "unproven", "unmet", "refused") else "unproven"
             facts += [("point", i), ("point.says", i, says)]
             command, expect = str(row.get("command") or "").strip(), str(row.get("expect") or "").strip()
             output, code = "", None
-            if command and time.time() - began < 900:
+            if command and says != "refused" and time.time() - began < 900:
                 output, code = self.shell(command, 150)
                 facts += [("point.testable", i), ("point.exit", i, code)]
                 if expect and expect.lower() in output.lower():
@@ -129,12 +131,12 @@ class Keeper:
         facts += [("remark", n) for n in range(1, len(self.remarks) + 1)]
         if len(rest) > 3 and rest.lower().rstrip(".") not in ("none", "nothing", "n/a"):
             facts.append(("form.incomplete", "form"))
-        facts += [(name,) for name, true in (("time_short", self.left() < 900), ("reviewer", self.review is not None), ("reviewed", self.was_read)) if true]
+        facts += [(name,) for name, true in (("time_short", self.left() < 900), ("reviewer", self.review is not None), ("reviewed", self.was_read), ("refusal", self.refused())) if true]
         a = decide("ending", facts)
         points, owed, whole = dict(a.all("point.open")), [n for n, in a.all("remark.open")], [why for _, why in a.all("form.open")]
         self.idle, self.least, self.most = a.one("idle_rounds", 0), min(self.least, len(points) + len(owed) + bool(whole)), max(self.most, shown)
         self.accepted = a.has("accept")
-        self.log.append({"form": rows, "left_open": rest, "ran": [(c, o[-300:]) for o, c in seen], "open": [[i, why] for i, why in points.items()] + [["remark", n] for n in owed] + [["form", w] for w in whole],
+        self.log.append({"form": rows, "left_open": rest, "ran": [(c, o[-300:]) for o, c in seen], "open": [[i, why] for i, why in (points | {i: "refused" for i, in a.all("point.barred")}).items()] + [["remark", n] for n in owed] + [["form", w] for w in whole],
                          "accept": self.accepted, "review": a.has("review"), "say": a.one("tell"), "rounds": self.idle, "s": round(time.time() - began)})
         if a.has("think_harder") and self.harder:
             self.harder()

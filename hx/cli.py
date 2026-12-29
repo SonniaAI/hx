@@ -31,6 +31,7 @@ import stat
 import subprocess
 import sys
 import threading
+import time
 from typing import Any
 
 from . import __version__, account, engine_cli, gateway_cli, hook, place, session, traces, wishes
@@ -87,6 +88,34 @@ class Busy(Wrong):
 def tell(text: str = "") -> None:
     """Says what is going on. It goes to the error output, so that the answer alone can be written to a file."""
     print(text, file=sys.stderr, flush=True)
+
+
+class Pulse:
+    """Whoever waits for `hx -p`, a person or the log of a CI job, sees at least one line a minute: how long it has taken and which command came last."""
+
+    def __init__(self, every: float = 60.0) -> None:
+        self.every, self.began, self.command, self.since, self.over = every, time.monotonic(), "", 0.0, threading.Event()
+        self.last = self.began
+
+    def tell(self, line: str) -> None:
+        self.last = time.monotonic()
+        tell(line)
+
+    def watch(self, step: str, command: str) -> None:
+        self.command, self.since = command, time.monotonic()
+
+    def __enter__(self) -> Pulse:
+        threading.Thread(target=self._beat, daemon=True).start()
+        return self
+
+    def __exit__(self, *_: Any) -> None:
+        self.over.set()
+
+    def _beat(self) -> None:
+        while not self.over.wait(max(0.05, self.every - (time.monotonic() - self.last))):
+            now = time.monotonic()
+            if now - self.last >= self.every:
+                self.tell(f"    {session.duration((now - self.began) / 60, True)} so far" + (f", last command {session.duration((now - self.since) / 60, True)} ago: $ {session.short(self.command, 90)}" if self.command else ""))
 
 
 def someone_there() -> bool:
@@ -320,10 +349,15 @@ def cmd_request(a: argparse.Namespace) -> int:
             waiting.append(threading.Thread(target=account.report, args=([r],), daemon=True))
             waiting[-1].start()
 
-    watch = (lambda step, command: tell(f"    {step:8} $ {session.short(command, 110)}")) if a.show or someone_there() else None
+    pulse, shown = Pulse(), a.show or someone_there()
+
+    def watch(step: str, command: str) -> None:
+        pulse.watch(step, command)
+        if shown:
+            pulse.tell(f"    {step:8} $ {session.short(command, 110)}")
     plan = "in your plan" if s and all(m is None or m.engine != "builtin" or m.options.get("auth") == "chatgpt" for m in (s.small, s.reviewer)) else ""
     talk = session.Session(here, small, reviewer, packs=account.packs(s.allow, s.safety) if s else {}, note="\n".join(x for x in (s.note if s else "", a.note) if x), hours=a.hours or (s.hours if s else 2.5),  # type: ignore[arg-type]
-                           tell=lambda line: tell(f"  {line}"), watch=watch, ask=question if someone_there() else None, over=over, share=sharing)
+                           tell=lambda line: pulse.tell(f"  {line}"), watch=watch, ask=question if someone_there() else None, over=over, share=sharing)
     if sharing and not look:
         sharing.begin()
     if a.list and not (a.undo or a.good or a.bad is not None):  # reads only, so another HX may work meanwhile
@@ -341,7 +375,8 @@ def cmd_request(a: argparse.Namespace) -> int:
                 tell("Using your ChatGPT plan. Manage usage: https://chatgpt.com/settings/usage")
             if not text and not resume:
                 return session.talk(talk, tell, lambda: rules_text("", colourful()), plan)
-            got = talk.resume() if resume else talk.ask(text, a.kind, a.more)
+            with pulse:
+                got = talk.resume() if resume else talk.ask(text, a.kind, a.more)
         except KeyboardInterrupt:
             tell("\nInterrupted. `hx --undo` reverts the changes made so far, `hx -p --resume` continues.")
             return 128 + came[0] if came else 130
@@ -782,7 +817,7 @@ def parser() -> argparse.ArgumentParser:
     q.add_argument("--list", action="store_true", help="list the requests made in this folder")
     q.add_argument("--good", action="store_true", help="rate the last result as good")
     q.add_argument("--bad", metavar="WHY", help="rate the last result as bad; the reason is added to the context of later requests")
-    q.add_argument("--kind", choices=("question", "change", "job"), default="", help="the class of the request; detected if omitted")
+    q.add_argument("--kind", choices=("question", "change", "operation", "job"), default="", help="the class of the request; detected if omitted")
     q.add_argument("--full", action="store_true", help="print the complete findings of a question")
     q.add_argument("--show", action="store_true", help="show every command")
     q.add_argument("--alone", action="store_true", help="without the reviewer")

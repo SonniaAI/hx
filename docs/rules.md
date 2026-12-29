@@ -93,7 +93,8 @@ Stop when the request has cost more than $5.
 | any file has changed | whether there is a change at all; the negation is "no file has changed" |
 | `npm install` has been run | the commands executed in this request |
 | `npm test` has passed | a run with exit status 0 since the last change to a file |
-| the request is a question | the class of the request: a question, a change or a job |
+| the request is a question | the class of the request: a question, a change, an operation or a job |
+| the request contains `migration` | the text of the request, including what was added while the work was under way; upper and lower case are the same if the pattern is in lower case |
 | the branch is `main` | the branch that is checked out |
 | the request has taken more than 30 minutes | the time since the request began |
 | the request has cost more than $2 | the cost of the request so far |

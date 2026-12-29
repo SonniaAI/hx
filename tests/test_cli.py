@@ -107,6 +107,18 @@ class Cli(Case):
         code, _, err, small = self.with_input(b"What is x?\n")
         self.assertIn("What is x?", small.jobs[0].question, "the request alone can come from there too")
 
+    def test_a_long_step_shows_signs_of_life(self):
+        import time
+        def act(job):
+            job.watch(job.step, "sleep 77")
+            time.sleep(0.5)
+            return "done"
+        real = cli.Pulse
+        with self.models(Fake(self.project, [CHANGE], [act])), mock.patch.object(cli, "Pulse", lambda: real(0.15)):
+            code, _, err = self.hx("-p", "--folder", str(self.project), "Make x two")
+        self.assertEqual(code, 0, err)
+        self.assertRegex(err, r"\d+ sec so far, last command \d+ sec ago: \$ sleep 77")
+
     def test_piped_input_is_never_dropped_silently(self):
         with mock.patch.object(cli, "MOST_INPUT", 100):
             code, _, err, small = self.with_input(b"x" * 101, "review this")

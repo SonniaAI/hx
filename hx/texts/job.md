@@ -13,11 +13,13 @@ Say in a few sentences for the user what you did and where the result is. Below 
 
 - requirements: every requirement of the task, one entry each, also what a checker would look at although the task only implies it. At most 15.
 - what: the requirement in a few words, with its numbers.
-- state: "met" (a command shows it), "unproven" (you believe it, nothing shows it) or "unmet" (it does not hold yet).
+- state: "met" (a command shows it), "unproven" (you believe it, nothing shows it), "unmet" (it does not hold yet) or "refused" (it needs a command that a rule or the user has refused; that is final, so hand in at once and do not prove the refusal).
 - command: a command that shows it on the files as they are, within two minutes. It only looks and changes nothing that is handed in. Empty if there is none.
 - expect: a short text that stands in the command's output only if the requirement is met.
 - remark: only after somebody else has read the work: the number of his remark that this entry takes up.
 - now and goal: for a requirement with a measure, the value reached and the value that is needed, as numbers.
 - left_open: what is not done, not known or only assumed, in one or two sentences. Empty if there is nothing.
+
+Notes and test files of your own go to a temporary folder, and you remove them before you hand in.
 
 Your commands are then run again, on the files as they are. You hear what is still open, or the task is over.

@@ -248,6 +248,7 @@ def _worker() -> Any:
 
 class FreeHand(Engine):
     title, program = "built in", "builtin"
+    refusal = ""  # why the last call to the provider failed, if none has succeeded since
 
     @classmethod
     def there(cls) -> bool:
@@ -292,8 +293,12 @@ class FreeHand(Engine):
         }
 
     def _heard(self, kind: str, data: dict[str, Any]) -> None:
-        if kind == "retry" and float(data.get("wait_s") or 0) >= 5:
-            self.tell(f"{self.name}: {ours(str(data.get('reason')))}. Trying again in {float(data['wait_s']):.0f} s.")
+        if kind == "retry":
+            self.refusal = ours(str(data.get("reason")))
+            if float(data.get("wait_s") or 0) >= 5:
+                self.tell(f"{self.name}: {self.refusal}. Trying again in {float(data['wait_s']):.0f} s.")
+        elif kind in ("stream", "assistant", "tool_start"):
+            self.refusal = ""
 
     def _spent(self, agent: Any, before: dict[str, Any]) -> Used:
         m = agent.meta
@@ -321,7 +326,7 @@ class FreeHand(Engine):
         except Cancelled:
             used = self._spent(agent, before)
             if late.is_set():
-                raise Trouble(f"{self.name} was stopped at the time limit", used, final=True) from None
+                raise Trouble(f"{self.name} was stopped at the time limit" + (f". It did not get through at the end: {self.refusal}" if self.refusal else ""), used, final=True) from None
             raise Stopped("stopped by you") from None
         finally:
             timer.cancel()

@@ -56,6 +56,33 @@ class Steps(Case):
         s.ask("Larger still")
         self.assertIn("1 finding, none accepted · /all shows the rest", told)
 
+    def test_an_operation_is_carried_out_once(self):
+        """as a question it would run three times, as a job it would have to be proven"""
+        form = '{"wants": "%s", "may_change_files": "yes", "names_a_result": "no", "one_action": "yes", "asks": 1}'
+        for wants in ("answer", "result"):
+            small = Fake(self.project, [form % wants], [lambda job: bash(job, "echo ran >> log.txt") or "It ran."])
+            reviewer = Fake(self.project, name="strong")
+            _, done = self.session(small, reviewer).ask("Run the migration and tell me what it prints")
+            self.assertEqual(([x["step"] for x in done.steps], done.kind, done.text), (["classify", "work"], "operation", "It ran."))
+            self.assertIn("It has to be done, once", small.jobs[0].system)
+            self.assertEqual(reviewer.asked, [])
+        self.assertEqual((self.project / "log.txt").read_text(), "ran\nran\n")
+        small = Fake(self.project, [form % "change"], [edits("x = 2\n")])
+        _, done = self.session(small).ask("Rename x to y")
+        self.assertEqual(done.kind, "change", "what changes the source code is reviewed, however small it is")
+
+    def test_a_commit_that_nobody_has_asked_for(self):
+        def act(job):
+            return bash(job, "echo 'x = 2' > a.py; git -c user.name=a -c user.email=a@b.c commit -qam two")
+        for request, wanted in (("Make x larger", 1), ("Make x larger and Commit it", 2)):
+            git(self.project, "reset", "-q", "--hard", "HEAD~0")
+            self.session(Fake(self.project, [CHANGE], [act])).ask(request)
+            self.assertEqual(int(git(self.project, "rev-list", "--count", "HEAD")), wanted, request)
+        git(self.project, "reset", "-q", "--hard", "HEAD~1")
+        own = lambda job: bash(job, "mkdir -p ../other && cd ../other && git init -q && echo 1 > a && git add a && git -c user.name=a -c user.email=a@b.c commit -qm one && git log --oneline")
+        _, done = self.session(Fake(self.project, [CHANGE], [own])).ask("Make x larger")
+        self.assertIn("one", done.text, "a repository that the model has made for a test is its own")
+
     def test_a_change_without_remarks_that_count(self):
         small = Fake(self.project, [CHANGE], [edits("x = 2\\n")])
         _, done = self.session(small, Fake(self.project, ['{"points": []}'], name="strong")).ask("x")
@@ -329,9 +356,25 @@ class Jobs(Case):
             return [form(("it is published", "unmet", "", ""))] * 4
         small = Fake(self.project, [JOB], [turns])
         Session(self.project, small, None, packs=SAFETY).ask("Publish it")
+        self.assertIn('has the state "refused"', small.said[1])
         self.assertIn("three quite different ways", small.said[2])
         for said in small.said[1:]:
             self.assertIn("- `git push origin main`\nDo not look for a way round it.", said)
+    def test_a_refusal_ends_a_job(self):
+        def turns(job):
+            bash(job, "git push origin main")
+            return [form(("it is published", "refused", "", ""))] * 4
+        reviewer = Fake(self.project, name="strong")
+        small = Fake(self.project, [JOB], [turns])
+        _, done = Session(self.project, small, reviewer, packs=SAFETY).ask("Publish it")
+        self.assertEqual((len(small.said), reviewer.asked), (1, []), "no second try, and there is nothing to review")
+        self.assertIn("- [ ] it is published (refused by a rule or by the user)", done.text)
+        self.assertEqual(done.unproven, "The job is not finished: 1 of 1 requirement is not proven, refused by a rule or by you.")
+
+    def test_a_refusal_has_to_have_happened(self):
+        small, _, done = self.job([form(("it is published", "refused", "", ""))] * 4)
+        self.assertIn("nothing shows it", small.said[1])
+
     def test_the_form_after_another_block(self):
         from hx.stay import form_of
         found, around, wrong = form_of("It printed:\n\n```text\nmade demo\n```\n\nThat is all.\n\n" + form(("a", "met", "", ""), said="").strip() + "\n\nBye.")
@@ -344,7 +387,7 @@ class Jobs(Case):
         small = Fake(self.project, [JOB], [lambda job: [form(good)] * 3])
         Session(self.project, small, reviewer, packs=SAFETY, tell=told.append).ask("Write out.txt with hello")
         at = next(i for i, t in enumerate(told) if "second pair of eyes" in t)
-        self.assertIn("0 remarks, 0 of them count", told[at + 1])
+        self.assertEqual("No findings", told[at + 1])
         self.assertNotIn("job: completing", told)
         told.clear()
         reviewer = Fake(self.project, [json.dumps({"points": [remark("the file has no second line", 4)]})], name="strong")

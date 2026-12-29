@@ -72,7 +72,8 @@ Put them behind `if`, `unless` or `when`, or at the beginning: If the request is
 | more than 20 files have changed | also: fewer than, at least, at most |
 | `npm test` has passed | ended without an error after the last change |
 | `make format` has been run | at all, in this request |
-| the request is a question, a change, a job | one of the three |
+| the request is a question, a change, an operation, a job | one of the four |
+| the request contains `migration` | the user's own words: Never change `migrations/*`, unless the request contains `migration`. |
 | the branch is `main` | also short: Never commit on the branch `main`. |
 | the request has cost more than $5, has taken more than 30 minutes | so far |
 

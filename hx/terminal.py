@@ -34,6 +34,7 @@ from .rules import coding, painted
 from .session import Past, Session, dollars, short
 from .setup import OFFERS, Setup, SetupError, options, ready, spec_of
 from .voice import dress, of_library, ours, ours_in
+from .words import an
 
 COMMANDS = {
     "/rules": "the rules in force here (/rules push searches); /rules add WISH, /rules edit",
@@ -96,13 +97,13 @@ def straight(text: str, talked: bool) -> bool:
     return not ("?" in text and CODE.search(text) and not TALK.search(text))
 
 
-FACTS = {"request.kind": "the request is a {}", "request.given": "you have said that it is a {}", "reviewer": "a reviewer is set up", "files.changed": "files have changed", "did": "done so far: {}", "part.done": "the part {} is done",
+FACTS = {"request.kind": "the request is {}", "request.given": "you have said that it is {}", "reviewer": "a reviewer is set up", "files.changed": "files have changed", "did": "done so far: {}", "part.done": "the part {} is done",
          "remarks_that_count": "{} remarks count", "folder.versioned": "the folder is under version control", "request.wants": "the form says: it wants {}", "command.runs": "the command runs `{}`", "command.names": "the command names `{}`",
          "file.path": "the file {}", "file": "the file {}", "branch": "the branch is {}", "changed": "{} was changed", "time_short": "the time is nearly up"}
 
 
 def in_words(f: list[Any]) -> str:
-    said = FACTS.get(str(f[0]))
+    said, f = FACTS.get(str(f[0])), [f[0], an(str(f[1]))] if f[0] in ("request.kind", "request.given") else f
     return said.format(short(str(f[-1]), 80)) if said else short(" ".join(str(x) for x in f), 90)
 
 
@@ -332,7 +333,7 @@ class Terminal(ui.Interactive):
         try:
             with only_one(self.cwd / ".hx"):
                 got = t.resume() if t.here and last and last.at == t.here[-1] and text.strip().lower().rstrip(".!") in GO_ON else None
-                p, done = got or t.ask(text, "change" if self.straight else "")
+                p, done = got or t.ask(text, "" if not self.straight else "operation" if ERRAND.match(text) and not images else "change")
         except (KeyboardInterrupt, Stopped, Cancelled):
             if not self.front_stopped and on_cancel:
                 on_cancel()
@@ -356,6 +357,8 @@ class Terminal(ui.Interactive):
         """What you say while the model works belongs to the request: a reviewer who does not know it takes it back."""
         if self.coder is not None and text.strip():
             self.coder.request += f"{'' if ADDED in self.coder.request else ADDED}\n\n{text.strip()}"
+            p = Past(self.coder.home)
+            p.put(added="\n\n".join(x for x in (p["added"], text.strip()) if x))
 
     # a standing preference in a request becomes the offer of a rule
 
@@ -511,7 +514,7 @@ class Terminal(ui.Interactive):
             row = account.row(p, coder.spent if coder else {}, self.small.name if self.small else "", self.reviewer.name if self.reviewer else "", self.cwd, bool(account.mine().get("share_names")))
             threading.Thread(target=account.report, args=([row],), daemon=True).start()
 
-        if coder and self.straight and not p["files"]:
+        if coder and self.straight and not p["files"] and p["kind"] == "change":
             p.put(kind="talk")
 
     # the steps of HX
@@ -529,7 +532,7 @@ class Terminal(ui.Interactive):
             "classify": ("", "Reading the request"),
             "part": ("Question: this run explains, two more collect names and values and run experiments", ""),
             "join": ("", "Joining the three parts"),
-            "work": ("" if self.straight else f"A {kind}", ""),
+            "work": ("" if self.straight else an(kind).capitalize(), ""),
             "review": (f"{who} reads the change once", f"{who} is reading the change"),
             "complete": ("The small model resolves the findings", ""),
             "stay": ("Job: continues until a command has verified every requirement", "")}[step]
@@ -546,8 +549,6 @@ class Terminal(ui.Interactive):
             line = f"{self.reviewer.name} checks for missing requirements"
         if line.strip() == "job: completing":
             line = "The small model resolves the findings"
-        line = re.sub(r"\b0 remarks, 0 of them count$", "No remarks", re.sub(r"\b1 remarks, 1 of them count$", "1 remark, and it counts", re.sub(r"\b1 remarks, 0 of them count$", "1 finding, not accepted", line)))
-        line = line.replace(", 0 of them count", ", none of them counts").replace(", 1 of them count", ", 1 of them counts")
         if self.alone or threading.current_thread() in self.speakers:
             self.renderer.notice(line.strip(), "warn" if line.startswith(("refused", "The ")) else "dim")
         else:

@@ -13,4 +13,4 @@ Work like this:
 3. Prove it: run the tests around it, and small tests of your own for the cases on your list. Add the ones that would fail without the change to the test files of the project.
 4. Leave alone what is right. No reformatting, no renaming, nothing that has no bearing on the request. Do not commit, unless the request asks for it.
 
-When you would merge it, reply without calling a tool, with a few sentences on what you added or corrected.
+When you would merge it, reply without calling a tool. The user reads only this reply, not what the colleague said: a few sentences on what the whole change does now, your part included, and how it was tested.

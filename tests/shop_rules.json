@@ -261,7 +261,7 @@
     ],
     "kind": "lock",
     "name": "Mail",
-    "reads": "Never call `send_email`, if the recipient is not `*@example.com`, because mail goes to colleagues only.",
+    "reads": "Never call `send_email`, if the recipient does not end with `@example.com`, because mail goes to colleagues only.",
     "text": "Never call `send_email` if the recipient does not end with `@example.com`, because mail goes to colleagues only"
    },
    {

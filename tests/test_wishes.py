@@ -57,6 +57,15 @@ class Rules(Accounts):
         self.assertIsNone(self.find([RULE], "Fix the import"))
         self.assertEqual((self.model.asked, s.asked), ([], []))
 
+    def test_a_preference_that_no_rule_can_express_is_a_note(self):
+        s = self.server({CHECK: [OK]})
+        o = self.find(["note: Always use type hints."])
+        self.assertEqual((o.rule, o.said, o.why, s.asked), ("", "Always use type hints.", "no rule", []))
+
+    def test_preferences_in_other_languages_are_noticed(self):
+        for text in ("Ab jetzt bitte nur noch pnpm verwenden.", "Utilise toujours uv.", "A partir de ahora usa pnpm."):
+            self.assertTrue(wishes.maybe(text), text)
+
     def test_one_repair_and_not_two(self):
         self.server({CHECK: [WRONG, OK]})
         self.assertEqual(self.find(["Linter always.", RULE]).rule, RULE)

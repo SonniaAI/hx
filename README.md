@@ -56,10 +56,10 @@ hx help all                                               # complete command ref
 
 ## How it works
 
-1. **Classification.** HX determines whether the request is a question about the code, a change to the project, or a job with a verifiable result.
-2. **Execution by the small model.** The strategy depends on the class. A question is split across three runs: one explains, one collects names and values, one tests hypotheses by executing code. A job ends only when a command has verified every requirement.
+1. **Classification.** HX determines whether the request is a question about the code, a change to the project, an operation that a command or two settle, or a job with a verifiable result.
+2. **Execution by the small model.** The strategy depends on the class. A question is split across three runs: one explains, one collects names and values, one tests hypotheses by executing code. An operation, such as "run the migration" or "commit this", is carried out once. A job ends only when a command has verified every requirement.
 3. **One review by a strong model.** Rules decide which of the reviewer's findings count, and the small model resolves those.
-4. **Rules on every command.** Force pushes and the deletion of your home folder are refused. Pushing, publishing, deploying and discarding uncommitted work require your confirmation.
+4. **Rules on every command.** Force pushes and the deletion of your home folder are refused. Pushing, publishing, deploying, discarding uncommitted work and commits that you did not ask for require your confirmation.
 
 No model decides which step comes next, which finding counts or when a job is complete. These decisions are [rules](docs/rules.md): English sentences with a fixed grammar, which a parser compiles and HX evaluates deterministically.
 

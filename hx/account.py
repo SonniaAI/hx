@@ -27,6 +27,7 @@ import urllib.request
 
 from . import __version__, place
 from .rules import coding, safety_question
+from .words import an
 
 LOCAL = ("127.0.0.1", "localhost", "::1")
 FRESH_S, OLDEST_S = 6 * 3600, 7 * 86400  # rules are fetched again after six hours; required ones hold for a week without a connection
@@ -245,7 +246,7 @@ def in_words(proposal: dict[str, Any], names: Names) -> str:
         return f"`{text}`" if "`" not in text and "\\" not in text else '"' + re.sub(r'(["\\\\])', r"\\\1", text) + '"'
 
     patterns = {"in": lambda v: [path("", names.text(v), "/*")], "ending": lambda v: [path("*", names.text(v))], "name": lambda v: [path("", names.text(v)), path("*/", names.text(v))]}
-    others = {"new": lambda v: "it is new" if v else "it is not new", "deleted": lambda v: "it has been deleted" if v else "it has not been deleted", "kind": lambda v: f"the request is a {v}", "many": lambda v: f"at least {int(v)} files have changed"}
+    others = {"new": lambda v: "it is new" if v else "it is not new", "deleted": lambda v: "it has been deleted" if v else "it has not been deleted", "kind": lambda v: f"the request is {an(v)}", "many": lambda v: f"at least {int(v)} files have changed"}
     places = [" or ".join(patterns[c["what"]](c["is"])) for c in proposal["when"] if c["what"] in patterns]
     when = [*(f"its path is {p}" for p in places[1:]), *(others[c["what"]](c["is"]) for c in proposal["when"] if c["what"] in others)]
     words = [names.text(c["is"]) for c in proposal["when"] if c["what"] in patterns]

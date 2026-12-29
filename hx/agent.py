@@ -50,9 +50,10 @@ class Outcome:
         if not last.get("hands"):
             return "The job ended with no proof of its result."
         hand = last["hands"][-1]
-        n, of = sum(isinstance(i, int) for i, _ in hand["open"]), len(hand["form"])
+        n, of, barred = sum(isinstance(i, int) for i, _ in hand["open"]), len(hand["form"]), sum(why == "refused" for _, why in hand["open"])
         if n:
-            return f"The job is not finished: {n} of {of} requirement{'' if of == 1 else 's'} {'is' if n == 1 else 'are'} not proven."
+            why = "" if not barred else ", refused by a rule or by you" if barred == n else f", {barred} of them refused by a rule or by you"
+            return f"The job is not finished: {n} of {of} requirement{'' if of == 1 else 's'} {'is' if n == 1 else 'are'} not proven{why}."
         return "The job is not finished: see what was left open." if hand["open"] else ""
 
 
@@ -149,7 +150,7 @@ class Coder:
     KEPT = ("request", "answer", "start", "after", "end", "report", "parts", "kept", "log", "theirs", "beside", "first")
 
     def run(self, request: str, kind: str = "") -> Outcome:
-        """kind: question, change or job, if you have said it"""
+        """kind: question, change, operation or job, if you have said it"""
         self.request, self.answer, self.start, self.after, self.end, self.report, self.again = request, "", "", "", "", "", False
         self.parts: dict[str, str] = {}
         self.kept: list[dict[str, Any]] = []
@@ -180,7 +181,8 @@ class Coder:
         self._state()
         try:
             while True:
-                steps, kind = self.decide()
+                steps, self.kind = self.decide()
+                kind = self.kind
                 if self.guard:
                     self.guard.kind = kind
                 if not steps:
@@ -285,6 +287,7 @@ class Coder:
 
     def _ask(self, engine: Engine, system: str, question: str, effort: str | None = None, seconds: int = 1500) -> dict[str, Any] | None:
         """one question without tools, answered with a JSON object"""
+        crashed = False
         for wait in (5, 60, 300, 0):
             reply, used = engine.ask(system, question, effort, seconds)
             self._count(engine, used)
@@ -299,8 +302,12 @@ class Coder:
                     raise Trouble(why.removeprefix("fatal: "), final=True)
                 self.tell(f"{engine.name} does not answer: {why.removeprefix('fatal: ')}")
                 return None
-            wait = wait if self.left() > wait + 900 else 0
+            again = crashed and engine is not self.small  # a program that ends without a word twice in a row does not recover by waiting
+            crashed = "returned no answer" in why
+            wait = wait if self.left() > wait + 900 and not (again and crashed) else 0
             self.tell(f"{engine.name} does not answer: {why[:300]}" + (f" Trying again in {wait} s." if wait else ""))
+            if again and crashed:
+                return None
             if self.stopped.wait(wait):
                 raise Stopped("stopped by you")
         return None
@@ -327,7 +334,7 @@ class Coder:
 
     def _classify(self) -> dict[str, Any]:
         form = self._ask(self.small, text("kind"), self.request[:20_000], effort="low", seconds=300) or {}
-        for key, values, fact in (("wants", ("answer", "change", "result"), "request.wants"), ("may_change_files", ("yes", "no"), "request.may_change"), ("names_a_result", ("yes", "no"), "request.names_result")):
+        for key, values, fact in (("wants", ("answer", "change", "result"), "request.wants"), ("may_change_files", ("yes", "no"), "request.may_change"), ("names_a_result", ("yes", "no"), "request.names_result"), ("one_action", ("yes", "no"), "request.one_action")):
             if form.get(key) in values:
                 self.facts.add((fact, form[key]))
         if type(form.get("asks")) is int:
@@ -350,7 +357,7 @@ class Coder:
         return {"characters": len(self.answer), "put_back": back}
 
     def _work(self) -> dict[str, Any]:
-        self.answer = self.report = self._work_on("work", self._with_note(text("change")), self._asked())
+        self.answer = self.report = self._work_on("work", self._with_note(text("operation") if self.kind == "operation" else text("change")), self._asked())
         if self.exact:
             self._pause(True)
         self.after = self.marks.take()
@@ -371,8 +378,11 @@ class Coder:
         self.kept = remarks.sort(points, diff)
         self.facts.add(("remarks_that_count", len(self.kept)))
         if reply is not None:
-            self.tell("No findings" if not points else f"{len(points)} finding{'s' * (len(points) != 1)}, {len(self.kept) or 'none'} accepted" + (" · /all shows the rest" if len(self.kept) < len(points) else ""))
+            self._found(points, self.kept)
         return {"answered": reply is not None, "points": points, "kept": [points.index(p) for p in self.kept]}
+
+    def _found(self, points: list[dict[str, Any]], kept: list[dict[str, Any]]) -> None:
+        self.tell("No findings" if not points else f"{len(points)} finding{'s' * (len(points) != 1)}, {len(kept) or 'none'} accepted" + (" · /all shows the rest" if len(kept) < len(points) else ""))
 
     def _complete(self) -> dict[str, Any]:
         told = "\n".join(f"- {p['point']}" + (f" (why: {p['why']})" if p.get("why") else "") for p in self.kept)
@@ -389,7 +399,7 @@ class Coder:
         self.points = [p for p in (reply or {}).get("points") or [] if isinstance(p, dict) and p.get("point")][:8]
         self.counted = remarks.sort(self.points, job=True)
         if reply is not None:
-            self.tell(f"{len(self.points)} remarks, {len(self.counted)} of them count")
+            self._found(self.points, self.counted)
         if self.counted:
             self.tell("job: completing")
         return [f"{p['point']}\n   Do: {p.get('do', '')}" for p in self.counted]
@@ -412,16 +422,21 @@ class Coder:
         told = self.guard.after(command, code) if self.guard else ""
         return f"{output}\n{told}" if told else output, code
 
+    def _refused(self) -> list[str]:
+        """the commands that a rule or you have refused"""
+        return [*dict.fromkeys(" ".join(d["what"].split())[:200] for d in (self.guard.decisions() if self.guard else []) if d["action"] == "command" and d["outcome"].startswith("refused"))]
+
     def _hand_in(self, reply: str) -> str | None:
         """What the agent hears after a reply. What a rule has refused is no obstacle that it should find another way round"""
         got = self.keeper.reply(reply)
-        refused = dict.fromkeys(" ".join(d["what"].split())[:200] for d in (self.guard.decisions() if self.guard else []) if d["action"] == "command" and d["outcome"].startswith("refused"))
-        return got + "\n\nRefused by a rule:\n" + "\n".join(f"- `{c}`" for c in [*refused][-5:]) + f"\n{ANYWAY}" if got and refused else got
+        if not got or not (refused := self._refused()):
+            return got
+        return got + "\n\nRefused by a rule:\n" + "\n".join(f"- `{c}`" for c in refused[-5:]) + f"\n{ANYWAY} A requirement that needs it has the state \"refused\"."
 
     def _stay(self) -> dict[str, Any]:
         self.points: list[dict[str, Any]] = []
         self.counted: list[dict[str, Any]] = []
-        keeper = self.keeper = stay.Keeper(self._check, self.left, self._review_job if self.reviewer else None, self.small.harder)
+        keeper = self.keeper = stay.Keeper(self._check, self.left, self._review_job if self.reviewer else None, self.small.harder, self._refused)
         self._work_on("stay", self._with_note(text("job")) + (f"\n\n{self.note}" if self.note else ""), self._asked(), self._hand_in)
         proof = keeper.proof()
         self.answer = keeper.said + (f"\n\nChecked by HX:\n{proof}" if proof else "")

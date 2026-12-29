@@ -64,7 +64,7 @@ This trace was produced by HX 0.7.0 in a test project. The request contained an 
 | `id`, `at`, `follows` | random ID of the request, its start time, the ID of the previous request in the conversation |
 | `client`, `system` | HX version, operating system and architecture |
 | `project` | 8 hexadecimal digits of a hash of the folder's path, salted with a random value that stays on your machine |
-| `kind` | how HX classified the request, for example `change`, `question` or `job` |
+| `kind` | how HX classified the request: `question`, `change`, `operation` or `job` |
 | `request`, `reply` | your text and the final reply; the reply is limited to 20,000 characters |
 | `models`, `steps` | models with their effort setting; duration, cost at list prices and token counts of each step |
 | `calls` | commands and tool calls with their arguments, at most 400 of 2,000 characters each; `ok` is whether the call succeeded, or `null` if the engine does not report it |

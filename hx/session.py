@@ -24,6 +24,7 @@ from .guard import Ask, Guard
 from .marks import Marks, NoMark
 from .models import Engine, Used
 from .place import write
+from .words import an
 
 KEEP = 10  # so many requests keep the files as they were
 
@@ -283,7 +284,7 @@ def report(p: Past, done: Outcome, plan: str = "") -> list[str]:
     if len(done.text) > len(done.short or done.text) + 200:
         out.append(f"Complete findings (names, values, experiments): {p.at / 'answer.md'}")
     cost = f", ${p['dollars']:.2f}" + (f" at list prices ({plan})" if plan else "") if p["dollars"] is not None else ""
-    out.append(f"A {done.kind}, " + duration(p["minutes"]) + cost + f". Everything the models did: {p.at}")
+    out.append(f"{an(done.kind).capitalize()}, " + duration(p["minutes"]) + cost + f". Everything the models did: {p.at}")
     return out
 
 

@@ -89,11 +89,21 @@ class Guard:
             new.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
             os.replace(new, path)
 
+    def _request(self) -> list[str]:
+        """what you have asked for, and what you have added while the work was under way. Nothing is known of it if another program calls the guard by itself"""
+        try:
+            p = json.loads((self.home / "request.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        return [str(x)[:20_000] for x in (p.get("request"), p.get("added")) if x]
+
     def _known(self, s: dict[str, Any]) -> list[Fact]:
         facts: list[Fact] = [("run", x) for x in s["did"]] + [("passed", x) for x in s["passed"]] + [("changed", x) for x in s["changed"]]
         facts += [("files_changed", len(s["changed"])), ("minutes", int((time.time() - s["began"]) / 60))]
         if self.kind:
             facts.append(("request.kind", self.kind))
+        if "request.text" in self.facts:
+            facts += [("request.text", x) for text in self._request() for x in dict.fromkeys((text, text.lower()))]
         if self.cost and (spent := self.cost()) is not None:
             facts.append(("cost", int(spent * 100)))
         if "branch" in self.facts:
