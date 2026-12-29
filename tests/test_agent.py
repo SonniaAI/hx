@@ -81,7 +81,14 @@ class Steps(Case):
         git(self.project, "reset", "-q", "--hard", "HEAD~1")
         own = lambda job: bash(job, "mkdir -p ../other && cd ../other && git init -q && echo 1 > a && git add a && git -c user.name=a -c user.email=a@b.c commit -qm one && git log --oneline")
         _, done = self.session(Fake(self.project, [CHANGE], [own])).ask("Make x larger")
-        self.assertIn("one", done.text, "a repository that the model has made for a test is its own")
+        # git init can also reinitialize an existing repository. It is never
+        # evidence that a model has permission to create a commit there.
+        self.assertIn("has to be asked", done.text)
+        other = self.project.parent / 'other'
+        self.assertFalse((other / '.git').exists())
+        _, done = self.session(Fake(self.project, [CHANGE], [own])).ask("Make a test repository and commit it")
+        self.assertIn("one", done.text)
+        self.assertEqual(git(other, "log", "-1", "--format=%s").strip(), 'one')
 
     def test_a_change_without_remarks_that_count(self):
         small = Fake(self.project, [CHANGE], [edits("x = 2\\n")])

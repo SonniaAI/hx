@@ -23,6 +23,7 @@ from typing import Any, Callable, Iterator
 
 from .engine import Fact, Fired, apply, pattern
 from .marks import Marks, NoMark
+from .permission import commit_request
 from .shell import Read, read
 
 Ask = Callable[[str, str], bool]  # (what it is about, the question) -> yes
@@ -95,7 +96,9 @@ class Guard:
             p = json.loads((self.home / "request.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return []
-        return [str(x)[:20_000] for x in (p.get("request"), p.get("added")) if x]
+        if not isinstance(p, dict) or any(not isinstance(p.get(k, ""), str) for k in ("request", "added")):
+            return []
+        return [x for x in (p.get("request"), p.get("added")) if x]
 
     def _known(self, s: dict[str, Any]) -> list[Fact]:
         facts: list[Fact] = [("run", x) for x in s["did"]] + [("passed", x) for x in s["passed"]] + [("changed", x) for x in s["changed"]]
@@ -103,7 +106,7 @@ class Guard:
         if self.kind:
             facts.append(("request.kind", self.kind))
         if "request.text" in self.facts:
-            facts += [("request.text", x) for text in self._request() for x in dict.fromkeys((text, text.lower()))]
+            facts += [("request.text", x) for text in self._request() for x in dict.fromkeys((text[:20_000], text[:20_000].lower()))]
         if self.cost and (spent := self.cost()) is not None:
             facts.append(("cost", int(spent * 100)))
         if "branch" in self.facts:
@@ -189,8 +192,30 @@ class Guard:
         got = read(command, self.folder, at=(self.at,))
         with self._state() as s:
             known = [("command.text", command), *self._known(s)]
+            # Outside HX, standalone tool hooks have no user request to interpret.
+            commit = "request.commit" in self.facts and "git commit" in got.runs and bool(self.kind or (self.home / "request.json").exists())
+            if commit:
+                instructions = self._request()
+                permission = commit_request(instructions, self.kind)
+                if permission == "yes":
+                    repeat = s.get("commit_started") or "git commit" in s["did"]
+                    multiple = sum("git commit" in r.runs for r in got.parts) != 1
+                    wider = "staged" in instructions[-1].lower() and any(run in got.runs for run in ("git commit --all", "git add"))
+                    if repeat or multiple or wider:
+                        permission = "ask"
+                known.append(("request.commit", permission))
+                # The same command can commit different files next time. An interactive
+                # answer is for this attempt, not a standing exception on disk.
+                s["agreed"] = [a for a in s["agreed"] if a[1] != command]
             why, notes = self._speak(s, "command", command, *([*(("command.runs", x) for x in r.runs), *(("command.names", x) for x in r.names), *known] for r in ([got] if len(got.parts) < 2 else [got, *got.parts])))
-            return why or self._starting(s), "\n".join(notes)
+            if commit and not why and self._request() != instructions:
+                # An answer to an earlier confirmation does not override a new instruction.
+                why = "The request changed during approval. The commit was not started. Check the latest instructions."
+                self.tell(why)
+            why = why or self._starting(s)
+            if commit and not why:
+                s["commit_started"] = True  # under the same lock for concurrent workers and hooks
+            return why, "\n".join(notes)
 
     def after(self, command: str, code: int | None, key: str = "") -> str:
         """what the agent hears after a command, for example that a file was put back. code: how it ended; None if that is not known yet, then settle() says so later"""

@@ -4,6 +4,19 @@ Use `/rules` in a conversation to see the rules HX follows. If HX stops a comman
 
 The built-in rules are free. With Pro you can add your own, for example to protect old migrations or require a passing test before HX finishes.
 
+## When HX asks before a commit
+
+With the default safety rules, “Commit this” lets HX try `git commit` once. “Review the last commit” does not give permission. If the request is unclear, conditional, or limited to certain files, HX asks you first. Without someone there to answer, the command does not run.
+
+“Don’t commit” stops the command for that request, even if you previously allowed commits. To change your mind, start a new request. Creating a repository does not give HX permission to commit. Pushing, amending history and skipping Git checks still have their own approvals.
+
+HX recognizes common instructions in English. It checks commands it can see, not what a script might do internally. If you want to approve every commit, you can add a rule:
+
+```rules
+## Ask me first
+Ask before committing.
+```
+
 ## Add a rule
 
 Describe what you want in a conversation, or run this in your project:
