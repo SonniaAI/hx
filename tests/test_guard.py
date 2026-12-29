@@ -77,6 +77,26 @@ class Guarding(Case):
         g.after("sed ...", 0)
         self.assertEqual(old.read_bytes(), b"a\r\nb\r\n")
 
+    def test_a_repository_inside_the_folder(self):
+        inner = self.project / "migrations"
+        git(inner, "init", "-q")
+        g = self.guard({"mine": program(OLD)})
+        for step in ("without a commit", "with a commit"):
+            (inner / "1.sql").write_text("drop\n")
+            self.assertIn("reverted migrations/1.sql", g.after("sed ...", 0), step)
+            self.assertEqual((inner / "1.sql").read_text(), "create table a;\n", step)
+            git(inner, "add", "-A")
+            git(inner, "commit", "-qm", "x", "--allow-empty")
+            self.assertEqual(g.after("git commit", 0), "", step)
+        self.assertEqual(git(inner, "status", "--short"), "")
+
+    def test_a_file_that_nobody_can_read(self):
+        g = self.guard({"mine": program(OLD)})
+        (self.project / "k").write_text("k")
+        (self.project / "k").chmod(0)
+        (self.project / "migrations" / "1.sql").write_text("drop\n")
+        self.assertIn("reverted migrations/1.sql", g.after("sed ...", 0))
+
     def test_the_end_waits_for_the_tests(self):
         g = self.guard({"mine": program(TESTS)})
         self.assertEqual(g.ending(), "", "nothing was changed")

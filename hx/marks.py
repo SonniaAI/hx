@@ -25,16 +25,18 @@ class Marks:
         """home: where the copies lie"""
         self.folder, self.home, self.git = Path(folder), Path(home), Path(home) / "files.git"
 
-    def _run(self, *arguments: str, seconds: int = 300) -> bytes:
-        argv = ["git", "-c", "safe.directory=*", "-c", "core.autocrlf=false", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.quotePath=false", f"--git-dir={self.git}", f"--work-tree={self.folder}", *arguments]
-        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    def _run(self, *arguments: str, seconds: int = 300, inside: str = "", fine: tuple[int, ...] = (0,)) -> bytes:
+        """inside: a repository in the folder, which gets an index of its own. fine: the exit codes that are no trouble"""
+        argv = ["git", "-c", "safe.directory=*", "-c", "core.autocrlf=false", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.quotePath=false", f"--git-dir={self.git}", f"--work-tree={self.folder / inside}", *arguments]
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | ({"GIT_INDEX_FILE": str(self.git / "index-inside")} if inside else {})
         try:
-            done = subprocess.run(argv, cwd=self.folder, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=seconds)
+            done = subprocess.run(argv, cwd=self.folder / inside, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=seconds)
         except FileNotFoundError:
             raise NoMark("HX needs git to keep the files as they were.") from None
         except subprocess.TimeoutExpired:
             raise NoMark(f"git needed more than {seconds} seconds to look at this folder.") from None
-        if done.returncode:
+        self.complaint = done.stderr.decode(errors="replace")
+        if done.returncode not in fine:
             raise NoMark(f"git: {done.stderr.decode(errors='replace').strip()[-300:]}")
         return done.stdout
 
@@ -46,10 +48,37 @@ class Marks:
             (self.git / "info").mkdir(exist_ok=True)
             (self.git / "info" / "attributes").write_text("* -text -ident -filter -working-tree-encoding\n", encoding="utf-8")  # every byte stays as it is
             (self.git / "info" / "exclude").write_text("\n".join(LEFTOVERS) + "\n", encoding="utf-8")
-        self._run("add", "-A", "--ignore-errors", ".")
-        name = self._run("write-tree").decode().strip()
+        name = self._tree()
         if not re.fullmatch(r"[0-9a-f]{40,64}", name):
             raise NoMark("git gave no name for this state.")
+        return name
+
+    def _tree(self, inside: str = "", depth: int = 0) -> str:
+        """Git keeps only the commit of a repository that lies in the folder, and stops at one without a commit. So the files of such a repository are read by themselves and put into the tree."""
+        if inside:
+            (self.git / "index-inside").unlink(missing_ok=True)
+        others: list[str] = []
+        while True:
+            self._run("add", "-A", "--ignore-errors", "--", ".", *(f":(exclude,literal){x}" for x in others), inside=inside, fine=(0, 1, 128))
+            more = [x for x in re.findall(r"'(.+?)/?' does not have a commit checked out", self.complaint) if x not in others]
+            if not more:
+                break
+            others += more
+        if "fatal:" in self.complaint:  # a file that nobody can read is only an error
+            raise NoMark(f"git: {self.complaint.strip()[-300:]}")
+        rows = self._run("ls-files", "-s", "-z", inside=inside).decode(errors="surrogateescape").split("\0")
+        others += [x for x in (r.split("\t", 1)[1] for r in rows if r.startswith("160000 ")) if x not in others]
+        name = self._run("write-tree", inside=inside).decode().strip()
+        for other in others if depth < 5 else []:
+            if not (self.folder / inside / other / ".git").exists():  # a submodule that is not there
+                continue
+            files = self._tree(os.path.join(inside, other), depth + 1)
+            index = self.git / "index-inside"
+            index.unlink(missing_ok=True)
+            self._run("read-tree", name, inside=inside or ".")
+            self._run("rm", "-r", "-q", "-f", "--cached", "--ignore-unmatch", "--", f":(literal){other}", inside=inside or ".")
+            self._run("read-tree", f"--prefix={other}/", files, inside=inside or ".")
+            name = self._run("write-tree", inside=inside or ".").decode().strip()
         return name
 
     def changed(self, before: str, after: str) -> list[tuple[str, str]]:
