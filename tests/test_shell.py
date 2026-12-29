@@ -85,6 +85,15 @@ class Shell(unittest.TestCase):
             self.assertIn(name, read(command, "/work/project").names, command)
         self.assertEqual(read("curl https://a.example/x", "/work/project").names, ["https://a.example/x"])
 
+    def test_programs_that_run_others(self):
+        for before in ("timeout --signal KILL 10", "timeout -s KILL 10", "/usr/bin/time -f %e", "ionice -c 3", "nice -n 5", "coproc", "busybox", "watch -n 2", "flock lock", "sudo -iu bob", "sudo --user bob", "sudo -ubob", "xargs --max-args 1", "xargs -0I {}", "exec -a x", "env -u A", "env -S", "parallel -j 2"):
+            self.runs(f"{before} git push --force", "git push --force")
+        self.runs('env -S "rm -rf /"', "rm -r /")
+        self.runs("flock lock -c 'git push'", "git push")
+        self.runs("function f { git push; }; f", "git push")
+        self.runs("sudo npm install x", "npm install", "sudo npm install")
+        self.runs("ls | xargs rm -f", "xargs rm")
+
     def test_how_a_command_in_a_line_has_ended(self):
         known = ["t", "cd a && t", "t && b", "bash -c 't'", "set -euo pipefail; t | tail; b", "set -e; t; b", "set -e\nt\nb", "(cd a && t)", "(t) && b", "timeout 60 t", "t > log 2>&1 && b", "a | b && t", "t && a | b", "a; t && b", "a || b && t", "t\n", "t;", "a\nt", "bash <<E\nt\nE", "cat a | xargs t", "t &&\n b"]
         lost = ["t | tail", "t 2>&1 | tail -20", "t; b", "t || b", "a || t", "bash -c 't | tail'", "! t", "set -e; t | tail; b", "set -e; t && a; b", "t && a || b", "t &", "(t) | tail", "if t; then a; fi", "while true; do t; done", "echo $(t)", "echo `t`", "t > log; b", "bash <<E\nt\na || b\nE", "t | tee log"]

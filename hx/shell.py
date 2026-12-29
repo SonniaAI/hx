@@ -11,8 +11,14 @@ import os
 from pathlib import Path
 import re
 
-WRAPPERS = {"env", "nohup", "time", "command", "exec", "xargs", "nice", "timeout", "gtimeout", "stdbuf", "setsid", "sudo", "doas", "builtin", "caffeinate"}
-WRAPPER_VALUES = {"sudo": {"-u", "-g", "-h", "-p", "-C", "-T"}, "env": {"-u", "-C", "-S"}, "xargs": {"-n", "-P", "-I", "-L", "-d", "-s", "-E", "-a"}, "nice": {"-n"}, "timeout": {"-k", "-s"}, "gtimeout": {"-k", "-s"}, "stdbuf": {"-i", "-o", "-e"}}
+WRAPPERS = {"env", "nohup", "time", "command", "exec", "xargs", "nice", "ionice", "timeout", "gtimeout", "stdbuf", "setsid", "sudo", "doas", "builtin", "caffeinate", "coproc", "busybox", "watch", "flock", "parallel", "taskset", "chrt", "unbuffer", "chronic", "strace"}
+WRAPPER_VALUES = {  # their options that take a value
+    "sudo": {"-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U", "--user", "--group", "--host", "--prompt", "--chdir", "--chroot"}, "doas": {"-u", "-C"},
+    "env": {"-u", "-C", "--unset", "--chdir"}, "xargs": {"-n", "-P", "-I", "-L", "-d", "-s", "-E", "-a", "--max-args", "--max-procs", "--delimiter", "--max-chars", "--arg-file"},
+    "nice": {"-n", "--adjustment"}, "ionice": {"-c", "-n", "--class", "--classdata"}, "timeout": {"-k", "-s", "--kill-after", "--signal"}, "gtimeout": {"-k", "-s", "--kill-after", "--signal"},
+    "stdbuf": {"-i", "-o", "-e", "--input", "--output", "--error"}, "time": {"-f", "-o", "--format", "--output"}, "exec": {"-a"}, "watch": {"-n", "--interval"}, "flock": {"-w", "-E", "--timeout"}, "parallel": {"-j", "--jobs"}, "strace": {"-e", "-o", "-p"},
+}
+OPERANDS = {"timeout", "gtimeout", "flock", "taskset", "chrt"}  # the first word behind their options is not the program
 MOST = 1000  # so many files of a line are looked at
 KEYWORDS = {"if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "!", "{", "}", "case", "esac", "function"}
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
@@ -276,17 +282,25 @@ def read(command: str, folder: Path | str = ".", depth: int = 0, at: tuple[str, 
     for s, sure in zip(simple, decide(simple)):
         r, words, texts = Read(), list(s.words), [t for t, shell in inner if shell is s]
         r.names += [n for f in s.files for a in at for n in _names(f, base, a)]
+        if "function" in words[:1]:
+            words = words[2:]
         while words and (words[0] in KEYWORDS or re.match(r"[A-Za-z_]\w*\+?=", words[0])):
             words.pop(0)
+        wrappers: list[str] = []
         while words and os.path.basename(words[0]) in WRAPPERS:
             wrapper = os.path.basename(words.pop(0))
+            wrappers.append(wrapper)
             r.runs.append(wrapper)
             while words and (words[0].startswith("-") or re.match(r"[A-Za-z_]\w*=", words[0])):
-                takes = words.pop(0) in WRAPPER_VALUES.get(wrapper, ())
-                if takes and words:
+                option = words.pop(0)
+                if wrapper == "env" and (m := re.fullmatch(r"(?:-S|--split-string=?)(.*)", option, re.S)) and (m[1] or words):
+                    words = [w for c in split(m[1] or words.pop(0))[0] for w in c.words] + words
+                elif words and _takes(option, WRAPPER_VALUES.get(wrapper, set())):
                     words.pop(0)
-            if wrapper in ("timeout", "gtimeout") and words:
+            if wrapper in OPERANDS and words:
                 words.pop(0)
+            if wrapper == "flock" and words[:1] == ["-c"]:
+                words = ["sh", *words]
         if words:
             program = os.path.basename(words[0])
             if program in SHELLS and "-c" in words[1:-1]:
@@ -319,7 +333,7 @@ def read(command: str, folder: Path | str = ".", depth: int = 0, at: tuple[str, 
                 options.append("-D")
             here = tuple(_moved(["cd", words[i + 1]], a, base) or a for a in at for i in [words.index("-C")]) if program == "git" and "-C" in words[1:-1] else at
             files = [n for w in plain[1:] for a in here for n in _names(w, base, a)]
-            r.runs += [" ".join(plain[:n]) for n in range(1, min(len(plain), 8) + 1)]
+            r.runs += [" ".join([*before, *plain[:n]]) for before in ([], *([w] for w in wrappers)) for n in range(1, min(len(plain), 8) + 1)]  # npm install, sudo npm install
             r.runs += [f"{' '.join(plain[:n])} {o}" for o in options[:20] for n in range(1, min(len(plain), 3) + 1)]
             r.runs += [f"{program} {o} {f}" for o in options[:20] for f in files[:MOST]]
             r.names += files + [n for w in [*plain[1:], *named] for x in _parts(w) for a in here for n in _names(x, base, a)]
@@ -332,6 +346,13 @@ def read(command: str, folder: Path | str = ".", depth: int = 0, at: tuple[str, 
         _add(whole, read(text, folder, depth + 1, at), False)
     whole.runs, whole.names, whole.sure = _once(whole.runs, 6 * MOST), _once(whole.names, MOST), _once(whole.sure, 6 * MOST)
     return whole
+
+
+def _takes(option: str, values: set[str]) -> bool:
+    """does the next word belong to it? In -iu it belongs to -u, in -uroot the value is there already"""
+    if option.startswith("--"):
+        return option in values
+    return next((n == len(option) - 2 for n, x in enumerate(option[1:]) if f"-{x}" in values), False)
 
 
 def _once(items: list[str], most: int) -> list[str]:
