@@ -185,9 +185,25 @@ class Engine:
 
 
 # ------------------------------------------------------------------------------------------------------------------------------------------- FreeHand
+def _your_path(shell: str, command: str, env: dict[str, str], login: bool = True) -> list[str]:
+    """The engine starts a login shell, and /etc/profile of Debian and macOS sets PATH anew there: `python` would not be the one of the activated virtual environment."""
+    from freehand.runtime import osutil
+
+    argv: list[str] = osutil.of_freehand(shell, command, env, login)
+    if not login or osutil.WINDOWS or not env.get("PATH"):
+        return argv
+    env["HX_PATH"] = env["PATH"]
+    return [shell, "-lc", 'PATH=$HX_PATH:$PATH; unset HX_PATH; __hx=$1; shift; eval "$__hx"', "bash", command]
+
+
 @functools.lru_cache(maxsize=1)
 def _worker() -> Any:
+    from freehand.runtime import osutil
     from freehand.runtime.agent import Agent, tool_specs
+
+    if not hasattr(osutil, "of_freehand"):
+        osutil.of_freehand = osutil.bash_argv
+        osutil.bash_argv = _your_path
 
     class Worker(Agent):
         """FreeHand's agent. HX stands before and behind its one tool."""

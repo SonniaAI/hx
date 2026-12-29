@@ -86,6 +86,20 @@ class WithFreeHand(Case):
         self.assertEqual(self.model.asked[-1]["messages"][-1]["content"], "Go on.")
         self.assertIn("hx engine trace", (self.root / "request" / "work" / "session.txt").read_text())
 
+    def test_commands_find_the_programs_of_your_terminal(self):
+        """/etc/profile of Debian and macOS sets PATH anew, and an activated virtual environment would be ignored"""
+        tools = self.root / "tools"
+        tools.mkdir()
+        (tools / "python3").write_text("#!/bin/sh\necho 'mine'\n")
+        (tools / "python3").chmod(0o755)
+        (self.root / "home" / ".bash_profile").write_text("PATH=/usr/bin:/bin\n")
+        os.environ["PATH"] = f"{tools}:{os.environ['PATH']}"
+        engine = self.engine({"bash": "python3 --version; echo \"[$HX_PATH][$#]\" 'a\\b'\ncat <<E\nhere $((1+1))\nE\nexit 3"}, "done")
+        engine.work(self.job())
+        told = str(self.model.asked[1]["messages"][-1]["content"])
+        for text in ("mine\n", "[][0] a\\b", "here 2", "exit 3"):
+            self.assertIn(text, told)
+
     def test_a_model_that_is_not_there(self):
         with self.assertRaises(Trouble):
             self.engine(404).work(self.job())
