@@ -4,6 +4,7 @@ What git ignores is not seen here: a build folder, for example, or a file .env t
 """
 from __future__ import annotations
 
+import contextlib
 import os
 from pathlib import Path
 import re
@@ -67,15 +68,18 @@ class Marks:
 
     def put_back(self, state: str, changes: list[tuple[str, str]], keep: Path | None = None) -> list[str]:
         """Brings files back to a state. keep: a folder for what they were until now."""
-        for sort, name in changes:
+        for _, name in changes:
             path = self.folder / name
             if keep and path.is_file() and not path.is_symlink():
-                (keep / name).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(path, keep / name)
+                with contextlib.suppress(FileExistsError, NotADirectoryError):  # a file and a folder of one name, one after the other
+                    (keep / name).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(path, keep / name)
+        for sort, name in sorted(changes, key=lambda c: c[0] != "A"):  # what is new goes first, it can stand where an old file has to be
             if sort == "A":
-                path.unlink(missing_ok=True)
+                with contextlib.suppress(FileNotFoundError, NotADirectoryError):
+                    (self.folder / name).unlink()
             else:
-                self._run("checkout", "-q", state, "--", name)
+                self._run("--literal-pathspecs", "checkout", "-q", state, "--", name)
         return [name for _, name in changes]
 
     def drop(self) -> None:

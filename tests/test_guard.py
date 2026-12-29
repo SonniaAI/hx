@@ -59,6 +59,15 @@ class Guarding(Case):
         self.assertTrue(old.exists())
         self.assertEqual(git(self.project, "status", "--short").split(), ["M", "a.py", "??", "migrations/2.sql"])
 
+    def test_a_folder_in_the_place_of_a_forbidden_file(self):
+        g = self.guard({"mine": program(OLD | {"when": OLD["when"][:2]})})
+        old = self.project / "migrations" / "1.sql"
+        old.unlink()
+        old.mkdir()
+        (old / "x").write_text("x")
+        self.assertIn("migrations/1.sql", g.after("mkdir ..", 0))
+        self.assertEqual(old.read_text(), "create table a;\n")
+
     def test_the_end_waits_for_the_tests(self):
         g = self.guard({"mine": program(TESTS)})
         self.assertEqual(g.ending(), "", "nothing was changed")
