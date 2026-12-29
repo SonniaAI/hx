@@ -271,6 +271,14 @@ class Conversation(Interface):
         self.assertIn("Changed: a.py", self.say("go on"))
         self.assertEqual((len(reviewer.asked), len(self.model.asked)), (2, calls), "only the review runs again")
 
+    def test_go_on_without_a_request_before_it(self):
+        from hx.cli import only_one
+        self.open(EDIT, "I found something to do.")
+        with only_one(self.project / ".hx"):
+            self.say("Please make x two in the file a.py")
+        self.assertIn("There is nothing to continue", " ".join(self.say("go on").split()))
+        self.assertEqual((self.model.asked, (self.project / "a.py").read_text()), ([], "x = 1\n"))
+
     def test_a_model_that_breaks_off_is_said(self):
         self.open(404)
         self.assertIn("Enter “go on” to continue", self.say("Hello"))

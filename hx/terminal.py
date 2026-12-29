@@ -311,6 +311,8 @@ class Terminal(ui.Interactive):
         a.added = self.added
         a.given, a.on_cancel, self.front_stopped = images, lambda: (setattr(self, "front_stopped", True), on_cancel and on_cancel()), False
         self.request, self.straight = text, bool(images) or straight(text, bool(t.here))
+        if not t.here and text.strip().lower().rstrip(".!") in GO_ON:  # a model that is told only this looks for work of its own
+            return "error", "There is nothing to continue: no request has been started in this conversation. Send the request itself, or open an earlier conversation with /resume."
         last = (t.past() or [None])[-1]
         self.listen(text)
         try:
