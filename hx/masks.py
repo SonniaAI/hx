@@ -34,7 +34,7 @@ _TOKENS = [(re.compile(p), name) for p, name in (
     (r"\bAGE-SECRET-KEY-1[0-9A-Z]{40,}", "age key"), (r"\b\d{8,10}:AA[\w-]{30,}", "telegram token"), (r"\bdapi[0-9a-f]{32}\b", "databricks token"), (r"\bvault:v\d+:[\w+/=]+|\bhv[sb]\.[\w-]{20,}", "vault token"),
     (r"\bxai-[A-Za-z0-9]{30,}", "xai key"), (r"\bgsk_[A-Za-z0-9]{30,}", "groq key"), (r"\bpplx-[A-Za-z0-9]{30,}", "perplexity key"), (r"\br8_[A-Za-z0-9]{30,}", "replicate token"), (r"\bsbp_[0-9a-f]{40}", "supabase token"),
     (r"\blin_api_[A-Za-z0-9]{30,}", "linear key"), (r"\b(?:ntn_|secret_)[A-Za-z0-9]{40,}", "notion token"), (r"\bPMAK-[0-9a-f]{24}-[0-9a-f]{34}", "postman key"), (r"\bkey-[0-9a-f]{32}\b", "mailgun key"),
-    (r"\bAT(?:ATT|CTT)3x[\w=-]{20,}", "atlassian token"), (r"\bEAA[A-Za-z0-9]{40,}", "facebook token"), (r"\bfm[12][a-z]?_[\w+/=]{20,}|\bfly_[A-Za-z0-9]{30,}", "fly token"), (r"discord(?:app)?\.com/api/webhooks/\d+/[\w-]+", "discord webhook"),
+    (r"\bcf(?:ut|at|k)_[A-Za-z0-9]{30,}", "cloudflare token"), (r"\bAT(?:ATT|CTT)3x[\w=-]{20,}", "atlassian token"), (r"\bEAA[A-Za-z0-9]{40,}", "facebook token"), (r"\bfm[12][a-z]?_[\w+/=]{20,}|\bfly_[A-Za-z0-9]{30,}", "fly token"), (r"discord(?:app)?\.com/api/webhooks/\d+/[\w-]+", "discord webhook"),
     (r"\beyJ[\w-]{8,}\.[\w-]{8,}(?:\.[\w-]*){0,3}", "jwt"))]
 _URL = re.compile(r"(?i)\b([a-z][a-z0-9+.-]{1,20}://)[^\s/:@\"'`<>]{0,200}:[^\s/\"'`<>]{1,300}@")
 _URL_TOKEN = re.compile(r"(?i)\b(https?://)[^\s/:@\"'`<>]{12,300}@")
