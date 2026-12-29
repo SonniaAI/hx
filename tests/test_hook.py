@@ -153,6 +153,15 @@ class Hooks(Case):
         self.assertIn("did not modify it", hook.switch("antigravity", True))
         self.assertEqual(path.read_text(), "{broken")
 
+    def test_off_does_not_claim_to_have_removed_what_was_not_there(self):
+        path = hook.places()["codex"][1]
+        self.assertFalse(hook.guarded("codex"))
+        self.assertIn("nothing to remove", hook.switch("codex", False))
+        self.assertFalse(path.exists())
+        hook.switch("codex", True)
+        self.assertIn("hooks removed", hook.switch("codex", False))
+        self.assertFalse(hook.guarded("codex"))
+
     def test_the_line_works_from_any_folder(self):
         """also from one that holds a program with the name hx"""
         import subprocess
