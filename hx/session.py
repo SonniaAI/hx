@@ -207,8 +207,8 @@ class Session:
                 since = marks.since(end, p["files"])
                 if since and not force:
                     return [], since
-                p.put(undone=True)
                 back = marks.put_back(start, marks.changed(start, end), p.at / "undone")
+                p.put(undone=True)
                 self.over(p, None)  # type: ignore[arg-type]
                 self.share(p)
                 return back, since

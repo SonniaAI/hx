@@ -88,6 +88,17 @@ class Steps(Case):
         self.assertFalse((self.project / "new.txt").exists())
         self.assertTrue(any("left as they are: a.py, mine.txt" in t for t in told) and any("Reverted" in t and "new.txt" in t for t in told), told)
 
+    def test_an_undo_that_failed_can_be_repeated(self):
+        small = Fake(self.project, [CHANGE], [lambda job: bash(job, "rm a.py; mkdir a.py; echo 1 > a.py/b") or "done"])
+        s = self.session(small)
+        s.ask("x")
+        (self.project / "a.py" / "mine").write_text("1")
+        with self.assertRaises(RuntimeError):
+            s.undo()
+        (self.project / "a.py" / "mine").unlink()
+        self.assertEqual(sorted(s.undo()[0]), ["a.py", "a.py/b"])
+        self.assertEqual((self.project / "a.py").read_text(), "x = 1\n")
+
     def test_a_folder_without_git_has_no_changes_only_jobs(self):
         import shutil
         shutil.rmtree(self.project / ".git")
