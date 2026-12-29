@@ -40,6 +40,20 @@ class Outcome:
     spent: dict[str, Used] = field(default_factory=dict)  # model -> tokens, dollars and runs
     short: str = ""  # what to read first
 
+    @property
+    def unproven(self) -> str:
+        """what a job that has ended still lacks. Empty: every requirement is proven, or it was no job"""
+        last = next((s for s in reversed(self.steps) if s.get("step") == "stay"), None)
+        if not last:
+            return ""
+        if not last.get("hands"):
+            return "The job ended with no proof of its result."
+        hand = last["hands"][-1]
+        n, of = sum(isinstance(i, int) for i, _ in hand["open"]), len(hand["form"])
+        if n:
+            return f"The job is not finished: {n} of {of} requirement{'' if of == 1 else 's'} {'is' if n == 1 else 'are'} not proven."
+        return "The job is not finished: see what was left open." if hand["open"] else ""
+
 
 def together(jobs: list[Callable[[], Any]]) -> list[Any]:
     """Runs them at the same time and returns what each returned, or the exception that it raised. An interrupt by the user is not held up by them."""

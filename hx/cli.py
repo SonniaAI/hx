@@ -50,6 +50,8 @@ Conversations and single requests:
     hx --good, --bad WHY  rate the last result; later requests are told WHY
     hx request --help     further options: --kind, --full, --show, --alone, --hours,
                           --note, --file
+    Exit status of hx -p: 0 completed, 1 a job ended without proof of every
+    requirement, 2 not completed, 130 interrupted
 
 Rules:
     hx rules [PACK]       print the rules; also: mine, add WISH, edit, push FILE,
@@ -299,7 +301,7 @@ def cmd_request(a: argparse.Namespace) -> int:
         tell(f"{name}: {used['runs']} run{'' if used['runs'] == 1 else 's'}, {used['in']:,} tokens in, {used['out']:,} out" + ("" if used.get("dollars") is None else f", ${used['dollars']:.2f}"))
     for line in session.report(past, done, plan):
         tell(line)
-    return 0
+    return 1 if done.unproven else 0
 
 
 def look_back(s: session.Session, a: argparse.Namespace) -> int:

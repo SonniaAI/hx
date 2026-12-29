@@ -264,6 +264,8 @@ def report(p: Past, done: Outcome, plan: str = "") -> list[str]:
         out.append(f"Changed: {', '.join(p['files'][:12])}{' …' if len(p['files']) > 12 else ''}. " + ("Committed, as requested." if p["committed"] else "Nothing is committed."))
     if any(s.get("step") == "review" and not s.get("answered") for s in done.steps):
         out.append("The reviewer did not answer, so this change has not been reviewed.")
+    if done.unproven:
+        out.append(done.unproven)
     if len(done.text) > len(done.short or done.text) + 200:
         out.append(f"Complete findings (names, values, experiments): {p.at / 'answer.md'}")
     cost = f", ${p['dollars']:.2f}" + (f" at list prices ({plan})" if plan else "") if p["dollars"] is not None else ""

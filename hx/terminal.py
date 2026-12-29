@@ -476,6 +476,8 @@ class Terminal(ui.Interactive):
             say(f"Changed: {', '.join(p['files'][:8])}{' …' if len(p['files']) > 8 else ''}. " + ("Committed, as requested." if p["committed"] else "Not committed. /undo reverts it."))
         if any(s.get("step") == "review" and not s.get("answered") for s in done.steps):
             say("The reviewer did not answer, so this change has not been reviewed.", "warn")
+        if done.unproven:
+            say(done.unproven, "warn")
         if len(done.text) > len(done.short or done.text) + 200:
             say("/all shows the complete findings, including names, values and experiments.")
             self.agent.notes.append(f"[harness] Two other runs have collected names and values and tried things out for this question. All of it stands in {p.at / 'answer.md'}.")

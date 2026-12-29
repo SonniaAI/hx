@@ -193,6 +193,23 @@ class Jobs(Case):
         self.assertGreater(small.harder_calls, 0)
         self.assertIn("- [ ] a", done.text, "it ends, and says what is open")
 
+    def test_a_job_without_its_proof_is_not_reported_as_finished(self):
+        import contextlib, io
+        from unittest import mock
+        from hx import cli
+        from hx.session import report
+        from hx.setup import Setup
+        (self.project / "out.txt").write_text("hello\n")
+        good, bad = ("greets", "met", "cat out.txt", "hello"), ("is fast", "unmet", "", "")
+        Setup(Fake(self.project).spec).write()
+        for turns, code, says in (([form(good)], 0, ""), ([form(good, bad)] * 4, 1, "1 of 2 requirements"), (["Finished!"] * 5, 1, "no proof")):
+            _, p, done = self.job(list(turns))
+            self.assertEqual(says in done.unproven and bool(done.unproven), bool(code), done.unproven)
+            self.assertEqual(any(done.unproven in line for line in report(p, done)) and bool(done.unproven), bool(code))
+            err = io.StringIO()
+            with mock.patch.object(cli, "engine", lambda *a: Fake(self.project, [JOB], [lambda job: list(turns)])), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                self.assertEqual(cli.main(["-p", "--folder", str(self.project), "--alone", "Write out.txt with hello"]), code, err.getvalue())
+
     def test_the_review_is_owed_an_answer(self):
         (self.project / "out.txt").write_text("hello\n")
         good = ("greets", "met", "cat out.txt", "hello")
