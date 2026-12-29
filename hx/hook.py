@@ -101,10 +101,20 @@ def guard_of(agent: str, session: str, folder: str) -> Guard:
     home = os.environ.get("HX_REQUEST", "")
     if home:  # HX itself has started this agent
         g = Guard(os.environ.get("HX_FOLDER") or folder, packs(), Path(home), kind=os.environ.get("HX_REQUEST_KIND", ""))
+        g.at = str(Path(folder).resolve())
         g.ask = over_there(Path(home), lambda: g.asked) if os.environ.get("HX_ASKS") else None
         return g
     at = place.home() / "guard" / f"{agent}-{re.sub(r'[^A-Za-z0-9_-]', '', session)[:80] or 'session'}"
-    return Guard(folder, packs(), at, ask=None if agent in ("freehand", "codex") else defer)
+    try:
+        began = (at / "folder").read_text(encoding="utf-8")  # an agent can go to another folder, the rules and the kept files are about the first one
+    except OSError:
+        began = os.environ.get("CLAUDE_PROJECT_DIR", "") if agent == "claude" else ""
+        began = str(Path(began or folder).resolve())
+        at.mkdir(parents=True, exist_ok=True)
+        (at / "folder").write_text(began, encoding="utf-8")
+    g = Guard(began, packs(), at, ask=None if agent in ("freehand", "codex") else defer)
+    g.at = str(Path(folder).resolve())
+    return g
 
 
 def to_user(why: str) -> str:
@@ -112,10 +122,10 @@ def to_user(why: str) -> str:
     return why.replace("and nobody is here to answer: ", "so tell him what you want to run and why, and let him run it: ")
 
 
-def inside(path: str, folder: Path) -> str:
+def inside(path: str, g: Guard) -> str:
     """a path as rules write it"""
-    from .shell import _name
-    return _name(path, folder)
+    from .shell import _names
+    return _names(path, g.folder, g.at)[0]
 
 
 def freehand(e: dict[str, Any]) -> int:
@@ -153,7 +163,7 @@ def claude(e: dict[str, Any]) -> dict[str, Any]:
     if event == "PreToolUse":
         g.begin()
         try:
-            why, note = g.before(str(given.get("command") or "")) if tool == "Bash" else g.edit(inside(str(given.get("file_path") or given.get("notebook_path") or ""), g.folder))
+            why, note = g.before(str(given.get("command") or "")) if tool == "Bash" else g.edit(inside(str(given.get("file_path") or given.get("notebook_path") or ""), g))
         except AskUser as exc:
             return decided("ask", str(exc))
         return decided("deny", why) if why else decided("", note) if note else {}
@@ -196,7 +206,7 @@ def codex(e: dict[str, Any]) -> dict[str, Any]:
         return {"decision": "block", "reason": why} if why else {}
     if event == "PreToolUse":
         g.begin()
-        why, note = g.before(command) if tool == "Bash" else g.edits([(inside(p, g.folder), new, gone) for p, new, gone in patched(command)]) if tool == "apply_patch" else ("", "")
+        why, note = g.before(command) if tool == "Bash" else g.edits([(inside(p, g), new, gone) for p, new, gone in patched(command)]) if tool == "apply_patch" else ("", "")
         return decided("deny", to_user(why)) if why else decided("", note) if note else {}
     key = str(e.get("tool_use_id") or "")
     told = g.after(command, exit_codes(record, {key}).get(key), key) if tool == "Bash" else g.whole_run()
@@ -215,7 +225,7 @@ def antigravity(e: dict[str, Any]) -> dict[str, Any]:
         return {"overwriteResult": f"{e.get('result') or ''}\n[{told}]"} if told else {}
     g.begin()
     try:
-        why, _ = g.before(command) if name == "run_command" else g.edit(inside(str(given.get("Path") or ""), g.folder))
+        why, _ = g.before(command) if name == "run_command" else g.edit(inside(str(given.get("Path") or ""), g))
     except AskUser as exc:
         return {"decision": "force_ask", "reason": str(exc)}
     return {"decision": "deny", "reason": why} if why else {}

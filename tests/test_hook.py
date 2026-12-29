@@ -27,6 +27,23 @@ class Hooks(Case):
         self.assertEqual(code, 0)
         return json.loads(out)
 
+    def test_a_session_that_goes_to_another_folder(self):
+        """Claude Code sends the folder in which its shell is now. The rules are about the one in which the session began."""
+        new = {"rule": "new", "kind": "lock", "on": ["edit"], "say": "No.", "when": [["is", "file.path", ["?f", "?p"]], ["like", "?p", "*.sql"], ["is", "file.new", ["?f"]]]}
+        secret = {"rule": "secret", "kind": "lock", "on": ["command"], "say": "No.", "when": [["is", "command.names", ["migrations/1.sql"]]]}
+        self.own_rules(self.LOCK, new, secret)
+        there = self.project / "migrations"
+        self.claude("PreToolUse", "Bash", {"command": "cd migrations"})
+        self.claude("PostToolUse", "Bash", {"command": "cd migrations"})
+        with mock.patch.object(self, "project", there):
+            self.assertIn("No.", json.dumps(self.claude("PreToolUse", "Bash", {"command": "cat 1.sql"})))
+            self.assertEqual(self.claude("PreToolUse", "Bash", {"command": "ls"}), {})
+            self.assertEqual(self.claude("PostToolUse", "Bash", {"command": "ls"}), {})
+            self.assertEqual([p.name for p in there.iterdir()], ["1.sql"], "nothing is taken away and nothing is added")
+            (there / "1.sql").write_text("drop\n")
+            self.assertIn("reverted migrations/1.sql", self.claude("PostToolUse", "Bash", {"command": "sed .."})["reason"])
+        self.assertEqual((there / "1.sql").read_text(), "create table a;\n")
+
     def test_claude_code(self):
         self.own_rules(self.LOCK)
         self.assertEqual(self.claude("PreToolUse", "Bash", {"command": "ls"}), {})

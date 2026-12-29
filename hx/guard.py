@@ -64,6 +64,7 @@ class Guard:
         self.about = set().union(*(actions for _, actions in seen)) if seen else set()
         self.watch_files = "edit" in self.about or bool(self.facts & {"changed", "files_changed", "passed"})
         self.marks = Marks(self.folder, self.home)
+        self.at = ""  # where commands run, if that is not the folder
         self.asked: tuple[str, Fired] | None = None  # the pack and the rule that ask right now
         self.unseen = ""  # the state before a run whose commands cannot be seen one by one
 
@@ -154,7 +155,7 @@ class Guard:
         """(why the command does not run, or nothing; what the agent is reminded of)"""
         if "command" not in self.about:
             return "", ""
-        got = read(command, self.folder)
+        got = read(command, self.folder, at=(self.at,))
         with self._state() as s:
             known = [("command.text", command), *self._known(s)]
             why, notes = self._speak(s, "command", command, *([*(("command.runs", x) for x in r.runs), *(("command.names", x) for x in r.names), *known] for r in ([got] if len(got.parts) < 2 else [got, *got.parts])))
@@ -163,7 +164,7 @@ class Guard:
     def after(self, command: str, code: int | None, key: str = "") -> str:
         """what the agent hears after a command, for example that a file was put back. code: how it ended; None if that is not known yet, then settle() says so later"""
         with self._state() as s:
-            got = read(command, self.folder) if self.facts & {"run", "passed"} else Read()
+            got = read(command, self.folder, at=(self.at,)) if self.facts & {"run", "passed"} else Read()
             s["did"] = list(dict.fromkeys([*s["did"], *got.runs]))[-3000:]
             tree = s["tree"]
             told = self._files(s)
