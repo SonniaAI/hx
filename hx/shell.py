@@ -301,7 +301,8 @@ def read(command: str, folder: Path | str = ".", depth: int = 0, at: tuple[str, 
     whole, base = Read(), Path(folder)
     simple, inner = split(command)
     spoken = ""  # what echo has handed to the next command
-    for s, sure in zip(simple, decide(simple)):
+    piped: list[str] = []  # the programs before this one in a pipe
+    for n, (s, sure) in enumerate(zip(simple, decide(simple))):
         r, words, texts = Read(), list(s.words), [t for t, shell in inner if shell is s]
         r.names += [n for f in s.files for a in at for n in _names(f, base, a)]
         if "function" in words[:1]:
@@ -364,6 +365,11 @@ def read(command: str, folder: Path | str = ".", depth: int = 0, at: tuple[str, 
             r.runs += [f"{' '.join(plain[:n])} {o}" for o in options[:20] for n in range(1, min(len(plain), 3) + 1)]
             r.runs += [f"{program} {o} {f}" for o in options[:20] for f in files[:MOST]]
             r.names += files + [n for w in [*plain[1:], *named] for x in _parts(w) for a in here for n in _names(x, base, a)]
+            r.runs += [f"{x} | {program}" for x in piped]
+            if program in SHELLS | {"eval", "source", "."}:  # bash <(curl ..) and bash -c "$(curl ..)" are a pipe in other words
+                loaded = [m[1] for w in words[1:] for m in re.finditer(r"(?:\$\(|`)\s*([\w.-]+)", w)] + [os.path.basename(c.words[0]) for c in simple[n + 1 : n + 2] if s.then == "(" and c.words]
+                r.runs += [f"{x} | {program}" for x in loaded]
+            piped = [*piped, program] if s.then == "|" else []
             if depth < DEEPEST and (started := _started(program, words)):
                 more = read(shlex.join(started), folder, depth + 1, at)
                 r.runs, r.names = r.runs + more.runs, r.names + more.names
