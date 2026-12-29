@@ -170,6 +170,16 @@ class Jobs(Case):
         self.assertIn("- [ ] it is published", done.text)
         self.assertEqual(json.loads((p.at / "decisions.jsonl").read_text().splitlines()[0])["rule"], "Pushing")
 
+    def test_what_a_rule_has_refused_is_not_asked_for_again(self):
+        def turns(job):
+            bash(job, "git push origin main")
+            return [form(("it is published", "unmet", "", ""))] * 4
+        small = Fake(self.project, [JOB], [turns])
+        Session(self.project, small, None, packs=SAFETY).ask("Publish it")
+        self.assertIn("three quite different ways", small.said[2])
+        for said in small.said[1:]:
+            self.assertIn("- `git push origin main`\nDo not look for a way round it.", said)
+
     def test_going_in_circles(self):
         small, _, done = self.job([form(("a", "unmet", "", ""))] * 4)
         self.assertEqual([s.split(":")[0].split(",")[0] for s in small.said[1:]], ["Not accepted yet"] * 3)

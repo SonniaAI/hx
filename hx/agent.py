@@ -19,7 +19,7 @@ from typing import Any, Callable
 
 from . import join, remarks, stay
 from .engine import Fact
-from .guard import Guard
+from .guard import ANYWAY, Guard
 from .marks import Marks, NoMark
 from .models import Engine, Job, Stopped, Trouble, Used
 from .rules import decide
@@ -307,11 +307,17 @@ class Coder:
         told = self.guard.after(command, code) if self.guard else ""
         return f"{output}\n{told}" if told else output, code
 
+    def _hand_in(self, reply: str) -> str | None:
+        """What the agent hears after a reply. What a rule has refused is no obstacle that it should find another way round"""
+        got = self.keeper.reply(reply)
+        refused = dict.fromkeys(" ".join(d["what"].split())[:200] for d in (self.guard.decisions() if self.guard else []) if d["action"] == "command" and d["outcome"].startswith("refused"))
+        return got + "\n\nRefused by a rule:\n" + "\n".join(f"- `{c}`" for c in [*refused][-5:]) + f"\n{ANYWAY}" if got and refused else got
+
     def _stay(self) -> dict[str, Any]:
         self.points: list[dict[str, Any]] = []
         self.counted: list[dict[str, Any]] = []
         keeper = self.keeper = stay.Keeper(self._shown, self.left, self._review_job if self.reviewer else None, self.small.harder)
-        self._work_on("stay", self._with_note(text("job")) + (f"\n\n{self.note}" if self.note else ""), self._asked(), keeper.reply)
+        self._work_on("stay", self._with_note(text("job")) + (f"\n\n{self.note}" if self.note else ""), self._asked(), self._hand_in)
         proof = keeper.proof()
         self.answer = keeper.said + (f"\n\nChecked by HX:\n{proof}" if proof else "")
         if self.marks.take() != self.start:
