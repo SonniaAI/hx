@@ -234,10 +234,15 @@ def _worker() -> Any:
             try:
                 result = super().tool_bash(args, k)
             finally:
-                job.pause(False)
-                job.ran("bash", command, None if self.code is None else self.code == 0, round(time.time() - began, 1))
-            if job.guard and self.code is not None:
-                note = "\n".join(x for x in (note, job.guard.after(command, self.code)) if x)
+                elapsed = round(time.time() - began, 1)
+                try:
+                    # Check interrupted tools too. Take the next user-edit baseline *after* a rollback.
+                    if job.guard:
+                        told = job.guard.after(command, self.code if self.code is not None else 1)
+                        note = "\n".join(x for x in (note, told) if x)
+                finally:
+                    job.pause(False)
+                    job.ran("bash", command, None if self.code is None else self.code == 0, elapsed)
             notes = [f"[{x}]" for x in (note, "The time is nearly up. Finish now." if left < 300 else "") if x]
             body, _, end = result.rpartition("\n")
             # the interface reads the last line as the exit status, so that has to stay the last one

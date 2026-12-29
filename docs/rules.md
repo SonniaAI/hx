@@ -59,7 +59,9 @@ Only change `src/*` or `tests/*`.
 
 Commands and paths are written in backticks or quotation marks. `*` matches any sequence of characters; write `\*` for a literal asterisk. Separate several patterns with commas and "or".
 
-HX recognises a command wherever it is executed: after `sudo`, in `bash -c`, in `$( )` or in the middle of a line. If a line contains several commands, each is evaluated separately. "Use" refers to a file that a command names. File rules are evaluated after the change, independently of the program that made it, and HX restores a file whose change is forbidden.
+HX recognises a command wherever it is executed: after `sudo`, in `bash -c`, in `$( )` or in the middle of a line. If a line contains several commands, each is evaluated separately. "Use" refers to a file that a command names. File rules check the effects of a command, including writes made by a script. When a change is forbidden, HX restores the file to its state just before the command rather than to the start of the request. Saves made between commands, including while a command waits for your approval, stay in place.
+
+**If you edit a protected file while a command is running**, HX cannot tell who wrote it. It enforces the rule and reports where it kept a copy of the overwritten file, in the request’s `put-back` folder. Wait until the command finishes to avoid a conflict. Overlapping tools share a snapshot until all of them finish. These checks are not a sandbox and do not cover ignored files or background programs after the command ends.
 
 ## Conditions and exceptions
 

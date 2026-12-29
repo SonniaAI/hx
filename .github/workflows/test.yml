@@ -17,23 +17,26 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
+      # Exercise the real installer once on each platform, without queuing a second Mac runner.
+      - name: Install HX and check coexistence with Helix
+        if: matrix.os != 'ubuntu-latest' || matrix.python == '3.12'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export HX_INSTALL_SPEC="$PWD"
+          sh install.sh
+          export PATH="$HOME/.local/bin:$PATH"
+          hx --version
+          sonnia-hx --version
+          hx rules | grep "Never run"
+          other=$(mktemp -d)
+          trap 'rm -rf "$other"' EXIT
+          printf '#!/bin/sh\necho "helix 25.07"\n' > "$other/hx"
+          chmod +x "$other/hx"
+          PATH="$other:$PATH" sh install.sh | grep "called sonnia-hx"
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
       - run: python -m pip install -q -e .
       - run: python -W ignore -m unittest
         working-directory: tests
-  install:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-15, macos-15-intel]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v5
-      - run: HX_INSTALL_SPEC="$PWD" sh install.sh
-      - run: |
-          export PATH="$HOME/.local/bin:$PATH"
-          hx --version && sonnia-hx --version && hx rules | grep "Never run"
-          printf '#!/bin/sh\necho "helix 25.07"\n' > /tmp/hx && chmod +x /tmp/hx
-          PATH="/tmp:$PATH" HX_INSTALL_SPEC="$PWD" sh install.sh | grep "called sonnia-hx"

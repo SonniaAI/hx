@@ -7,6 +7,7 @@ open conversation, the others in the background.
 from __future__ import annotations
 
 import contextlib
+from datetime import datetime
 import filecmp
 import inspect
 import json
@@ -69,6 +70,7 @@ NEEDS: list[tuple[Any, str, str]] = [
     (ui.Interactive, "help", ""), (ui.Interactive, "login", ""), (ui.Interactive, "print_banner", "c"), (ui.Interactive, "footer_parts", ""), (ui.Interactive, "replay", "resumed every"), (ui.Interactive, "fork", ""), (ui.Interactive, "goodbye", ""),
     (ui.Interactive, "select", "title rows initial subtitle filterable"), (ui.Interactive, "wait", "label work"), (ui.Interactive, "say", "text style_"), (ui.Interactive, "set_config", "key value"),
     (ui.Interactive, "set_session_config", "key value"), (ui.Interactive, "refresh", ""), (ui.Interactive, "run", ""), (ui.Interactive, "resume", ""), (ui.Interactive, "start_over", ""), (ui.Interactive, "forget_inputs", ""), (ui, "session_rows", "found"), (ui.tui.InputArea, "_open_question", "request"), (ui.tui.InputArea, "_pending_questions", ""), (ui.Renderer, "replay", "entry"), (ui.Renderer, "doing", ""), (ui.Renderer, "notice", "text style_"),
+    (ui.Renderer, "close_turn", "text"), (ui.Renderer, "end_group", ""), (ui.export, "timeline", "d"), (ui.tui, "duration", "seconds"),
     (ui.Renderer, "info", "renderable"), (ui.Renderer, "reply", "text"), (ui.Renderer, "command", "text"), (ui.Renderer, "user", "text"), (ui.Renderer, "__call__", "kind data"), (ui.Md, "__init__", "text"),
     (ui.questions.Questions, "__call__", "args check_cancel"), (Agent, "submit", "text images clear_cancel on_cancel"), (Agent, "load_prompt", ""), (Agent, "take_inbox", ""), (Agent, "take_pending", "limit"), (Agent, "steered", "texts"), (Agent, "save_transcript", ""),
     (Agent, "compact_context", "force"), (compaction, "user_start", "item"), (compaction, "estimate", "value"), (compaction, "context_tokens", "agent"), (Agent, "_append_user", "text"), (Agent, "journal", "kind"), (Agent, "_check_cancel", ""), (Agent, "tool_bash", "args k"), (fh, "create", "cwd interactive overrides"), (fh, "for_cwd", "cwd"), (fh, "find", "prefix"),
@@ -334,6 +336,7 @@ class Terminal(ui.Interactive):
             return "error", "There is nothing to continue: no request has been started in this conversation. Send the request itself, or open an earlier conversation with /resume."
         last = (t.past() or [None])[-1]
         self.listen(text)
+        started = time.time()
         try:
             with only_one(self.cwd / ".hx"):
                 if text == "/review":
@@ -342,6 +345,9 @@ class Terminal(ui.Interactive):
                 else:
                     got = t.resume() if t.here and last and last.at == t.here[-1] and text.strip().lower().rstrip(".!") in GO_ON else None
                 p, done = got or t.ask(text, "" if not self.straight else "operation" if ERRAND.match(text) and not images else "change")
+                # Classification, parallel steps and review are absent from the visible model journal.
+                # A continuation or /review has its own interval even when it reuses the same request.
+                self.kept.setdefault("intervals", []).append([started, time.time()])
         except (KeyboardInterrupt, Stopped, Cancelled):
             if not self.front_stopped and on_cancel:
                 on_cancel()
@@ -798,8 +804,48 @@ class Terminal(ui.Interactive):
         done = sum(p["dollars"] or 0 for p in map(Past, self.talk.here))
         return done + ((dollars(self.coder.spent) or 0) if self.busy and self.coder else 0)
 
+    def _intervals(self) -> list[tuple[float, float]]:
+        """Successful turns only. For older conversations we have whole seconds for the start."""
+        intervals = [(float(a), float(b)) for a, b in self.kept.get("intervals", []) if b >= a]
+        first = intervals[0][0] if intervals else float("inf")
+        for p in map(Past, self.talk.here):
+            if p["status"] == "done" and p["began"] and p["minutes"]:
+                with contextlib.suppress(ValueError, OverflowError, OSError):
+                    at = datetime.strptime(p["began"], "%Y-%m-%dT%H:%M:%S%z").timestamp()
+                    if at + 1 <= first:
+                        intervals.append((at, at + 60 * p["minutes"]))
+        return intervals
+
     def replay(self, resumed: bool = True, every: bool = False) -> None:
-        super().replay(False, every)
+        """Show one duration per request, not a short receipt for each visible model step."""
+        entries = [e for e in ui.export.timeline(self.dir) if e["kind"] not in ("step", "shared", "refusal")]
+        self.hidden_steps = 0 if every else max(0, len(entries) - ui.REPLAY_STEPS)
+        r = self.renderer
+        if self.hidden_steps:
+            while self.hidden_steps < len(entries) and entries[self.hidden_steps]["kind"] != "user":
+                self.hidden_steps += 1
+            r.notice(f"… {self.hidden_steps} earlier steps · ctrl+o shows them (/export the whole session)")
+        intervals = self._intervals()
+        current = None
+        started = last = 0.0
+
+        def receipt() -> None:
+            if r.in_turn:
+                seconds = current[1] - current[0] if current else last - started if started else -1
+                label = f"Worked for {ui.tui.duration(seconds)}" if seconds >= 0 else "Done"
+                r.close_turn(Text.assemble(("✓ ", "ok"), (label, "dim")))
+
+        for e in entries[self.hidden_steps:]:
+            if e["kind"] == "user" and not e.get("queued"):
+                at = e.get("ts") or 0.0
+                window = next((v for v in reversed(intervals) if v[0] - 0.001 <= at <= v[1] + 0.001), None)
+                if not window or window != current:
+                    receipt()
+                    current, started = window, at
+            r.replay(e)
+            last = e.get("ts") or (e.get("result") or {}).get("ts") or last
+        r.end_group()
+        receipt()
         if resumed:  # what the library says here leaves out the reviewer and the steps beside the conversation
             n = len(self.talk.here)
             self.renderer.notice(f"Resumed · {n} request{'s' * (n != 1)} so far" + (f" · ${self.cost():.2f}" if self.cost() >= 0.005 else ""))

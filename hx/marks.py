@@ -110,8 +110,9 @@ class Marks:
         rows = (line[len(state) + 1 :].split("\0", 2) for line in found[:most])
         return [(r[0], int(r[1]), r[2]) for r in rows if len(r) == 3 and r[1].isdigit()]
 
-    def moved(self, state: str, before: str, after: str, names: list[str] | None = None) -> str:
-        """The state with what has changed between two others, in these files or in all. A file in which that does not fit stays as it was in the state."""
+    def moved(self, state: str, before: str, after: str, names: list[str] | None = None, *, prefer_new: bool = False) -> str:
+        """Apply changes to a private snapshot. For edits saved while HX was closed,
+        a conflict keeps the newer file in full instead of attributing it to HX."""
         index = self.home / "moved.index"
         try:
             self._run("read-tree", state, index=index)
@@ -120,7 +121,14 @@ class Marks:
                 try:
                     self._run("apply", "--cached", "--whitespace=nowarn", "-", index=index, given=patch)
                 except NoMark:
-                    continue
+                    if prefer_new:
+                        # The model's earlier change and the person's replacement overlap. For undo
+                        # the newer file is the baseline, including the case where it was deleted.
+                        entry = self._run("ls-tree", "-z", after, "--", f":(literal){name}")
+                        if entry.startswith(b"040000 "):
+                            entry = b""  # directories are represented by their individual files
+                        remove = b"0 " + b"0" * len(state) + b"\t" + os.fsencode(name) + b"\0"
+                        self._run("update-index", "-z", "--index-info", index=index, given=entry or remove)
             return self._run("write-tree", index=index).decode().strip()
         finally:
             index.unlink(missing_ok=True)

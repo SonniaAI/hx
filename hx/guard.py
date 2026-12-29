@@ -161,15 +161,36 @@ class Guard:
                 if not s["tree"]:
                     s["tree"] = self.marks.take()
 
+    def _starting(self, s: dict[str, Any]) -> str:
+        """Only commands own the interval from approval to completion. Don't take a new
+        baseline while another tool is writing, even when its hook is a separate process."""
+        if not self.watch_files:
+            return ""
+        if s.get("pending_check"):
+            return "HX could not check the previous action's files. Check the project before continuing."
+        if not s.get("active"):
+            try:
+                now = self.marks.take()
+            except NoMark as exc:
+                return f"HX could not check the files before this action: {exc}. The action was not started."
+            if now != s["tree"]:
+                # Saved between tools: not a change by the agent. Earlier test passes are stale.
+                s["tree"], s["passed"] = now, []
+        s["active"] = s.get("active", 0) + 1
+        return ""
+
     def before(self, command: str) -> tuple[str, str]:
         """(why the command does not run, or nothing; what the agent is reminded of)"""
         if "command" not in self.about:
-            return "", ""
+            if not self.watch_files:
+                return "", ""
+            with self._state() as s:
+                return self._starting(s), ""
         got = read(command, self.folder, at=(self.at,))
         with self._state() as s:
             known = [("command.text", command), *self._known(s)]
             why, notes = self._speak(s, "command", command, *([*(("command.runs", x) for x in r.runs), *(("command.names", x) for x in r.names), *known] for r in ([got] if len(got.parts) < 2 else [got, *got.parts])))
-            return why, "\n".join(notes)
+            return why or self._starting(s), "\n".join(notes)
 
     def after(self, command: str, code: int | None, key: str = "") -> str:
         """what the agent hears after a command, for example that a file was put back. code: how it ended; None if that is not known yet, then settle() says so later"""
@@ -178,6 +199,8 @@ class Guard:
             s["did"] = list(dict.fromkeys([*s["did"], *got.runs]))[-3000:]
             tree = s["tree"]
             told = self._files(s)
+            if s.get("pending_check"):
+                return told
             passed = got.sure if s["tree"] == tree else got.last  # what ran before files were changed says nothing about them
             if code is None:
                 s["unsure"] = [*s.get("unsure", []), [key, passed, got.runs, s["tree"]]][-50:]
@@ -202,12 +225,16 @@ class Guard:
     def _files(self, s: dict[str, Any]) -> str:
         if not self.watch_files:
             return ""
+        s["active"] = max(0, s.get("active", 0) - 1)
         try:
             now = self.marks.take()
             changes = self.marks.changed(s["tree"], now) if s["tree"] else []
         except NoMark as exc:
+            s["passed"] = []
+            s["pending_check"] = True
             self.tell(f"The changed files could not be checked: {exc}")
-            return ""
+            return "HX could not check the files this time. Stop and tell the user."
+        s.pop("pending_check", None)
         told, back = [], []
         for sort, name in changes:
             why, notes = self.file(s, name, new=sort == "A", deleted=sort == "D")
@@ -218,7 +245,7 @@ class Guard:
         if back:
             self.marks.put_back(s["tree"], back, keep=self.home / "put-back")
             self.tell(f"Reverted: {', '.join(n for _, n in back[:12])}{' …' if len(back) > 12 else ''}."
-                      + (f" If the change was yours, its copy is in {self.home / 'put-back'}" if any(sort != "D" for sort, _ in back) else ""))
+                      + (f" HX cannot tell who saved a file during a command. A copy is in {self.home / 'put-back'}" if any(sort != "D" for sort, _ in back) else ""))
             now = self.marks.take()
         kept = [name for change in changes if change not in back for name in change[1:]]
         if kept:
@@ -236,7 +263,7 @@ class Guard:
         """before a program writes a file with a tool of its own"""
         with self._state() as s:
             why, notes = self.file(s, name, new=not (self.folder / name).exists())
-            return why, "\n".join(notes)
+            return why or self._starting(s), "\n".join(notes)
 
     def edits(self, files: list[tuple[str, bool, bool]]) -> tuple[str, str]:
         """the same for several files at once: (path, is it new, is it deleted)"""
@@ -247,7 +274,7 @@ class Guard:
                 told += notes
                 if why:
                     return why, ""
-            return "", "\n".join(told)
+            return self._starting(s), "\n".join(told)
 
     def ending(self) -> str:
         """why the work cannot end yet, or nothing"""

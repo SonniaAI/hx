@@ -134,6 +134,7 @@ class Coder:
         self.marks, self.spent, self.lock = Marks(self.folder, self.home), {}, threading.Lock()
         self.calls: list[tuple[float, float, str]] = []  # began, ended and input of every tool call
         self.timed = True  # is it known of every call when it ran?
+        self.review_base = ""  # the original draft's baseline, independent of subsequent edits
         self.seen = ""  # the files after the last command of an engine that waits for us; empty: not known
         self.exact = False  # are your changes told apart that way?
         self.untold: list[str] = []  # files that you have changed and the model has not heard of
@@ -156,7 +157,7 @@ class Coder:
     def left(self) -> float:
         return self.hours * 3600 - (time.time() - self.began)
 
-    KEPT = ("request", "answer", "start", "after", "end", "report", "parts", "kept", "log", "theirs", "beside", "first", "twins", "lines")
+    KEPT = ("request", "answer", "start", "after", "end", "report", "parts", "kept", "log", "theirs", "beside", "first", "twins", "lines", "review_base")
 
     def run(self, request: str, kind: str = "") -> Outcome:
         """kind: question, change, operation or job, if you have said it"""
@@ -178,9 +179,16 @@ class Coder:
         state = json.loads((self.home / "state.json").read_text(encoding="utf-8"))
         for name in self.KEPT:
             setattr(self, name, state.get(name, 0 if name == "lines" else []))
+        self.review_base = state.get("review_base") or self.start
         self.spent = state["spent"]
         self.facts = {tuple(f) for f in state["facts"]} - {("reviewer",)} | ({("reviewer",)} if self.reviewer else set()) | set(more)
         self.again, self.timed = True, False  # when the calls before the break ran is not kept
+        if self.end and self.start and self.marks.git.is_dir():
+            # No tool could have written these during the break. Do not send them as a diff,
+            # ask why they appeared, or undo them with the agent's changes.
+            self.seen = self.marks.take()
+            if self.seen != self.end:
+                self._saved(self.end, self.seen, while_closed=True)
         return self._steps()
 
     def _state(self) -> None:
@@ -249,6 +257,12 @@ class Coder:
         names, self.untold = self.untold, []
         return f"The user has edited these files while you work: {', '.join(names[:20])}{' …' if len(names) > 20 else ''}. Lines there that you did not write are the user's: keep them."
 
+    def _saved(self, before: str, now: str, *, while_closed: bool = False) -> None:
+        names = [n for _, n in self.marks.changed(before, now)]
+        self.start = self.marks.moved(self.start, before, now, prefer_new=while_closed)
+        self.beside = sorted({*self.beside, *names})
+        self.untold = sorted({*self.untold, *names})
+
     def _pause(self, begins: bool) -> None:
         """What has changed between two commands is yours. It becomes a part of the start, so it does not count as a change of the models, even in a file that they change too."""
         if not self.seen or self.parts:
@@ -257,9 +271,7 @@ class Coder:
         try:
             now = self.marks.take()
             if begins and now != self.seen:
-                self.start, names = self.marks.moved(self.start, self.seen, now), [n for _, n in self.marks.changed(self.seen, now)]
-                self.beside = sorted({*self.beside, *names})
-                self.untold = sorted({*self.untold, *names})
+                self._saved(self.seen, now)
             self.seen, self.exact = now, True
         except NoMark:
             self.seen, self.exact = "", False
@@ -382,6 +394,7 @@ class Coder:
         self.answer = self.report = self._work_on("work", self._with_note(text("operation") if self.kind == "operation" else text("change")), self._asked(), None if self.kind == "operation" else self._loose_ends())
         if self.exact:
             self._pause(True)
+        self.review_base = self.start
         self.after = self.marks.take()
         own = self._own(self.after)
         if not own:
@@ -426,10 +439,10 @@ class Coder:
     def _review(self) -> dict[str, Any]:
         assert self.reviewer is not None
         yours = [f":(exclude,literal){n}" for n in self.theirs]
-        diff = self.marks.diff(self.start, self.after, paths=[".", *yours])
-        shown = self.marks.diff(self.start, self.after, "-W", paths=WRITTEN + yours)
+        diff = self.marks.diff(self.review_base, self.after, paths=[".", *yours])
+        shown = self.marks.diff(self.review_base, self.after, "-W", paths=WRITTEN + yours)
         if len(shown) > LONGEST_DIFF:
-            shown = self.marks.diff(self.start, self.after, "-U12", paths=WRITTEN + yours)[:LONGEST_DIFF]
+            shown = self.marks.diff(self.review_base, self.after, "-U12", paths=WRITTEN + yours)[:LONGEST_DIFF]
         reply = self._ask(self.reviewer, text("reader"), f"# The request\n{self.request}\n\n# The change, with the functions around it\n```diff\n{shown}\n```")
         points = [p for p in (reply or {}).get("points") or [] if isinstance(p, dict) and p.get("point")][:14]
         self.kept = remarks.sort(points, diff, found=self.twins, lines=self.lines)
@@ -469,15 +482,18 @@ class Coder:
             return why, 126
         if self.exact:
             self._pause(True)
-        began = time.time()
+        began, code = time.time(), 1
         try:
             output, code = shell(self.folder, command, seconds, self.stopped)
         finally:
-            if self.exact:
-                self._pause(False)
-            with self.lock:
-                self.calls.append((began, time.time(), command))
-        told = self.guard.after(command, code) if self.guard else ""
+            ended = time.time()
+            try:
+                told = self.guard.after(command, code) if self.guard else ""
+            finally:
+                if self.exact:
+                    self._pause(False)
+                with self.lock:
+                    self.calls.append((began, ended, command))
         return f"{output}\n{told}" if told else output, code
 
     def _refused(self) -> list[str]:

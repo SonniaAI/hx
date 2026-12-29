@@ -44,7 +44,7 @@ On first launch you choose a working model and a strong reviewer, or select **No
 | Esc | interrupt; completed work is kept and "go on" resumes it |
 | `/help` | everything else, including images, `@file` references, themes and earlier conversations |
 
-You can type while HX is working; the model reads the message before its next step. Short errands such as "run it again with -v" take a single model call and no review. HX condenses a long conversation when the context window is nearly full; `/compact` does it earlier.
+You can type while HX is working; the model reads the message before its next step. HX keeps edits you save between commands and while a request is stopped. [File rules](docs/rules.md) explain what happens if you save during a command. Short errands such as "run it again with -v" take a single model call and no review. HX condenses a long conversation when the context window is nearly full; `/compact` does it earlier.
 
 ```bash
 hx "why does the import fail when the file is empty?"     # open a conversation with this request

@@ -181,6 +181,40 @@ class Conversation(Interface):
         again.replay()
         self.assertIn(f"Resumed · 1 request so far · ${app.cost():.2f}", again.c.file.getvalue())
 
+    def test_replay_times_include_parallel_work_and_review(self):
+        app = self.open(CHANGE, EDIT, "Made it two.")
+        self.say("Please make x two in the file a.py")
+        record = place.read(app.dir / "hx.json")
+        start, end = record["intervals"][0]
+        self.assertGreater(end, start)
+        record["intervals"] = [[start, start + 52.5]]
+        place.write(app.dir / "hx.json", record)
+        again = self.window(app.dir)
+        again.replay()
+        self.assertIn("Worked for 52s", again.c.file.getvalue())
+
+    def test_replay_shows_only_one_receipt_for_the_whole_edit(self):
+        reviewer = Fake(self.project, [json.dumps({"points": [remark("handle empty files", 4)]})], name="strong")
+        app = self.open(CHANGE, EDIT, "Made it two.", "Finished.", reviewer=reviewer)
+        self.say("Please make x two in the file a.py")
+        again = self.window(app.dir)
+        again.replay(every=True)
+        shown = again.c.file.getvalue()
+        self.assertEqual(shown.count("Worked for"), 1, shown)
+        self.assertIn("Finished.", shown)
+
+    def test_earlier_release_uses_saved_request_duration(self):
+        app = self.open(CHANGE, EDIT, "Made it two.")
+        self.say("Please make x two in the file a.py")
+        p = app.talk.past()[-1]
+        p.put(minutes=2.25)
+        record = place.read(app.dir / "hx.json")
+        record.pop("intervals", None)
+        place.write(app.dir / "hx.json", record)
+        again = self.window(app.dir)
+        again.replay()
+        self.assertIn("Worked for 2m 15s", again.c.file.getvalue())
+
     def test_a_stopped_turn_has_an_end(self):
         """else the library takes it for one that still runs, and no other conversation in this folder can undo"""
         from freehand.runtime.agent import Cancelled
