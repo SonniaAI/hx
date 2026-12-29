@@ -32,6 +32,14 @@ class Masks(unittest.TestCase):
             self.assertNotIn(s, out, text)
         return out
 
+    def test_more_places_where_a_password_stands(self):
+        for text in ("+DB_PASS=Sommer2024", "DB_PASS: Sommer2024", 'const dbPass = "Sommer2024"', 'pw = "Sommer2024"', "PASS=Sommer2024 ./run", "curl -H 'apikey: Sommer2024' a", 'curl -H "PRIVATE-TOKEN: Sommer2024" a', "https://a.example/x?v=1&sig=Sommer2024Sommer", "docker login -u bob -p Sommer2024 a.example",
+                     "sshpass -p Sommer2024 ssh a", "redis-cli -h a -a Sommer2024 ping", "echo Sommer2024 | docker login --password-stdin", 'echo "Sommer2024" | sudo -S ls', "machine a login bob password Sommer2024", "my api key is Sommer2024", "<password>Sommer2024</password>", '<add key="Password" value="Sommer2024" />',
+                     "set -x TOKEN Sommer2024", "kubectl create secret generic a --from-literal=pw=Sommer2024"):
+            self.assertNotIn("Sommer2024", masks.mask(text, []), text)
+        for text in ("max_tokens=4096", '"max_tokens": 4096,', "token_count = 1200", "--token-limit 500", "passed=12 failed=0", "bypass: 12", "compass = 3", "the token is expired", "echo $PW | docker login --password-stdin", "docker login -p $PW", 'curl -H "X-Token: $TOKEN" a', "https://a.example/?key=short"):
+            self.assertEqual(masks.mask(text, []), text)
+
     def test_keys_of_more_services(self):
         x = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGH"
         for key in (f"xai-{x}", f"gsk_{x}", f"pplx-{x}", f"r8_{x}", "sbp_" + "0123456789" * 4, f"lin_api_{x}", f"ntn_{x}", f"secret_{x}", "PMAK-" + "a1" * 12 + "-" + "b2" * 17, "key-" + "a1" * 16, f"ATATT3xFfGF0{x}", f"EAA{x}", f"fly_{x}", f"FlyV1 fm2_{x}", f"https://discord.com/api/webhooks/123456/{x}"):

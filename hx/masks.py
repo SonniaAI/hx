@@ -14,6 +14,8 @@ SECRET_FILES = re.compile(r"(?i)^(?:\.env.*|.*\.env|.*\.(?:pem|key|p12|pfx|jks|k
 SECRET_FOLDERS = re.compile(r"(?i)^(?:\.env.*|.*credential.*|.*secret.*|\.ssh|\.aws|\.gnupg|\.kube|\.docker)$")
 
 STRONG = r"passw(?:or)?d|passwort|passphrase|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|encryption[_-]?key|signing[_-]?key|account[_-]?key|credentials?"
+# DB_PASS, dbPass and pw, but not passed or bypass
+STRONG += r"|(?-i:(?<![A-Za-z])pass(?![A-Za-z])|(?<![A-Z])PASS(?![A-Za-z])|(?<=[a-z0-9])Pass(?![a-z]))|(?<![A-Za-z])pw(?![A-Za-z])"
 WEAK = STRONG + r"|key|auth|authorization|bearer|cookie|session|salt|signature|dsn|webhook"
 # values that are code and no secrets: types, constants, references
 PLAIN = re.compile(r"(?i)^(?:str|string|text|bytes|bool|boolean|int|integer|number|float|object|any|unknown|none|null|nil|undefined|true|false|required|optional\S*|varchar\S*|\*+|x+|\.\.\.|…)[,;)}\]]*$")
@@ -48,7 +50,17 @@ _LOOSE = re.compile(rf"(?i)^([+\- ]?\s*(?:export\s+|set\s+|-\s+)?[\w.-]{{0,60}}?
 _FLAG = re.compile(rf"(?i)(--?(?=[\w-]{{1,70}}\s)[\w-]{{0,30}}(?:{STRONG})[\w-]{{0,20}}\s+)(?!-)(\"[^\"\n]*\"|'[^'\n]*'|[^\s\"'`|&;]+)")
 _USER = re.compile(r"(\bcurl\b[^\n]{0,2000}?\s(?:-u|--user)[ =]?[\"']?[^\s:\"']{1,100}:)([^\s\"']+)")
 _MYSQL = re.compile(r"(\b(?:mysql|mysqldump|mysqladmin|mariadb|sshpass)\b[^\n|;&]{0,500}?\s-p)([^\s\"']+|\"[^\"\n]*\"|'[^'\n]*')")
-_PROSE = re.compile(r"(?i)(\b(?:password|passwort|passphrase|pin|passcode)\s+(?:is|ist|lautet|was|to)\s+[\"'`]?)(?=\S*[\d!@#$%^&*])([^\s\"'`]{4,})")
+_COUNT = re.compile(r"(?i)(?:tokens|token[_-]?(?:count|limit|budget|usage)|(?<![a-z])pass)[\"']?\s*[:=\s]\s*$")  # max_tokens=4096
+_WORDS = [re.compile(p) for p in (  # (what stays)(the secret)
+    r"(?i)((?:-H|--header)[ =]?[\"'][\w-]{0,40}(?:key|token|auth|secret|cookie|session)[\w-]{0,40}:\s*)(?!\s|[<$]|(?:basic|bearer|token|digest)\s)([^\"'\n]+)",
+    r"(?i)([?&](?:sig|signature|code|key)=)([\w%+/=.~-]{12,})",
+    r"(\b(?:docker|podman)\s+login\b[^\n|;&]{0,300}?\s-p[ =]?|\bsshpass\s+-p\s*|\bredis-cli\b[^\n|;&]{0,300}?\s-a\s+)(?![$<-])(\"[^\"\n]*\"|'[^'\n]*'|[^\s\"'|;&]+)",
+    r"(\b(?:echo|printf)\s+(?:-n\s+)?)(?![$<]|\"[$<])(\"[^\"\n]*\"|'[^'\n]*'|[^\s\"'|;&]+)(?=\s*\|[^\n]{0,300}?(?:--password-stdin|--with-token|\bsudo\s+(?:-\w+\s+){0,3}-S\b))",
+    r"(?i)(\blogin\s+\S{1,100}\s+password\s+)(\S+)",
+    r"(?i)(<(?:[\w-]{0,30}(?:password|passwd|secret|token|apikey))>)(?![<$\s])([^<\n]+)(?=</)",
+    r"(?i)(\b(?:key|name)=[\"'][\w.:-]{0,40}(?:password|secret|token|apikey)[\w.:-]{0,40}[\"']\s+value=[\"'])(?![$<])([^\"'\n]+)",
+    rf"(?i)(\b(?:setx|set\s+-\w+)\s+[\w-]{{0,40}}(?:{STRONG})[\w-]{{0,40}}\s+)(?![$(-])(\S+)")]
+_PROSE = re.compile(r"(?i)(\b(?:password|passwort|passphrase|pin|passcode|(?:api|access|secret)[ -]?key|token|secret)\s+(?:is|ist|lautet|was|to)\s+[\"'`]?)(?=\S*[\d!@#$%^&*])([^\s\"'`]{4,})")
 _ENTROPY = re.compile(rf"(?i)((?<![A-Za-z0-9]){_DELIMITED}[\w.-]{{0,60}}?(?:{WEAK})[\w-]{{0,40}}[\"']?\]?[\s:=>(,]{{1,8}}[\"'`]?)([\w+/=.~-]{{16,4000}})")
 _BASE64 = re.compile(r"^([+\- ]?\s*[\"']?)([A-Za-z0-9+/]{60,}={0,2})(?=[\"'\\,;]*\s*$)", re.M)
 _EMAIL = re.compile(r"(?<![\w.+-])(?!git@)[\w.+%-]{1,64}@(?:[A-Za-z0-9-]{1,63}\.){1,8}[A-Za-z]{2,24}\b(?![(/])")
@@ -101,8 +113,12 @@ def _block(m: re.Match[str]) -> str:
     return m[1] + ("\n".join(["", *middle, lines[-1] if m[3] and len(lines[-1]) < 3 else ""]) if len(lines) > 1 else "<masked>") + m[3]
 
 
+def counted(m: re.Match[str]) -> bool:
+    return bool(re.match(r"\d{1,7}\b(?!\S*[A-Za-z])", m[2]) and _COUNT.search(m[1]))
+
+
 def _value(m: re.Match[str]) -> str:
-    return m[0] if PLAIN.match(m[2]) or CODE.match(m[2]) else m[1] + "<masked>" + (m[3] if m.re is _LOOSE else "")
+    return m[0] if PLAIN.match(m[2]) or CODE.match(m[2]) or counted(m) else m[1] + "<masked>" + (m[3] if m.re is _LOOSE else "")
 
 
 def _quoted(m: re.Match[str]) -> str:
@@ -130,7 +146,9 @@ def mask(text: str, known: list[str] | None = None) -> str:
     text = _URL_TOKEN.sub(r"\1<masked>@", text)
     text = _HEADER.sub(r"\1<masked>", text)
     text = _QUOTED.sub(_quoted, text)
-    text = _FLAG.sub(lambda m: m[0] if CODE.match(m[2]) else m[1] + "<masked>", text)
+    text = _FLAG.sub(lambda m: m[0] if CODE.match(m[2]) or counted(m) else m[1] + "<masked>", text)
+    for pattern in _WORDS:
+        text = pattern.sub(r"\1<masked>", text)
     text = _TIGHT.sub(_value, text)
     text = _LOOSE.sub(_value, text)
     text = _USER.sub(r"\1<masked>", text)
