@@ -4,6 +4,7 @@ What git ignores is not seen here: a build folder, for example, or a file .env t
 """
 from __future__ import annotations
 
+import filecmp
 import os
 from pathlib import Path
 import re
@@ -122,7 +123,11 @@ class Marks:
                 mode = path.stat().st_mode
                 if keep:
                     (keep / name).parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(path, keep / name)
+                    copy, n = keep / name, 1
+                    while copy.exists() and not filecmp.cmp(path, copy, shallow=False):  # an earlier copy can be the only one of its text
+                        n += 1
+                        copy = keep / f"{name}.{n}"
+                    shutil.copy2(path, copy)
             if sort == "A":
                 path.unlink(missing_ok=True)
                 continue

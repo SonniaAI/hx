@@ -206,6 +206,7 @@ class Guard:
                 told.append(f"HX reverted {name}. {why}")
         if back:
             self.marks.put_back(s["tree"], back, keep=self.home / "put-back")
+            self.tell(f"Reverted: {', '.join(n for _, n in back[:12])}{' …' if len(back) > 12 else ''}. If the change was yours, its copy is in {self.home / 'put-back'}")
             now = self.marks.take()
         kept = [name for change in changes if change not in back for name in change[1:]]
         if kept:
