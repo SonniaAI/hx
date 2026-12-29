@@ -89,7 +89,7 @@ We compared the small model alone with the same model inside HX on held-out task
 |---|---:|---:|
 | 65 questions about codebases, every point answered | 42.9% | **63.1%** |
 | 197 changes to real projects, mergeable without edits | 13.2% | **37.8%** |
-| 20 hard terminal tasks | 23.8% | **42.5%** |
+| 40 hard terminal tasks | 51.3% | 54.4%, within chance |
 
 These are our own measurements with the research version of HX. The small models were GPT-6.1 Terra, GPT-6.2 Sol (low) and Muse Ember 1.1, the reviewer was Claude Opus 5.6. The method and further results are on [hx.sonnia.ai](https://hx.sonnia.ai).
 
