@@ -142,6 +142,10 @@ class Shell(unittest.TestCase):
         self.assertIn("a.pem", read("git commit -m x a.pem").names)
         self.assertIn("a.pem", read("echo x > a.pem").names)
 
+    def test_a_database_on_another_machine(self):
+        self.assertIn("redis-cli flushall", read("redis-cli -h prod -p 6380 -n 2 flushall").runs)
+        self.assertIn("redis-cli flushall", read("redis-cli flushall").runs)
+
     def test_how_a_command_in_a_line_has_ended(self):
         known = ["t", "cd a && t", "t && b", "bash -c 't'", "set -euo pipefail; t | tail; b", "set -e; t; b", "set -e\nt\nb", "(cd a && t)", "(t) && b", "timeout 60 t", "t > log 2>&1 && b", "a | b && t", "t && a | b", "a; t && b", "a || b && t", "t\n", "t;", "a\nt", "bash <<E\nt\nE", "cat a | xargs t", "t &&\n b"]
         lost = ["t | tail", "t 2>&1 | tail -20", "t; b", "t || b", "a || t", "bash -c 't | tail'", "! t", "set -e; t | tail; b", "set -e; t && a; b", "t && a || b", "t &", "(t) | tail", "if t; then a; fi", "while true; do t; done", "echo $(t)", "echo `t`", "t > log; b", "bash <<E\nt\na || b\nE", "t | tee log"]

@@ -42,6 +42,7 @@ VALUES = {
     "gcloud": {"--project", "--account", "--region", "--zone"},
     "gh": {"-R", "--repo"},
     "cargo": {"--manifest-path", "-C"},
+    "redis-cli": {"-h", "-p", "-s", "-a", "-u", "-n", "-r", "-i", "--user", "--pass", "--cacert", "--cert", "--key"},
 }
 
 # other spellings of an option: rules know both
