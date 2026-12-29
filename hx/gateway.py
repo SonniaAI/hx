@@ -22,13 +22,14 @@ import time
 from typing import Any
 
 from . import __version__, account, mcp, place
-from .arguments import Unfit, facts
+from .arguments import Unfit, compared_with_addresses, facts
 from .engine import Fact, Fired, apply
 from .guard import ANYWAY, heard, spoken
 from .waiting import Waiting, key_of
 
 ANSWER_S = 900  # so long a question waits in the agent's program
 START_S = 20  # so long the list of tools waits for servers that are slow to start
+QUIET_S = 3  # after this time it says for which ones
 SYNC_S = 600  # rules are fetched again after this time
 KEEP = ("type", "enum", "const", "required", "$ref")
 YES = "allow once"
@@ -92,6 +93,7 @@ class Rules:
     tools: dict[str, Any]
     look: list[dict[str, Any]]
     used: set[str]
+    apart: set[str]  # what the rules compare with e-mail addresses
 
 
 def rules() -> list[Rules]:
@@ -120,7 +122,7 @@ def rules() -> list[Rules]:
                 raise Closed("the rules of your team have not been updated for more than a week")
             used, about = spoken(p["program"])
             if "call" in about or p.get("look"):
-                out.append(Rules(str(p.get("name") or "yours"), p["program"], p.get("tools") or {}, p.get("look") or [], used))
+                out.append(Rules(str(p.get("name") or "yours"), p["program"], p.get("tools") or {}, p.get("look") or [], used, compared_with_addresses(p["program"])))
         except (KeyError, TypeError, ValueError, AttributeError, IndexError):
             raise Closed("a rule pack is corrupt. Run: hx rules sync") from None
     return out
@@ -165,7 +167,7 @@ def judge(packs: list[Rules], tool: Tool, arguments: Any, done: set[str], maybe:
         if not isinstance(entry, dict) or entry.get("mark") != tool.about["mark"]:
             return Verdict(f"The rules have not been read with {'this description' if entry else 'the description'} of `{tool.called}` yet, so HX cannot check the call. The user finds out more with: hx gateway check")
         try:
-            sets = facts(entry, arguments, p.used)
+            sets = facts(entry, arguments, p.used, p.apart)
         except Unfit as exc:
             return Verdict(f"HX cannot check this call, so it does not happen. {exc}")
         for before in [done] if maybe <= done else [done | maybe, done]:
@@ -253,9 +255,12 @@ class Gateway:
         each = [threading.Thread(target=self._begin, args=(b,), daemon=True) for b in self.behind.values()]
         for t in each:
             t.start()
-        until = time.time() + START_S
-        for t in each:
-            t.join(max(0, until - time.time()))
+        began = time.time()
+        for until in (began + QUIET_S, began + START_S):
+            for t in each:
+                t.join(max(0, until - time.time()))
+            if waits := [n for n, t in zip(self.behind, each) if t.is_alive()]:
+                self.tell(f"No answer yet from {', '.join(waits)}. " + (f"The list of tools waits up to {START_S} s for it." if until == began + QUIET_S else "Its tools are added when it answers."))
         self.started.set()
         self.describe()
         late = [t for t in each if t.is_alive()]

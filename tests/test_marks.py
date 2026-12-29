@@ -2,7 +2,7 @@ import os
 import subprocess
 
 from base import Case, git
-from hx.marks import Marks, NoMark
+from hx.marks import UNREADABLE, Marks, NoMark
 
 
 class Undo(Case):
@@ -64,6 +64,18 @@ class Undo(Case):
             self.skipTest("root can read everything")
         self.assertEqual(self.there_and_back(lambda: [(self.project / "a.py").write_text("x = 2\n"), (self.project / "no").chmod(0o644), (self.project / "new").write_text("")]), ["a.py", "new"])
         self.assertEqual(((self.project / "a.py").read_text(), (self.project / "no").read_text(), (self.project / "new").exists()), ("x = 1\n", "1", False))
+
+    def test_what_newer_versions_of_git_say_about_a_repository_inside_is_no_error(self):
+        said = """warning: adding embedded git repository: lib
+hint: You've added another git repository inside your current repository.
+hint: Clones of the outer repository will not contain the contents of
+hint: the embedded repository and will not know how to obtain it.
+hint:
+hint: \tgit rm --cached lib
+hint:
+error: 'unborn/' does not have a commit checked out
+error: unable to index file 'unborn/'"""
+        self.assertEqual([line for line in said.splitlines() if not UNREADABLE.search(line)], [])
 
     def test_changes_in_a_repository_inside_are_seen_and_undone(self):
         for name in ("lib", "lib/deep", "unborn", "empty"):

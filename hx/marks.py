@@ -17,7 +17,7 @@ LEFTOVERS = ("/.hx/", "__pycache__/", "*.pyc", ".pytest_cache/", ".mypy_cache/",
 
 
 # what `git add` says about files that this user cannot read, and about a repository inside without a commit. It keeps all others
-UNREADABLE = re.compile(r"Permission denied|^error: unable to index file |does not have a commit checked out$|^warning: |^hint: ")
+UNREADABLE = re.compile(r"Permission denied|^error: unable to index file |does not have a commit checked out$|^warning: |^hint:|^$")
 
 
 class NoMark(RuntimeError):
@@ -32,7 +32,7 @@ class Marks:
 
     def _run(self, *arguments: str, seconds: int = 300, index: Path | None = None, given: bytes = b"") -> bytes:
         """index: another index than the usual one"""
-        argv = ["git", "-c", "safe.directory=*", "-c", "core.autocrlf=false", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.quotePath=false", f"--git-dir={self.git}", f"--work-tree={self.folder}", *arguments]
+        argv = ["git", "-c", "safe.directory=*", "-c", "core.autocrlf=false", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.quotePath=false", "-c", "advice.addEmbeddedRepo=false", f"--git-dir={self.git}", f"--work-tree={self.folder}", *arguments]
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | {"LC_ALL": "C"} | ({"GIT_INDEX_FILE": str(index)} if index else {})
         try:
             done = subprocess.run(argv, cwd=self.folder, env=env, input=given, capture_output=True, timeout=seconds)

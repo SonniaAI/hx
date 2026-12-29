@@ -61,7 +61,7 @@ The terms are derived from the input schema of each tool: the argument `order_id
 
 Further conditions: `get_order` has been called (earlier in this session and without an error), the tool only reads, the tool can destroy something. The last two are annotations that the server declares for its own tools, so rely on them only if you trust the server.
 
-**Arrays.** Rules are evaluated for every element. One forbidden recipient among three is sufficient to refuse the call, and an exception for one element does not extend to the others.
+**Arrays.** Rules are evaluated for every element. One forbidden recipient among three is sufficient to refuse the call, and an exception for one element does not extend to the others. If a rule compares a string with an e-mail address or a domain, as in "ends with `@example.com`", every address in the string is evaluated as well: `eve@example.org, ann@example.com` is refused.
 
 **Omitted arguments.** If the agent omits an optional argument, a condition about it is false and the rule does not apply. `hx gateway check` warns about such rules and suggests the addition "or no amount is given".
 

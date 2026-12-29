@@ -64,8 +64,8 @@ No model decides which step comes next, which finding counts or when a job is co
 ```
 ## Pushing
 Ask before running `git push`,
-  except `git push --dry-run`,
-  because this sends commits to a server.
+  because this publishes commits to a remote repository.
+Running `git push --dry-run` or `git push -n` is fine.
 ```
 
 `/rules` lists all of them, and the conversation shows a line whenever a rule intervenes. When you state a standing preference in a request, for example "from now on use pnpm", HX offers to keep it as a rule after it has answered.
@@ -80,7 +80,7 @@ We compared the small model alone with the same model inside HX on held-out task
 | 197 changes to real projects, mergeable without edits | 13.2% | **37.8%** |
 | 20 hard terminal tasks | 23.8% | **42.5%** |
 
-Most changes still need work before they can be merged, so review each one. These are our own measurements, not official benchmark scores. The small model was GPT-6.1 Terra, GPT-6.2 Sol (low) or Muse Ember 1.1, and the reviewer was Claude Opus 5.6. The figures were obtained with an earlier version of the execution engine. On 58 development tasks the small model passed the tests in 79% of the cases with the current engine and in 74% with the earlier one. Details are on [hx.sonnia.ai](https://hx.sonnia.ai).
+These are our own measurements with the research version of HX. The small models were GPT-6.1 Terra, GPT-6.2 Sol (low) and Muse Ember 1.1, the reviewer was Claude Opus 5.6. The method and further results are on [hx.sonnia.ai](https://hx.sonnia.ai).
 
 `hx trial` runs the same comparison on your repository: the small model alone and HX reimplement past commits. The tests from those commits decide whether an attempt works, and a strong model that did not take part checks whether it is complete enough to merge. See [Trial](docs/trial.md).
 

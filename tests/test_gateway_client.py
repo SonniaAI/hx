@@ -12,7 +12,7 @@ from unittest import mock
 
 from base import Case
 from hx import cli, connect, gateway, gateway_cli, place
-from hx.arguments import Unfit, facts, folded
+from hx.arguments import Unfit, addresses, compared_with_addresses, facts, folded
 from hx.waiting import Waiting
 from shop_server import tools as shop_tools
 from test_account import Server
@@ -154,6 +154,15 @@ class Rules(Gateways):
         a = self.begin()
         for to, fine in ((["a@example.com"], True), (["a@example.com", "B@EXAMPLE.com"], True), (["a@example.com", "x@evil.org", "b@example.com"], False), (["x@evil.org"], False), ([], True)):
             self.assertEqual("is done" in a.text("send_email", recipients=to, subject="s"), fine, to)
+
+    def test_every_address_in_one_text(self):
+        """a mail server sends to all of them, so the end of the text says nothing about the first"""
+        a = self.begin()
+        for between in (",", ", ", ";", " ", "\n", "\0", "\t"):
+            self.assertIn("Not allowed", a.text("send_email", recipients=[f"x@evil.org{between}a@example.com"], subject="s"), repr(between))
+        self.assertIn("Not allowed", a.text("send_email", recipients=["Eve <x@evil.org>, a@example.com"], subject="s"))
+        for to in ("a@example.com, b@example.com", "a@example.com;b@example.com"):
+            self.assertIn("is done", a.text("send_email", recipients=[to], subject="s"), to)
 
     def test_what_does_not_fit_is_refused(self):
         a = self.begin()
@@ -328,6 +337,17 @@ class Servers(Gateways):
         a.close()
         self.assertIn("NOT_SET_ANYWHERE", "".join(a.errors))
 
+    def test_a_slow_one_is_named(self):
+        with mock.patch.object(gateway, "QUIET_S", 0.2), mock.patch.object(gateway, "START_S", 0.6):
+            told: list[str] = []
+            g = mock.Mock(behind={"shop": 1, "slow": 2}, tell=told.append, ready=threading.Event(), changed=mock.Mock(side_effect=InterruptedError))
+            end = threading.Event()
+            g._begin = lambda b: end.wait(5) if b == 2 else None
+            threading.Timer(1, end.set).start()
+            with self.assertRaises(InterruptedError):  # after the slow one has answered the list of tools is announced again
+                gateway.Gateway._start(g)
+        self.assertEqual([t.split(".")[0] for t in told], ["No answer yet from slow"] * 2)
+
     def test_only_named_variables_reach_it(self):
         os.environ.update(SHOP_TOKEN="t", OTHER_SECRET="o")
         a = self.begin(servers={"shop": self.shop(env=["SHOP_TOKEN"])})
@@ -439,6 +459,17 @@ class Commands(Gateways):
 class Facts(unittest.TestCase):
     def test_texts(self):
         self.assertEqual(folded(" Ｅvil​@X.org "), "evil@x.org")
+
+    def test_addresses_in_a_text(self):
+        for text, parts in (("nobody", []), ("a@b.c, d@e.f", ["a@b.c", "d@e.f"]), ('Ann <a@b.c>; "Fox, Bob" <d@e.f>', ["a@b.c", "d@e.f"]), ("a@b.c\0d@e.f", ["a@b.c", "d@e.f"]), ("x@y.z (boss), a@b.c", ["x@y.z", "a@b.c"])):
+            self.assertEqual(addresses(text), parts, text)
+
+    def test_only_what_is_compared_with_an_address_is_taken_apart(self):
+        self.assertEqual(compared_with_addresses(PACKS[0]["program"]), {"arg.recipient"})
+        entry = {"called": "send", "server": "s", "reads": False, "destroys": False, "args": {"kind": "object", "need": [], "of": {"to": {"kind": "text", "fact": "arg.to"}, "body": {"kind": "text", "fact": "arg.body"}}}}
+        given = {"to": "Eve <x@evil.org>, a@example.com", "body": "Ask a@b.c or d@e.f"}
+        self.assertEqual(len(facts(entry, given, {"arg.to", "arg.body"})), 1)
+        self.assertEqual([v[-2] for v in facts(entry, given, {"arg.to", "arg.body"}, {"arg.to"})], [("arg.to", x) for x in ("eve <x@evil.org>, a@example.com", "x@evil.org", "a@example.com")])
 
     def test_a_missing_argument_gives_no_fact(self):
         e = PACKS[0]["tools"]["shop/refund_order"]
