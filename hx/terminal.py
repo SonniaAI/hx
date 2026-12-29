@@ -6,6 +6,7 @@ open conversation, the others in the background.
 """
 from __future__ import annotations
 
+import contextlib
 import inspect
 import json
 import os
@@ -173,6 +174,7 @@ class Talk(Session):
     def _coder(self, p: Past, before: str = "") -> Coder:
         coder = super()._coder(p, before)
         self.screen.coder, coder.announce = coder, self.screen.announce  # type: ignore[method-assign]
+        self.screen.keep()  # now, so that "go on" finds the request if this process is killed
         return coder
 
 
@@ -252,6 +254,7 @@ class Terminal(ui.Interactive):
         self.talk = Talk(self.cwd, None, tell=self.told, ask=self.may, watch=self.watched, share=traces.Sharing(self.cwd))  # type: ignore[arg-type]
         self.talk.screen = self
         self.talk.here = [self.talk.home / n for n in self.kept["requests"] if (self.talk.home / n).is_dir()]
+        self.killed()
         r = self.renderer
         if not hasattr(r, "of_freehand"):
             r.of_freehand = (r.replay, r.doing)
@@ -267,6 +270,16 @@ class Terminal(ui.Interactive):
         if s:
             self.kept["small"] = {"engine": s.small.engine, "model": s.small.model, "effort": s.small.effort, "options": s.small.options}
         place.write(self.dir / "hx.json", self.kept)
+
+    def killed(self) -> None:
+        """A process that was killed has not written that its last request ended. Without that the request looks completed."""
+        from .cli import Wrong, only_one
+
+        last = Past(self.talk.here[-1]) if self.talk.here else None
+        if last and last["status"] == "running":
+            with contextlib.suppress(Wrong), only_one(self.cwd / ".hx"):  # Wrong: another process works on it
+                self.agent.journal("interrupt")
+                last.put(status="broken off")
 
     def replayed(self, e: dict[str, Any]) -> None:
         """a step of an earlier conversation, as it looked live: what HX has sent does not stand there as if you had typed it"""

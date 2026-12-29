@@ -231,6 +231,28 @@ class Conversation(Interface):
         self.assertIn("Changed: a.py", self.say("go on"))
         self.assertEqual((len(reviewer.asked), len(self.model.asked)), (2, calls), "only the review runs again")
 
+    def test_a_request_whose_process_was_killed(self):
+        app = self.open(CHANGE, EDIT, "Made it two.", "Still two.")
+        real, seen = app.talk._run, []
+
+        def killed(p, coder, work):  # what stands on the disk at that moment is all that a killed process leaves
+            seen.append((json.loads((app.dir / "hx.json").read_text())["requests"], p.at.name))
+            return real(p, coder, work)
+        with mock.patch.object(app.talk, "_run", killed):
+            self.say("Please make x two in the file a.py")
+        self.assertEqual(seen[0][0], [seen[0][1]], "the conversation knows the request from its beginning")
+        place.write(app.talk.here[-1] / "request.json", place.read(app.talk.here[-1] / "request.json") | {"status": "running"})
+        journal = next(app.dir.rglob("journal.jsonl"))
+        journal.write_text("".join(x + "\n" for x in journal.read_text().splitlines() if '"turn_end"' not in x))
+        again = self.window(app.dir)
+        again.replay()
+        said = again.c.file.getvalue()
+        self.assertIn("Interrupted", said)
+        self.assertNotIn("Worked for", said)
+        third = self.window(app.dir)
+        third.replay()
+        self.assertEqual(third.c.file.getvalue().count("Interrupted"), 1)
+
     def test_a_model_that_breaks_off_is_said(self):
         self.open(404)
         self.assertIn("Enter “go on” to continue", self.say("Hello"))
