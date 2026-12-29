@@ -28,6 +28,7 @@ from .models import NOTHING, Engine, Job, Stopped, Trouble, Used, add
 from .rules import decide
 from .words import text
 
+SETTLE_SECONDS = 2.0  # a cancelled command may still be reporting its last writes
 LONGEST_DIFF = 70_000
 WRITTEN = ["*.lock", "*.sum", "*package-lock.json", "*npm-shrinkwrap.json", "*pnpm-lock.yaml"]  # by tools. A reviewer hears that they have changed and does not read them
 READ = [".", *(f":!{w}" for w in WRITTEN)]
@@ -101,7 +102,7 @@ class Outcome:
         return f"The time was up, so {len(kept)} accepted finding{' is' if len(kept) == 1 else 's are'} still open: " + "; ".join(" ".join(last["points"][i]["point"].split()).rstrip(".")[:200] for i in kept) + "."
 
 
-def together(jobs: list[Callable[[], Any]]) -> list[Any]:
+def together(jobs: list[Callable[[], Any]], *, workers: list[threading.Thread] | None = None) -> list[Any]:
     """Runs them at the same time and returns what each returned, or the exception that it raised. An interrupt by the user is not held up by them."""
     done: queue.Queue[tuple[int, Any]] = queue.Queue()
 
@@ -112,7 +113,10 @@ def together(jobs: list[Callable[[], Any]]) -> list[Any]:
             done.put((i, exc))
 
     for i in range(len(jobs)):
-        threading.Thread(target=work, args=(i,), daemon=True).start()
+        thread = threading.Thread(target=work, args=(i,), daemon=True)
+        if workers is not None:
+            workers.append(thread)
+        thread.start()
     out: list[Any] = [None] * len(jobs)
     for _ in jobs:
         while True:
@@ -197,6 +201,9 @@ class Coder:
         self.seen = ""  # the files after the last command of an engine that waits for us; empty: not known
         self.exact = False  # are your changes told apart that way?
         self.untold: list[str] = []  # files that you have changed and the model has not heard of
+        self.kind = ""
+        self.active = 0  # commands currently writing in a question, across all its parts
+        self.boundary = guard.lock if guard else threading.RLock()  # the guard and the coder use the same Git index
         self.local = threading.local()  # what the step of this thread has used
 
     # what comes next
@@ -245,12 +252,16 @@ class Coder:
         if asked and not asked["answered"]:  # a review without an answer is still due
             self.facts.discard(("did", asked["step"]))
         self.again, self.timed = True, False  # when the calls before the break ran is not kept
-        if self.end and self.start and self.marks.git.is_dir():
+        if decide("steps", sorted(self.facts, key=str)).one("request.kind", "") == "question":
+            # A previous question may have left edits whose author is unknown.
+            # Never attribute them to a fresh experiment after resuming.
+            self.start = self.seen = self.marks.take()
+        elif self.end and self.start and self.marks.git.is_dir():
             # No tool could have written these during the break. Do not send them as a diff,
             # ask why they appeared, or undo them with the agent's changes.
             self.seen = self.marks.take()
             if self.seen != self.end:
-                self._saved(self.end, self.seen, while_closed=True)
+                self._saved(self.end, self.seen, prefer_new=True)
         return self._steps()
 
     def _state(self) -> None:
@@ -259,6 +270,8 @@ class Coder:
 
     def _steps(self) -> Outcome:
         self.began = time.time()
+        workers: list[threading.Thread] = []
+        finished = False
         self._state()
         try:
             while True:
@@ -267,9 +280,11 @@ class Coder:
                 if self.guard:
                     self.guard.kind = kind
                 if not steps:
+                    finished = True
                     return Outcome(kind, self.answer, round(time.time() - self.began, 1), self.log, self.spent, self.parts.get("explain", "") or self.answer)
                 self.announce(steps, kind)
-                got = together([lambda s=s: self._timed(s) for s in steps])
+                got = together([lambda s=s: self._timed(s) for s in steps], workers=workers)
+                workers.clear()  # every worker has reported, even on a model error
                 for step, told in zip(steps, got):
                     if not isinstance(told, BaseException):
                         self.facts.add(("part.done", step[1]) if len(step) > 1 else ("did", step[0]))
@@ -286,14 +301,17 @@ class Coder:
                     m.stop()
             raise
         finally:
-            try:
-                if self.exact:
-                    self._pause(True)
-                self.end = self.marks.take()
-                self._own(self.end)
-                self._state()
-            except NoMark:
-                pass
+            if self.kind == "question":
+                self._finish_question(workers, finished)
+            else:
+                try:
+                    if self.exact:
+                        self._pause(True)
+                    self.end = self.marks.take()
+                    self._own(self.end)
+                    self._state()
+                except NoMark:
+                    pass
 
     def _timed(self, step: tuple[str, ...]) -> dict[str, Any]:
         began, self.local.used = time.time(), {}
@@ -325,29 +343,37 @@ class Coder:
         if not begins:
             self._record_links(getattr(self.local, "targets", {}))
             self.local.targets = {}
-        self._pause(begins)
-        if begins:
-            self.local.targets = linked.before(self.folder, self.marks.links, getattr(self.local, "command", ""))
-        if not begins or not self.untold:
-            return ""
-        names, self.untold = self.untold, []
+        with self.boundary:
+            if self.kind == "question":
+                # Overlapping experiments share one interval. A second command must
+                # not claim the first one's unfinished writes as a user save.
+                self.active += 1 if begins else -1
+                if self.active == (1 if begins else 0):
+                    self._pause(begins)
+            else:
+                self._pause(begins)
+            if begins:
+                self.local.targets = linked.before(self.folder, self.marks.links, getattr(self.local, "command", ""))
+            if not begins or not self.untold:
+                return ""
+            names, self.untold = self.untold, []
         return f"The user has edited these files while you work: {', '.join(names[:20])}{' …' if len(names) > 20 else ''}. Lines there that you did not write are the user's: keep them."
 
-    def _saved(self, before: str, now: str, *, while_closed: bool = False) -> None:
+    def _saved(self, before: str, now: str, *, prefer_new: bool = False) -> None:
         names = [n for _, n in self.marks.changed(before, now)]
-        self.start = self.marks.moved(self.start, before, now, prefer_new=while_closed)
+        self.start = self.marks.moved(self.start, before, now, prefer_new=prefer_new)
         self.beside = sorted({*self.beside, *names})
         self.untold = sorted({*self.untold, *names})
 
     def _pause(self, begins: bool) -> None:
         """What has changed between two commands is yours. It becomes a part of the start, so it does not count as a change of the models, even in a file that they change too."""
-        if not self.seen or self.parts:
+        if not self.seen:
             return
         began = time.time()
         try:
             now = self.marks.take()
             if begins and now != self.seen:
-                self._saved(self.seen, now)
+                self._saved(self.seen, now, prefer_new=self.kind == "question")
             self.seen, self.exact = now, True
         except NoMark:
             self.seen, self.exact = "", False
@@ -440,8 +466,8 @@ class Coder:
                   ran=lambda *x: self._ran(step, *x), pause=self._around, charge=charge)
         try:
             reply, used = self.small.work(job)
-        except Trouble as exc:
-            if first:  # stopped before the engine supplied a reply
+        except (Trouble, Stopped) as exc:
+            if first and exc.used is not None:  # stopped before the engine supplied a reply
                 charge(exc.used)
             raise
         if first:  # an engine that reports only the aggregate
@@ -451,7 +477,7 @@ class Coder:
     def _asked(self) -> str:
         """the request as the small model gets it, with what went before"""
         return (f"{self.before}\n\n# The request now\n\n" if self.before else "") + self.request + (
-            "\n\n(An earlier attempt at this request broke off. What it had done so far still lies in the folder: look at it first.)" if self.again and not self.parts else "")
+            "\n\n(An earlier attempt at this request broke off. What it had done so far still lies in the folder: look at it first.)" if self.again and not self.parts and self.kind != "question" else "")
 
     def _with_note(self, words: str) -> str:
         return words.replace("{note}", f" {self.note}" if self.note else "")
@@ -474,24 +500,56 @@ class Coder:
     def _answer(self) -> dict[str, Any]:
         checks = [text("once_more")]
         self.answer = self._work_on("answer", f"{text('question')}\n\n{text('look')}", self._asked(), lambda reply: checks.pop() if checks else None)
-        return {"characters": len(self.answer), "put_back": self._unchanged()}
+        return {"characters": len(self.answer)}
 
     def _join(self) -> dict[str, Any]:
         self.answer = join.join([self.parts[p] for p in ("explain", "names", "trials")])
-        return {"characters": len(self.answer), "put_back": self._unchanged()}
+        return {"characters": len(self.answer)}
 
-    def _unchanged(self) -> list[str]:
-        """A question changes nothing. What a model has changed on the way is put back; you may have worked meanwhile, and that stays."""
-        if self.exact:
-            self._pause(True)
-        changes = self.marks.changed(self.start, self.marks.take())
-        self.theirs = [] if self.exact else [n for _, n in changes if not self._known() or self._outside(n)]
-        back = self.marks.put_back(self.start, [c for c in changes if c[1] not in self.theirs], self.home / "put-back")
-        if back:
-            self.tell(f"Reverted, because a question must not change files: {', '.join(back[:8])}{' …' if len(back) > 8 else ''}. Copies are in {self.home / 'put-back'}")
-        if self.theirs and not self._known():
-            self.tell(f"Changed during this question, by you or by the model, and left as they are: {', '.join(self.theirs[:8])}{' …' if len(self.theirs) > 8 else ''}")
-        return back
+    def _finish_question(self, workers: list[threading.Thread], finished: bool) -> None:
+        """Restore experiments after the last command, not just after a successful answer.
+        Unknown edits belong neither to this request's diff nor to its undo."""
+        self.end = ""
+        try:
+            # Ctrl-C can interrupt the queue before the cancelled workers have
+            # reported their last writes and charges. Never race a live writer.
+            until = time.monotonic() + SETTLE_SECONDS
+            for thread in workers:
+                if thread.is_alive():
+                    thread.join(max(0, until - time.monotonic()))
+            if any(thread.is_alive() for thread in workers) or self.active:
+                raise NoMark("Not every command has reported its end. Check your project files.")
+            # Ctrl-C in the controller can arrive after replies were saved by
+            # the workers but before the controller marked those parts done.
+            self.facts.update(("part.done", name) for name in self.parts)
+            now = self.marks.take()
+            back: list[str] = []
+            if self.exact:
+                if now != self.seen:
+                    self._saved(self.seen, now, prefer_new=True)
+                changes = self.marks.changed(self.start, now)
+                if changes:
+                    back = self.marks.put_back(self.start, changes, self.home / "put-back")
+                    self.tell(f"Reverted, because a question must not change files: {', '.join(back[:8])}{' …' if len(back) > 8 else ''}. Copies are in {self.home / 'put-back'}")
+                    now = self.marks.take()
+            self.end = now
+            self.theirs = [name for _, name in self.marks.changed(self.start, now)]
+            if self.theirs:
+                self.tell(f"Changed during this question, by you or by the model, and left as they are: {', '.join(self.theirs[:8])}{' …' if len(self.theirs) > 8 else ''}")
+            if finished and self.log:
+                self.log[-1]["put_back"] = back
+        except (NoMark, OSError) as exc:
+            self.end = ""
+            self.tell(f"HX could not restore the files after this question: {exc}")
+            if finished:
+                raise NoMark(str(exc)) from exc
+        finally:
+            try:
+                self._state()
+            except OSError as exc:
+                if finished:
+                    raise
+                self.tell(f"HX could not save the interrupted question: {exc}")
 
     def _work(self) -> dict[str, Any]:
         self.answer = self.report = self._work_on("work", self._with_note(text("operation") if self.kind == "operation" else text("change")), self._asked(), None if self.kind == "operation" else self._loose_ends())

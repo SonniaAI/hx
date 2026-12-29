@@ -172,6 +172,19 @@ class Cli(Case):
         self.assertIn("stopped", self.hx("--folder", str(self.project), "--list")[1])
         self.assertIs(signal.getsignal(signal.SIGTERM), signal.SIG_DFL)
 
+    def test_interrupted_question_does_not_suggest_undoing_an_older_change(self):
+        def act(job):
+            bash(job, 'echo trial > a.py')
+            raise KeyboardInterrupt
+
+        with self.models(Fake(self.project, ['{"wants":"answer", "one_look":"yes"}'], act)):
+            code, out, err = self.hx('-p', '--folder', str(self.project), 'What is x?')
+        self.assertEqual((code, out), (130, ''), err)
+        self.assertEqual((self.project / 'a.py').read_text(), 'x = 1\n')
+        self.assertIn('put-back', err)
+        self.assertNotIn('--undo', err)
+        self.assertIn('--resume', err)
+
     def test_a_question(self):
         with self.models(Fake(self.project, [QUESTION], lambda job: f"The {job.step} part names `value_{job.step}`.")):
             code, out, err = self.hx("--folder", str(self.project), "What is x?")

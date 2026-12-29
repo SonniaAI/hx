@@ -203,7 +203,7 @@ class Session:
             raise
         finally:
             models = {name: m.name + (f":{m.effort}" if m.effort else "") for name, m in (("small", self.small), ("reviewer", self.reviewer)) if m}
-            p.put(models=models, status=status, minutes=spent + (time.time() - began) / 60, dollars=dollars(coder.spent),
+            p.put(models=models, status=status, kind=coder.kind or p["kind"], minutes=spent + (time.time() - began) / 60, dollars=dollars(coder.spent),
                   known_dollars=sum(known(x) for x in coder.spent.values()), committed=bool(p["head"]) and self._head() != p["head"])
             if coder.outside_links:
                 p.put(outside_links=sorted(coder.outside_links.union(p["outside_links"] or [])))
@@ -393,6 +393,6 @@ def talk(s: Session, tell: Callable[[str], None], rules: Callable[[], str] = lam
                 for x in report(*got, plan, "/resume"):
                     tell(x)
         except KeyboardInterrupt:
-            tell("\nInterrupted. /undo reverts the changes made so far, /resume continues.")
+            tell("\nInterrupted. Use /resume to continue from the last completed step.")
         except Exception as exc:  # noqa: BLE001  a conversation goes on
-            tell(f"The request failed: {exc}\nCompleted work is still in the folder. /resume continues from the last completed step, /undo reverts it.")
+            tell(f"The request failed: {exc}\nUse /resume to continue from the last completed step.")

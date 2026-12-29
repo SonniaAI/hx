@@ -54,8 +54,8 @@ Conversations and single requests:
     hx --good, --bad WHY  rate the last result; later requests are told WHY
     hx request --help     further options: --kind, --full, --show, --alone, --hours,
                           --note, --file
-    Exit status of hx -p: 0 completed, 1 a job ended without proof of every
-    requirement, 2 not completed, 130 interrupted
+    Exit status of hx -p: 0 completed, 1 missing proof, review or follow-up
+    on a finding, 2 not completed, 130 interrupted
 
 Rules:
     hx rules [PACK]       print the rules; also: mine, add WISH, edit, push FILE,
@@ -400,7 +400,7 @@ def cmd_request(a: argparse.Namespace) -> int:
             with pulse:
                 got = talk.resume() if resume else talk.ask(text, a.kind, a.more)
         except KeyboardInterrupt:
-            tell("\nInterrupted. `hx --undo` reverts the changes made so far, `hx -p --resume` continues.")
+            tell("\nInterrupted. `hx -p --resume` continues from the last completed step.")
             return 128 + came[0] if came else 130
         except (Trouble, Stopped, RuntimeError) as exc:
             if look:

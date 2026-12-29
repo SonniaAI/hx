@@ -58,7 +58,6 @@ FRONT = ("work", "answer", "explain", "complete", "stay")  # the steps that run 
 LONG = 25  # words: a message as long as this is a request of its own, also in an open conversation
 GO_ON = {"go on", "continue", "go on please", "please go on", "please continue", "carry on"}
 CODE = re.compile(r"`[^`]+`|\b[\w/-]+\.[a-z]{1,5}\b|\b\w+\(\)|\b[a-z0-9]+_\w+\b|\b[a-z]+[A-Z]\w+\b")
-TALK = re.compile(r"\b(you|your|that|this|it|again)\b", re.I)
 LAST = 20_000  # tokens: up to this size /compact leaves the last exchange as it is, otherwise only its answer
 ADDED = "\n\n# What the user has added while the work was under way. Where it differs from the words above, it counts"
 ERRAND = re.compile(r"\s*(please\s+)?(git|commit|push|pull|stage|stash)\b", re.I)
@@ -101,7 +100,9 @@ def straight(text: str, talked: bool) -> bool:
         return True  # nothing to prove and nothing to plan
     if not talked or len(words) >= LONG:
         return False
-    return not ("?" in text and CODE.search(text) and not TALK.search(text))
+    # A follow-up that mentions code can still be a question ("Where is it
+    # set in a.py?"). Do not silently turn it into permission to edit.
+    return not ("?" in text and CODE.search(text))
 
 
 FACTS = {"request.kind": "the request is {}", "request.given": "you have said that it is {}", "reviewer": "a reviewer is set up", "files.changed": "files have changed", "did": "done so far: {}", "part.done": "the part {} is done",
@@ -165,7 +166,7 @@ class Here(Engine):
     def work(self, job: Job) -> tuple[str, Used]:
         try:
             return super().work(job) if job.step in FRONT else self.inner.work(job)
-        except (Stopped, Cancelled):
+        except Cancelled:
             raise KeyboardInterrupt from None
         finally:
             self.name = self.inner.name
@@ -362,7 +363,7 @@ class Terminal(ui.Interactive):
         except (Trouble, Wrong, SetupError, RuntimeError) as exc:
             if self.stopping:
                 raise Cancelled() from None
-            return "error", f"{str(exc).rstrip('.')}. Enter “go on” to continue from the last completed step; /undo reverts the changes."
+            return "error", f"{str(exc).rstrip('.')}. Enter “go on” to continue from the last completed step."
         finally:
             self.flush()
             if not self.kept.get("titled") and t.here:
@@ -547,10 +548,14 @@ class Terminal(ui.Interactive):
 
         # A turn can have an external effect but no project diff. Tie its warning
         # to the exact checkpoint, not the most recent request with local files.
-        if coder and coder.outside_links:
+        if coder and (coder.outside_links or coder.kind == "question"):
             self._wait_snapshot()
             if not self.snaps.disabled and (entries := self.snaps.entries()):
-                self.kept.setdefault("link_notices", {})[entries[-1]["commit"]] = p.outside_notice()
+                turn = entries[-1]["commit"]
+                if coder.outside_links:
+                    self.kept.setdefault("link_notices", {})[turn] = p.outside_notice()
+                if coder.kind == "question":
+                    self.kept.setdefault("question_turns", {})[turn] = True
 
         if coder and self.straight and not p["files"] and not p["outside_links"] and p["kind"] == "change":
             p.put(kind="talk")
@@ -1038,6 +1043,8 @@ class Terminal(ui.Interactive):
     def yours_kept(self, copies: Path | None) -> Iterator[None]:
         """/undo restores whole files. What you have changed in them during the request is put back afterwards."""
         for p in map(Past, reversed(self.talk.here)):
+            if p["kind"] == "question":
+                continue
             s = p.state()
             names = [*(s.get("theirs") or []), *(s.get("beside") or [])]
             if names and (m := p.marks(self.cwd)):
@@ -1063,10 +1070,20 @@ class Terminal(ui.Interactive):
             self.say(f"Your changes do not fit into the restored files: {', '.join(lost)}. The files from before /undo are in {copies}", "warn")
 
     def undo(self) -> None:
-        copies = self.copies()
+        self._wait_snapshot()
         if not self.snaps.disabled and (entries := self.snaps.entries()):
-            if notice := self.kept.get("link_notices", {}).get(entries[-1]["commit"]):
+            turn = entries[-1]["commit"]
+            if notice := self.kept.get("link_notices", {}).get(turn):
                 self.say(notice, "warn")
+            if turn in self.kept.get("question_turns", {}):
+                # A question has already restored its experiments. A whole-turn
+                # rewind could only take someone else's files along with it.
+                if self.snaps.overwritten and self.put_back():
+                    return
+                self.snaps.drop(turn)
+                self.say("Nothing to undo for this question. Files left alone. Use /undo again for the preceding turn.", "dim")
+                return
+        copies = self.copies()
         with self.yours_kept(copies):
             super().undo()
         if copies:

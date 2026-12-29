@@ -325,6 +325,35 @@ class Conversation(Interface):
         self.assertNotIn("What the user has added", said, "this is for the models")
         self.assertEqual(len(self.app.talk.past()), 1, "it is a part of the request and no second one")
 
+    def test_a_question_cannot_undo_a_later_save_or_an_earlier_change(self):
+        form = '{"wants":"answer", "one_look":"yes"}'
+        app = self.open(CHANGE, EDIT, "Edited.", form, {"bash": "echo trial > a.py"}, "Two", "Two.")
+        self.say("Please make x two in the file a.py")
+        said = self.say("What is the value of `x` in a.py and where is it set?")
+        self.assertIn("put-back", said)
+        self.assertEqual((self.project / "a.py").read_text(), "x = 2\n")
+        saved = self.project / "personal.txt"
+        saved.write_text("mine")
+        again = self.window(app.dir)
+        with mock.patch.object(again, "select", return_value=1) as choose:
+            self.assertIn("question", self.say("/undo", again))
+            choose.assert_not_called()
+            self.assertEqual((self.project / "a.py").read_text(), "x = 2\n")
+            self.assertEqual(saved.read_text(), "mine")
+            self.say("/undo", again)
+        self.assertEqual((self.project / "a.py").read_text(), "x = 1\n")
+        self.assertEqual(saved.read_text(), "mine")
+
+    def test_failure_after_an_experiment_mentions_recovery_not_undo(self):
+        form = '{"wants":"answer", "one_look":"yes"}'
+        app = self.open(form, EDIT, 404)
+        said = " ".join(self.say("What is the value of x in a.py?").split())
+        self.assertIn("put-back", said)
+        self.assertIn("go on", said)
+        self.assertNotIn("/undo", said)
+        self.assertEqual((self.project / "a.py").read_text(), "x = 1\n")
+        self.assertFalse(app.talk.past()[-1]["files"])
+
     def test_a_question_shows_one_part_and_keeps_the_rest(self):
         def answers(asked):
             text = json.dumps(asked["messages"])

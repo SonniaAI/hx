@@ -108,7 +108,9 @@ Ask before finishing if
 
 HX restores a protected file to its state just before the command. Edits you save between commands, including while HX waits for approval, are preserved.
 
-**Wait until a command finishes before editing a protected file.** HX cannot distinguish your save from the command's writes while it runs. If HX restores the file, it tells you where to find the copy in the request's `put-back` folder.
+For a codebase question, HX also puts back temporary project edits when the investigation ends, even after cancellation or a model error. It needs to see when the commands start and finish. If it cannot tell who made a change, it leaves the file alone and tells you. If a command has not stopped, check the project before you continue. In a conversation, `/undo` skips the question without changing files. In a script, `hx --undo` targets the last recorded change, which may be from an earlier request.
+
+**Wait until all commands finish before saving your own work.** HX cannot distinguish your save from the command's writes while it runs. If HX restores the file, it tells you where to find the copy in the request's `put-back` folder.
 
 Command rules check the commands HX can see, not everything inside a script. File checks do not cover Git-ignored files or work that continues in the background after the command ends. Some [model tools](models.md) cannot ask for approval in advance. Rules are not a sandbox.
 
