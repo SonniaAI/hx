@@ -222,7 +222,10 @@ def _worker() -> Any:
                 job.ran("bash", command, None if self.code is None else self.code == 0, round(time.time() - began, 1))
             if job.guard and self.code is not None:
                 note = "\n".join(x for x in (note, job.guard.after(command, self.code)) if x)
-            return result + (f"\n[{note}]" if note else "") + ("\n[The time is nearly up. Finish now.]" if left < 300 else "")
+            notes = [f"[{x}]" for x in (note, "The time is nearly up. Finish now." if left < 300 else "") if x]
+            body, _, end = result.rpartition("\n")
+            # the interface reads the last line as the exit status, so that has to stay the last one
+            return "\n".join(x for x in (body, *notes, end) if x) if notes and end.startswith(("[exit ", "[killed ")) else "\n".join((result, *notes))
 
     return Worker
 

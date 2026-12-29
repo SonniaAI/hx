@@ -98,6 +98,16 @@ class WithFreeHand(Case):
         self.assertEqual(self.model.asked[-1]["messages"][-1]["content"], "Go on.")
         self.assertIn("hx engine trace", (self.root / "request" / "work" / "session.txt").read_text())
 
+    def test_a_command_with_a_note_is_not_shown_as_failed(self):
+        from freehand.ui import bash_parts
+        e = self.engine({"bash": "echo fine"}, {"bash": "echo bad; exit 3"}, {"bash": "true"}, "done")
+        e.work(self.job(pause=lambda begins: "a note" if begins else "", left=lambda: 250.0))
+        results = [m["content"] for m in self.model.asked[-1]["messages"] if m["role"] == "tool"]
+        self.assertEqual([bash_parts(x)[1] for x in results], [True, False, True], results)
+        self.assertTrue(bash_parts(results[1])[2].startswith("exit 3"), results[1])
+        for x in results:
+            self.assertIn("[a note]\n[The time is nearly up. Finish now.]\n[exit ", x)
+
     def test_a_model_that_is_not_there(self):
         with self.assertRaises(Trouble):
             self.engine(404).work(self.job())
