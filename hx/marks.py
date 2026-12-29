@@ -27,6 +27,7 @@ class Marks:
     def __init__(self, folder: Path, home: Path) -> None:
         """home: where the copies lie"""
         self.folder, self.home, self.git = Path(folder), Path(home), Path(home) / "files.git"
+        self.unborn: list[bytes] = []  # repositories inside without a commit, at the last `git add`
 
     def _run(self, *arguments: str, seconds: int = 300, given: bytes = b"") -> bytes:
         argv = ["git", "-c", "safe.directory=*", "-c", "core.autocrlf=false", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.quotePath=false", f"--git-dir={self.git}", f"--work-tree={self.folder}", *arguments]
@@ -38,6 +39,8 @@ class Marks:
         except subprocess.TimeoutExpired:
             raise NoMark(f"git needed more than {seconds} seconds to look at this folder.") from None
         said = done.stderr.decode(errors="replace").strip()
+        if arguments[0] == "add":
+            self.unborn = re.findall(rb"^error: '(.+)/' does not have a commit checked out$", done.stderr, re.M)
         if done.returncode and not (arguments[0] == "add" and done.returncode == 1 and all(UNREADABLE.search(line) for line in said.splitlines())):
             raise NoMark(f"git: {said[-300:]}")
         return done.stdout
@@ -52,6 +55,7 @@ class Marks:
             (self.git / "info" / "exclude").write_text("\n".join(LEFTOVERS) + "\n", encoding="utf-8")
             (self.git / "info" / "attributes").write_text("* -text !filter !ident\n", encoding="utf-8")  # the bytes as they are, whatever .gitattributes says
         self._run("add", "-A", "--ignore-errors", ".")
+        self._look_inside()
         if not first:
             self._leave_out()
         name = self._run("write-tree").decode().strip()
@@ -61,6 +65,21 @@ class Marks:
             (self.git / "info" / "first").write_text(name, encoding="utf-8")
             (self.git / "info" / "unseen").write_bytes(self._run("ls-files", "-z", "--others", "--directory"))
         return name
+
+    def _look_inside(self) -> None:
+        """Of a submodule, or another repository inside the folder, git keeps only the name of its commit. With an entry below it in the index, git reads its files like all others."""
+        before: list[bytes] = []
+        while True:
+            links = [e.split(b"\t", 1)[1] for e in self._run("ls-files", "-s", "-z").split(b"\0") if e.startswith(b"160000 ")]
+            inside = sorted({*links, *self.unborn})
+            if not inside:
+                return
+            self._run("update-index", "-z", "--index-info", given=b"".join(b"0 " + b"0" * 40 + b"\t" + n + b"\0" for n in links))
+            if inside == before:  # it has no files
+                return
+            before, empty = inside, self._run("hash-object", "-w", "--stdin").strip()
+            self._run("update-index", "-z", "--index-info", given=b"".join(b"100644 " + empty + b"\t" + n + b"/.hx\0" for n in inside))
+            self._run("add", "-A", "--ignore-errors", ".")
 
     def _leave_out(self) -> None:
         """What was there at the start and could not be kept, for example an ignored file, is not new when the rules of git change: an undo would delete it."""

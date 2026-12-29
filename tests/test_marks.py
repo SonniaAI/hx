@@ -64,3 +64,23 @@ class Undo(Case):
             self.skipTest("root can read everything")
         self.assertEqual(self.there_and_back(lambda: [(self.project / "a.py").write_text("x = 2\n"), (self.project / "no").chmod(0o644), (self.project / "new").write_text("")]), ["a.py", "new"])
         self.assertEqual(((self.project / "a.py").read_text(), (self.project / "no").read_text(), (self.project / "new").exists()), ("x = 1\n", "1", False))
+
+    def test_changes_in_a_repository_inside_are_seen_and_undone(self):
+        for name in ("lib", "lib/deep", "unborn", "empty"):
+            (self.project / name).mkdir()
+            git(self.project / name, "init", "-q")
+        for name in ("lib", "lib/deep", "unborn"):
+            (self.project / name / "x").write_text("1")
+        for name in ("lib/deep", "lib"):
+            git(self.project / name, "add", "x")
+            git(self.project / name, "commit", "-qm", "x")
+        before = git(self.project / "lib", "status", "--short")
+
+        def change():
+            for name in ("lib", "lib/deep", "unborn"):
+                (self.project / name / "x").write_text("2")
+            (self.project / "lib" / "new").write_text("1")
+        self.assertEqual(sorted(self.there_and_back(change)), ["lib/deep/x", "lib/new", "lib/x", "unborn/x"])
+        self.assertEqual([(self.project / n / "x").read_text() for n in ("lib", "lib/deep", "unborn")], ["1", "1", "1"])
+        self.assertEqual(git(self.project / "lib", "status", "--short"), before)
+        self.assertEqual(self.there_and_back(lambda: None), [])
