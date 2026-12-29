@@ -6,7 +6,7 @@
 # To remove it: uv tool uninstall sonnia-hx. This keeps settings and history.
 set -eu
 
-spec="${HX_INSTALL_SPEC:-git+https://github.com/SonniaAI/hx}"
+spec="${HX_INSTALL_SPEC:-sonnia-hx}"
 
 for need in git bash; do
     if ! command -v "$need" >/dev/null 2>&1; then
