@@ -64,7 +64,14 @@ class Simple:
 
     words: list[str] = field(default_factory=list)
     files: list[str] = field(default_factory=list)
+    given: str = ""  # <<< text
     then: str = ""  # what stands behind it: && || | & ; or nothing
+
+
+def _escaped(m: re.Match) -> str:
+    # what \n, \x41 or \101 mean in $'...'
+    x = m[1]
+    return chr(int(x[1:], 16)) if x[0] == "x" and len(x) > 1 else chr(int(x, 8) % 256) if x[0] in "01234567" else {"n": "\n", "t": "\t", "r": "\r"}.get(x, x)
 
 
 def _closing(text: str, i: int) -> int:
@@ -92,19 +99,22 @@ def _closing(text: str, i: int) -> int:
 def split(text: str) -> tuple[list[Simple], list[tuple[str, Simple | None]]]:
     """the simple commands of a text, and the texts inside it that are commands again, with the shell that reads them, if it is one"""
     out, inner = [Simple()], []
-    word, has, target, documents, i = "", False, False, [], 0
+    word, has, target, documents, i = "", False, "", [], 0
 
     def end_word() -> None:
         nonlocal word, has, target
-        if has:
+        if has and target == "<<<":
+            out[-1].given = word
+        elif has:
             (out[-1].files if target else out[-1].words).append(word)
-            target = False
+        if has:
+            target = ""
         word, has = "", False
 
     def end_command(then: str = "") -> None:
         nonlocal target
         end_word()
-        target = False
+        target = ""
         if out[-1].words or out[-1].files:
             out[-1].then = then
             out.append(Simple())
@@ -117,6 +127,9 @@ def split(text: str) -> tuple[list[Simple], list[tuple[str, Simple | None]]]:
             if text[i + 1 : i + 2] != "\n":
                 word, has = word + text[i + 1 : i + 2], True
             i += 2
+        elif text.startswith("$'", i):
+            j = re.compile(r"(?:[^'\\]|\\.)*", re.S).match(text, i + 2).end()
+            word, has, i = word + re.sub(r"\\(x[0-9a-fA-F]{1,2}|[0-7]{1,3}|.)", _escaped, text[i + 2 : j], flags=re.S), True, j + 1
         elif c == "'":
             j = text.find("'", i + 1)
             j = len(text) if j < 0 else j
@@ -166,7 +179,7 @@ def split(text: str) -> tuple[list[Simple], list[tuple[str, Simple | None]]]:
                     documents.append((m[2], op == "<<-", out[-1]))
                     i += len(m[0])
             else:
-                target = True
+                target = op
         elif c == "\n":
             command = out[-1]
             end_command(";")
@@ -287,6 +300,7 @@ def read(command: str, folder: Path | str = ".", depth: int = 0, at: tuple[str, 
     """at: where it runs, if that is not the folder; several places if one cannot tell"""
     whole, base = Read(), Path(folder)
     simple, inner = split(command)
+    spoken = ""  # what echo has handed to the next command
     for s, sure in zip(simple, decide(simple)):
         r, words, texts = Read(), list(s.words), [t for t, shell in inner if shell is s]
         r.names += [n for f in s.files for a in at for n in _names(f, base, a)]
@@ -317,6 +331,11 @@ def read(command: str, folder: Path | str = ".", depth: int = 0, at: tuple[str, 
                 texts.append(words[next(i for i, w in enumerate(words) if re.fullmatch(r"-[a-z]*c", w)) + 1])
             elif program == "eval":
                 texts.append(" ".join(words[1:]))
+            elif program in SHELLS and all(w.startswith("-") for w in words[1:]):  # it reads what it is given
+                texts += [s.given] * bool(s.given) + [spoken] * bool(spoken)
+            elif program in ("su", "script") and (c := next((i for i, w in enumerate(words[:-1]) if re.fullmatch(r"-[a-z]*c|--command", w)), 0)):
+                texts.append(words[c + 1])
+            spoken = " ".join(w for w in words[1:] if not re.fullmatch("-[neE]+", w)).replace("\\n", "\n") if program in ("echo", "printf") and s.then == "|" else ""
             plain, options, skip, open_, named = [program], [], False, True, []
             for w in words[1:]:
                 if skip:

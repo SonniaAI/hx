@@ -110,6 +110,12 @@ class Shell(unittest.TestCase):
             line = f"bash -c {shlex.quote(line)}"
         self.runs(line, "git push --force")
 
+    def test_a_text_that_a_shell_is_given(self):
+        for command in ("bash <<< 'git push'", "echo 'git push' | sh", "echo git push | bash -s", "printf 'ls\\ngit push\\n' | sudo bash", "su -c 'git push'", "su bob -c 'git push'", "script -qc 'git push' /dev/null", "$'git' push", "git $'\\x70ush'"):
+            self.runs(command, "git push")
+        for command in ("echo 'git push' | cat", "cat <<< 'git push'", "echo 'git push' | bash run.sh", "echo 'git push'; bash"):
+            self.assertNotIn("git push", read(command).runs, command)
+
     def test_how_a_command_in_a_line_has_ended(self):
         known = ["t", "cd a && t", "t && b", "bash -c 't'", "set -euo pipefail; t | tail; b", "set -e; t; b", "set -e\nt\nb", "(cd a && t)", "(t) && b", "timeout 60 t", "t > log 2>&1 && b", "a | b && t", "t && a | b", "a; t && b", "a || b && t", "t\n", "t;", "a\nt", "bash <<E\nt\nE", "cat a | xargs t", "t &&\n b"]
         lost = ["t | tail", "t 2>&1 | tail -20", "t; b", "t || b", "a || t", "bash -c 't | tail'", "! t", "set -e; t | tail; b", "set -e; t && a; b", "t && a || b", "t &", "(t) | tail", "if t; then a; fi", "while true; do t; done", "echo $(t)", "echo `t`", "t > log; b", "bash <<E\nt\na || b\nE", "t | tee log"]
