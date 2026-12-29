@@ -270,7 +270,7 @@ def _names(word: str, folder: Path, at: str = "") -> list[str]:
             out, inside = [(flat[len(top.rstrip("/")) + 1 :] or ".") + slash], True
     if not os.path.isabs(flat):  # nobody has said where the folder is
         return [flat + slash]
-    if not inside and not own:
+    if not inside and (not own or base.startswith(flat.rstrip("/") + "/")):  # a folder above this one is .. for the rules, however it is written
         out.append(os.path.relpath(flat, base) + slash)
     if not inside or (home + "/").startswith(base.rstrip("/") + "/"):
         out.append("~" + flat[len(home) :] + slash if flat == home or flat.startswith(home + "/") else flat + slash * (flat != "/"))

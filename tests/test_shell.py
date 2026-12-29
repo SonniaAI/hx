@@ -42,7 +42,7 @@ class Shell(unittest.TestCase):
     def test_a_path_has_the_same_name_however_it_is_written(self):
         import os
         home = os.path.expanduser("~")
-        for command, name in {"cat src/../secrets/x": "secrets/x", "cat $PWD/secrets/x": "secrets/x", "cat ~/x/../.ssh/id": "~/.ssh/id", f"cat {home}//.ssh/id": "~/.ssh/id", "rm -r //": "/", "rm -r /../": "/", "rm -r ../.": "..", "rm -r src/../..": "..", "rm -r $HOME/x/..": "~",
+        for command, name in {"cat src/../secrets/x": "secrets/x", "cat $PWD/secrets/x": "secrets/x", "cat ~/x/../.ssh/id": "~/.ssh/id", f"cat {home}//.ssh/id": "~/.ssh/id", "rm -r //": "/", "rm -r /../": "/", "rm -r ../.": "..", "rm -r src/../..": "..", "rm -r $HOME/x/..": "~", "rm -r $PWD/..": "..", "rm -r /work": "..",
                               "rm -r ../../": "../../", "cat ../other/x": "/work/other/x", "cat ./a/": "a/", "rm -r ~/": "~/", "rm -r /*": "/*", 'rm -r "$PWD"': ".", "curl https://a.example//b/../c": "https://a.example//b/../c"}.items():
             self.assertIn(name, read(command, "/work/project").names, command)
         self.assertIn("rm -r /", read("rm -rf //", "/work/project").runs)
