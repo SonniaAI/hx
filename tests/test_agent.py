@@ -64,12 +64,14 @@ class Steps(Case):
         from hx.models import Claude, Spec
         program = self.root / "bin" / "claude"
         program.parent.mkdir()
-        program.write_text(f"#!{sys.executable}\nimport json, sys\nsys.stdin.read()\nprint(json.dumps(dict(type='result', subtype='success', is_error=True, result=\"There's an issue with the selected model (x). It may not exist or you may not have access to it.\", usage={{}})))\n")
+        program.write_text(f"#!{sys.executable}\nimport json, sys\nsys.stdin.read()\nprint(json.dumps(dict(type='result', subtype='success', is_error=True, result=\"There's an issue with the selected model (x). It may not exist or you may not have access to it. Run --model to pick a different model.\", usage={{}})))\n")
         program.chmod(0o755)
         with mock.patch.dict(os.environ, {"PATH": f"{program.parent}:{os.environ['PATH']}"}):
             engine = Claude(Spec("claude", "x"), self.project)
             self.assertIsNone(engine.ask("a", "b")[0])
         self.assertIn("fatal: Claude Code: There's an issue with the selected model", engine.trouble)
+        self.assertNotIn("--model", engine.trouble, "HX has no such option")
+        self.assertIn("hx setup", engine.trouble)
 
     def test_a_question_is_shared_and_changes_nothing(self):
         def part(job):
