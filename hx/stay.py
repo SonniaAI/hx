@@ -46,6 +46,40 @@ NO_FORM = "The form could not be read ({why}). Send it again: one JSON object in
 BLOCK = re.compile(r"```[ \t]*(?:hand-in|json)?[ \t]*\n(.*?)```", re.S)
 
 
+def confirms(output: str, expect: str) -> bool:
+    """Literal evidence, not a fragment of a word or a different number.
+
+    Match inside a log, keeping punctuation outside the claim (e.g. "OK!").
+    A decimal/group separator between digits belongs to the number. A full
+    stop after a number at the end of a sentence does not. Look past false
+    matches too: a later line may actually contain the requested value.
+    """
+    if not expect:
+        return False
+    left = r"(?<!\w)" if expect[0].isalnum() or expect[0] == "_" else ""
+    right = r"(?!\w)" if expect[-1].isalnum() or expect[-1] == "_" else ""
+    if expect[0].isdecimal():
+        left += r"(?<![.+−-])(?<!\d,)"
+    elif re.match(r"[.+−-]\d", expect):
+        left += r"(?<!\w)"  # .5 inside 1.5, or -3 inside 1e-3
+    if expect[-1].isdecimal():
+        right += r"(?![.,]\d)"
+    return re.search(left + re.escape(expect.lower()) + right, output.lower()) is not None
+
+
+def form_error(rows: Any, rest: Any) -> str:
+    if not isinstance(rows, list) or len(rows) > 15 or any(not isinstance(r, dict) or not isinstance(r.get("what"), str) or not r["what"].strip() for r in rows):
+        return "requirements must be a list of at most 15 entries, each with a nonempty text field 'what'"
+    for i, row in enumerate(rows, 1):
+        for field in ("command", "expect"):
+            value = row.get(field)
+            if value is not None and (not isinstance(value, str) or "\x00" in value):
+                return f"requirement {i}: '{field}' must be text without null characters"
+    if rest is not None and not isinstance(rest, str):
+        return "'left_open' must be text"
+    return ""
+
+
 def _number(x: Any) -> float | None:
     try:
         return float(x)
@@ -105,11 +139,13 @@ class Keeper:
     def hand_in(self, form: dict[str, Any]) -> str | None:
         began = time.time()
         rows = form.get("requirements", [])
-        if not isinstance(rows, list) or len(rows) > 15 or any(not isinstance(r, dict) or not isinstance(r.get("what"), str) or not r["what"].strip() for r in rows):
-            # Never silently trim an unmet last row or check only the well-formed part.
+        if issue := form_error(rows, form.get("left_open")):
+            # Never silently trim an unmet last row or execute part of a malformed form.
             self.bare += 1
-            return None if self.bare > 4 else NO_FORM.format(why="requirements must be a list of at most 15 entries, each with a nonempty text field 'what'")
-        rest = str(form.get("left_open") or "").strip()
+            return None if self.bare > 4 else NO_FORM.format(why=issue)
+        rest = (form.get("left_open") or "").strip()
+        if rest.lower().rstrip(".") in ("none", "nothing", "n/a"):
+            rest = ""
         facts: list[Fact] = [("round", len(self.log) + 1), ("idle_before", self.idle), ("fewest_open", self.least), ("most_shown", self.most)]
         shown = 0
         seen: list[tuple[str, int | None]] = []
@@ -118,7 +154,7 @@ class Keeper:
         for i, row in enumerate(rows, 1):
             says = row.get("state") if row.get("state") in ("met", "unproven", "unmet", "refused") else "unproven"
             facts += [("point", i), ("point.says", i, says)]
-            command, expect = str(row.get("command") or "").strip(), str(row.get("expect") or "").strip()
+            command, expect = (row.get("command") or "").strip(), (row.get("expect") or "").strip()
             output, code, check = "", None, None
             if command and says != "refused":
                 if command == previous:
@@ -131,10 +167,10 @@ class Keeper:
             checks.append(check)
             if code is not None:
                 facts += [("point.testable", i), ("point.exit", i, code)]
-                if expect and expect.lower() in output.lower():
+                if confirms(output, expect):
                     facts.append(("point.confirmed", i))
                     shown += says == "met" and code == 0
-            if isinstance(row.get("remark"), int) and 0 < row["remark"] <= len(self.remarks):
+            if type(row.get("remark")) is int and 0 < row["remark"] <= len(self.remarks):
                 facts.append(("point.answers", i, row["remark"]))
             seen.append((output, code))
             now, goal = _number(row.get("now")), _number(row.get("goal"))
@@ -143,7 +179,7 @@ class Keeper:
                     facts.append(("closer",))
                 self.best[goal] = min(self.best.get(goal, float("inf")), abs(now - goal))
         facts += [("remark", n) for n in range(1, len(self.remarks) + 1)]
-        if len(rest) > 3 and rest.lower().rstrip(".") not in ("none", "nothing", "n/a"):
+        if rest:
             facts.append(("form.incomplete", "form"))
         facts += [(name,) for name, true in (("time_short", self.left() < 900), ("reviewer", self.review is not None), ("reviewed", self.was_read), ("refusal", self.refused())) if true]
         a = decide("ending", facts)
@@ -171,6 +207,9 @@ class Keeper:
                 line += f" ({row['now']} of {row['goal']})"
             if why == "claimed" and code is not None:
                 line += f". It gave exit {code} and: {output.strip()[-200:]!r}, expected {str(row.get('expect'))[:80]!r}"
+                expect = (row.get("expect") or "").strip()
+                if code == 0 and expect and expect.lower() in output.lower():
+                    line += ". It matched only part of a word or number. Check the actual result, not a fragment."
             lines.append(line)
         lines += [f"- Remark {n}: {self.remarks[n - 1]}\n  ({WHY['owed']})" for n in owed]
         left = self.left()

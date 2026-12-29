@@ -25,6 +25,8 @@ classifiers = [
 
 [project.urls]
 Homepage = "https://hx.sonnia.ai"
+Documentation = "https://hx.sonnia.ai/docs/"
+Issues = "https://github.com/SonniaAI/hx/issues"
 Source = "https://github.com/SonniaAI/hx"
 
 [project.scripts]

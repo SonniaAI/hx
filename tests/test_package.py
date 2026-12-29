@@ -23,9 +23,14 @@ class Package(unittest.TestCase):
         self.assertIn("hx privacy", done.stdout)
 
     def test_links_in_the_docs(self):
-        for p in [HERE / "README.md", *(HERE / "docs").glob("*.md")]:
-            for target in re.findall(r"\]\((?!https?:|#|mailto:)([^)#]+)", p.read_text(encoding="utf-8")):
-                self.assertTrue((p.parent / target).exists(), f"{p.name}: {target}")
+        readme = HERE / "README.md"
+        for p in [readme, *(HERE / "docs").glob("*.md")]:
+            for target in re.findall(r"\]\(([^)#]+)", p.read_text(encoding="utf-8")):
+                if p == readme:  # The package description is also rendered outside the repository.
+                    self.assertTrue(target.startswith(("https://", "mailto:")), target)
+                target = target.removeprefix("https://github.com/SonniaAI/hx/blob/main/")
+                if not target.startswith(("https:", "http:", "mailto:")):
+                    self.assertTrue((p.parent / target).exists(), f"{p.name}: {target}")
 
 
 if __name__ == "__main__":

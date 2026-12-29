@@ -2,7 +2,7 @@
 
 **A coding agent for the terminal in which your model does the work and HX checks it against rules you can read.** HX runs on your machine with the models you already have access to: a ChatGPT plan, Claude Code, Antigravity, Muse Code, or your own API keys.
 
-[Website](https://hx.sonnia.ai) · [Rules](docs/rules.md) · [Gateway](docs/gateway.md) · [Models and sign-in](docs/models.md) · [Privacy](docs/privacy.md)
+[Website](https://hx.sonnia.ai) · [Rules](https://github.com/SonniaAI/hx/blob/main/docs/rules.md) · [Gateway](https://github.com/SonniaAI/hx/blob/main/docs/gateway.md) · [Models and sign-in](https://github.com/SonniaAI/hx/blob/main/docs/models.md) · [Privacy](https://github.com/SonniaAI/hx/blob/main/docs/privacy.md)
 
 > Preview. The models execute commands with your user's permissions and without a sandbox. The safety rules below prevent common mistakes, not a determined attacker. Run HX in a container or a virtual machine when you work on code that you do not trust.
 
@@ -46,7 +46,7 @@ On first launch you choose a working model and a strong reviewer, or select **No
 
 **Undo only restores project files.** If `config.ini` links to a file outside the project, `/undo` can restore the link, not the settings in that file. Back up the settings separately. HX warns you when it sees a change through a link named in a command. It can miss changes inside scripts or tools, so don’t rely on a warning.
 
-You can type while HX is working; the model reads the message before its next step. HX keeps edits you save between commands and while a request is stopped. [File rules](docs/rules.md) explain what happens if you save during a command. Short errands such as "run it again with -v" take a single model call and no review. HX condenses a long conversation when the context window is nearly full; `/compact` does it earlier.
+You can type while HX is working; the model reads the message before its next step. HX keeps edits you save between commands and while a request is stopped. [File rules](https://github.com/SonniaAI/hx/blob/main/docs/rules.md) explain what happens if you save during a command. Short errands such as "run it again with -v" take a single model call and no review. HX condenses a long conversation when the context window is nearly full; `/compact` does it earlier.
 
 ```bash
 hx "why does the import fail when the file is empty?"     # open a conversation with this request
@@ -62,7 +62,7 @@ hx help all                                               # complete command ref
 3. **One review by a strong model.** Rules decide which of the reviewer's findings count, and the small model resolves those. A short edit that the request spells out skips the review; a search then looks for the replaced names, lines and phrases elsewhere in the project, and the small model changes those places too or names them to you. In a small change, a finding that goes beyond your request is reported and not carried out. `/review` submits any change to the reviewer.
 4. **Rules on every command.** Force pushes and the deletion of your home folder are refused. Pushing, publishing, deploying, discarding uncommitted work and commits that you did not ask for require your confirmation.
 
-No model decides which step comes next, which finding counts or when a job is complete. These decisions are [rules](docs/rules.md): English sentences with a fixed grammar, which a parser compiles and HX evaluates deterministically.
+No model decides which step comes next, which finding counts or when a job is complete. These decisions are [rules](https://github.com/SonniaAI/hx/blob/main/docs/rules.md): English sentences with a fixed grammar, which a parser compiles and HX evaluates deterministically.
 
 ```
 ## Pushing
@@ -85,7 +85,7 @@ We compared the small model alone with the same model inside HX on held-out task
 
 These are our own measurements with the research version of HX. The small models were GPT-6.1 Terra, GPT-6.2 Sol (low) and Muse Ember 1.1, the reviewer was Claude Opus 5.6. The method and further results are on [hx.sonnia.ai](https://hx.sonnia.ai).
 
-`hx trial` runs the same comparison on your repository: the small model alone and HX reimplement past commits. The tests from those commits decide whether an attempt works, and a strong model that did not take part checks whether it is complete enough to merge. See [Trial](docs/trial.md).
+`hx trial` runs the same comparison on your repository: the small model alone and HX reimplement past commits. The tests from those commits decide whether an attempt works, and a strong model that did not take part checks whether it is complete enough to merge. See [Trial](https://github.com/SonniaAI/hx/blob/main/docs/trial.md).
 
 ## Rules for MCP tools
 
@@ -103,11 +103,11 @@ hx gateway tools        # the terms that rules can use for each tool
 hx gateway on
 ```
 
-See [Gateway](docs/gateway.md). Rules of your own require the Pro plan.
+See [Gateway](https://github.com/SonniaAI/hx/blob/main/docs/gateway.md). Rules of your own require the Pro plan.
 
 ## Accounts and plans
 
-The agent, the coding rules and the safety rules are free, run locally and need no account. An account at [hx.sonnia.ai](https://hx.sonnia.ai) adds an optional activity overview across your machines. The Pro plan adds your own rules (`hx rules add "never touch old migrations"`), rules proposed from the outcome of earlier changes, enforcement in CI (`hx check`) and enforcement in front of [MCP tools](docs/gateway.md). Rules and audit records for an organisation are part of the Enterprise plan, for which trace sharing is off.
+The agent, the coding rules and the safety rules are free, run locally and need no account. An account at [hx.sonnia.ai](https://hx.sonnia.ai) adds an optional activity overview across your machines. The Pro plan adds your own rules (`hx rules add "never touch old migrations"`), rules proposed from the outcome of earlier changes, enforcement in CI (`hx check`) and enforcement in front of [MCP tools](https://github.com/SonniaAI/hx/blob/main/docs/gateway.md). Rules and audit records for an organisation are part of the Enterprise plan, for which trace sharing is off.
 
 ## Development
 

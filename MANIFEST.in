@@ -1,0 +1,3 @@
+include install.sh
+include docs/*.md
+include tests/base.py tests/shop_server.py tests/shop_rules.json

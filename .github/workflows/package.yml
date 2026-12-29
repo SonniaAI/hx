@@ -1,0 +1,38 @@
+name: Check Python distributions
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  distributions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Build a source archive and a wheel from that archive
+        run: |
+          python -m pip install --quiet build twine
+          python -m build
+          python -m twine check --strict dist/*
+      - name: Check files and try both installation paths outside the checkout
+        run: |
+          set -euo pipefail
+          python .github/check_dist.py
+          for artifact in "$PWD"/dist/*.whl "$PWD"/dist/*.tar.gz; do
+            envdir=$(mktemp -d)
+            python -m venv "$envdir"
+            (
+              cd "$envdir"
+              bin/python -m pip install --quiet "$artifact"
+              bin/python -m pip check
+              bin/hx --version
+              bin/sonnia-hx --version
+              bin/hx rules | grep 'Never run'
+            )
+          done

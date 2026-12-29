@@ -15,7 +15,7 @@ Say in a few sentences for the user what you did and where the result is. Below 
 - what: the requirement in a few words, with its numbers.
 - state: "met" (a command shows it), "unproven" (you believe it, nothing shows it), "unmet" (it does not hold yet) or "refused" (it needs a command that a rule or the user has refused; that is final, so hand in at once and do not prove the refusal).
 - command: a command that shows it on the files as they are, within two minutes. It only looks and changes nothing that is handed in. Empty if there is none.
-- expect: a short text that stands in the command's output only if the requirement is met.
+- expect: a short literal string from the command's output that appears only when this requirement is met. Use complete words and numbers, including any sign and decimals. Match the unit if it matters. Prefer a check that exits nonzero on failure and reports a distinct success message. Never just print the expected answer.
 - remark: only after somebody else has read the work: the number of his remark that this entry takes up.
 - now and goal: for a requirement with a measure, the value reached and the value that is needed, as numbers.
 - left_open: what is not done, not known or only assumed, in one or two sentences. Empty if there is nothing.
