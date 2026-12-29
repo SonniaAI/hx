@@ -219,6 +219,7 @@ class Terminal(ui.Interactive):
         self.reviewer: Engine | None = None
         self.block, self.now, self.form = False, "", None
         self.asking_lock, self.later, self.speakers = threading.Lock(), [], set()
+        self.alone = False  # in a step in which no model writes to the screen
         self.kept: dict[str, Any] = {}
         self.offered: set[str] = set()  # rules that were offered in this conversation
         self.said_first = ""  # one line in the banner: the selected models, or why this is a new conversation
@@ -513,6 +514,7 @@ class Terminal(ui.Interactive):
         self.flush()
         assert self.coder is not None
         step, rule = steps[0][0], self.coder.rule_of(steps[0])[0]
+        self.alone = step in ("classify", "join", "review")
         who = self.reviewer.name if self.reviewer else ""
         line, self.now = {
             "classify": ("", "Reading the request"),
@@ -537,7 +539,7 @@ class Terminal(ui.Interactive):
             line = "The small model resolves the findings"
         line = re.sub(r"\b0 remarks, 0 of them count$", "No remarks", re.sub(r"\b1 remarks, 1 of them count$", "1 remark, and it counts", re.sub(r"\b1 remarks, 0 of them count$", "1 finding, not accepted", line)))
         line = line.replace(", 0 of them count", ", none of them counts").replace(", 1 of them count", ", 1 of them counts")
-        if threading.current_thread() in self.speakers:
+        if self.alone or threading.current_thread() in self.speakers:
             self.renderer.notice(line.strip(), "warn" if line.startswith(("refused", "The ")) else "dim")
         else:
             self.later.append(line)

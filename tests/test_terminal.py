@@ -253,7 +253,22 @@ class Conversation(Interface):
         third.replay()
         self.assertEqual(third.c.file.getvalue().count("Interrupted"), 1)
 
-    def test_a_model_that_breaks_off_is_said(self):
+    def test_a_connection_that_fails_is_said_at_once(self):
+        """while the request is read or reviewed nobody else writes, so there is nothing to wait for"""
+        app, seen = self.open(CHANGE, EDIT, "Made it two."), []
+        real = app.announce
+
+        def announce(steps, kind):
+            real(steps, kind)
+            t = threading.Thread(target=lambda: app.told(f"refused at {steps[0][0]}. Trying again in 5 s."))
+            t.start()
+            t.join()
+            seen.append((steps[0][0], f"refused at {steps[0][0]}" in app.c.file.getvalue()))
+        app.announce = announce
+        self.say("Please make x two in the file a.py")
+        self.assertEqual(dict(seen).get("classify"), True, seen)
+        self.assertEqual(dict(seen).get("work"), False, seen)
+
         self.open(404)
         self.assertIn("Enter “go on” to continue", self.say("Hello"))
 
