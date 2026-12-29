@@ -104,18 +104,32 @@ class Keeper:
 
     def hand_in(self, form: dict[str, Any]) -> str | None:
         began = time.time()
-        rows = [r for r in form.get("requirements") or [] if isinstance(r, dict) and str(r.get("what", "")).strip()][:15]
+        rows = form.get("requirements", [])
+        if not isinstance(rows, list) or len(rows) > 15 or any(not isinstance(r, dict) or not isinstance(r.get("what"), str) or not r["what"].strip() for r in rows):
+            # Never silently trim an unmet last row or check only the well-formed part.
+            self.bare += 1
+            return None if self.bare > 4 else NO_FORM.format(why="requirements must be a list of at most 15 entries, each with a nonempty text field 'what'")
         rest = str(form.get("left_open") or "").strip()
         facts: list[Fact] = [("round", len(self.log) + 1), ("idle_before", self.idle), ("fewest_open", self.least), ("most_shown", self.most)]
         shown = 0
         seen: list[tuple[str, int | None]] = []
+        checks: list[int | None] = []  # row that actually ran the command, or None if it was not run
+        previous = ""
         for i, row in enumerate(rows, 1):
             says = row.get("state") if row.get("state") in ("met", "unproven", "unmet", "refused") else "unproven"
             facts += [("point", i), ("point.says", i, says)]
             command, expect = str(row.get("command") or "").strip(), str(row.get("expect") or "").strip()
-            output, code = "", None
-            if command and says != "refused" and time.time() - began < 900:
-                output, code = self.shell(command, 150)
+            output, code, check = "", None, None
+            if command and says != "refused":
+                if command == previous:
+                    output, code = seen[-1]
+                    check = checks[-1]
+                elif time.time() - began < 900:
+                    output, code = self.shell(command, 150)
+                    check = i
+            previous = command if check else ""
+            checks.append(check)
+            if code is not None:
                 facts += [("point.testable", i), ("point.exit", i, code)]
                 if expect and expect.lower() in output.lower():
                     facts.append(("point.confirmed", i))
@@ -136,7 +150,7 @@ class Keeper:
         points, owed, whole = dict(a.all("point.open")), [n for n, in a.all("remark.open")], [why for _, why in a.all("form.open")]
         self.idle, self.least, self.most = a.one("idle_rounds", 0), min(self.least, len(points) + len(owed) + bool(whole)), max(self.most, shown)
         self.accepted = a.has("accept")
-        self.log.append({"form": rows, "left_open": rest, "ran": [(c, o[-300:]) for o, c in seen], "open": [[i, why] for i, why in (points | {i: "refused" for i, in a.all("point.barred")}).items()] + [["remark", n] for n in owed] + [["form", w] for w in whole],
+        self.log.append({"form": rows, "left_open": rest, "checks": checks, "ran": [(c, o[-300:]) for o, c in seen], "open": [[i, why] for i, why in (points | {i: "refused" for i, in a.all("point.barred")}).items()] + [["remark", n] for n in owed] + [["form", w] for w in whole],
                          "accept": self.accepted, "review": a.has("review"), "say": a.one("tell"), "rounds": self.idle, "s": round(time.time() - began)})
         if a.has("think_harder") and self.harder:
             self.harder()
@@ -178,5 +192,7 @@ class Keeper:
         last, out = self.log[-1], []
         open_ = {i: why for i, why in last["open"] if isinstance(i, int)}
         for i, row in enumerate(last["form"], 1):
-            out.append(f"- [{' ' if i in open_ else 'x'}] {row['what']}" + (f" ({WHY[open_[i]]})" if i in open_ else f"  `{' '.join(str(row.get('command')).split())[:120]}`"))
+            check = last["checks"][i-1]
+            shared = f" (same check as {check})" if check and check != i else ""
+            out.append(f"- [{' ' if i in open_ else 'x'}] {row['what']}" + (f" ({WHY[open_[i]]})" if i in open_ else f"  `{' '.join(str(row.get('command')).split())[:120]}`") + shared)
         return "\n".join(out + ([f"Left open: {last['left_open']}"] if last["left_open"] else []))

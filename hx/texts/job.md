@@ -22,4 +22,4 @@ Say in a few sentences for the user what you did and where the result is. Below 
 
 Notes and test files of your own go to a temporary folder, and you remove them before you hand in.
 
-Your commands are then run again, on the files as they are. You hear what is still open, or the task is over.
+HX runs your verification commands itself on the current files. If a check is slow and you know what a successful run should print, put it in the form instead of running it just before handing in. When one command can show several requirements, put those rows together with the same command and a separate expected text for each. HX runs that command once for the group and checks each expectation. You hear what is still open, or the task is over.

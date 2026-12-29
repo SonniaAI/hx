@@ -160,3 +160,9 @@ Rules can also refer to tools that agents call through `hx gateway`, including t
 A command rule evaluates the command line. It does not see what a script does internally, nor a command that is assembled while it runs. File rules are the more reliable choice, because a forbidden change is reverted whatever caused it. Files that Git ignores are not watched.
 
 HX runs on your machine with your user's permissions, and anybody who works on that machine can disable it. Enforce rules that must hold for a whole team in CI as well: `hx check` evaluates the file rules against the changes of a branch.
+
+## When a command verifies a job
+
+HX asks the working model for a list of requirements, checks and expected outputs. A single run of `pytest -q`, for example, can show both “12 passed” and “1 skipped”. When consecutive entries use the same command, HX runs it once and evaluates each expected output separately. The checklist names the shared check. A different command or a new submission starts a fresh check. A command the model ran earlier during its work is not reused as independent proof.
+
+A refused command, a nonzero exit, a missing expected string or a check whose edits HX had to undo cannot establish success. If the list is malformed or longer than 15 entries, HX asks for a corrected list rather than accepting just part of it. An exit code and matching text establish only what the command actually tested; they cannot prove that the list covered everything you intended.

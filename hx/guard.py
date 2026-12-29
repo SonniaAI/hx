@@ -194,19 +194,25 @@ class Guard:
 
     def after(self, command: str, code: int | None, key: str = "") -> str:
         """what the agent hears after a command, for example that a file was put back. code: how it ended; None if that is not known yet, then settle() says so later"""
+        return self.checked(command, code, key)[0]
+
+    def checked(self, command: str, code: int | None, key: str = "") -> tuple[str, bool]:
+        """Message to the worker and whether the files it checked survived the guard."""
         with self._state() as s:
             got = read(command, self.folder, at=(self.at,)) if self.facts & {"run", "passed"} else Read()
             s["did"] = list(dict.fromkeys([*s["did"], *got.runs]))[-3000:]
             tree = s["tree"]
-            told = self._files(s)
-            if s.get("pending_check"):
-                return told
+            told, intact = self._files(s)
+            if not intact:
+                # Even exit 0 cannot prove a check on files that had to be reverted.
+                s["passed"] = []
+                return told, False
             passed = got.sure if s["tree"] == tree else got.last  # what ran before files were changed says nothing about them
             if code is None:
                 s["unsure"] = [*s.get("unsure", []), [key, passed, got.runs, s["tree"]]][-50:]
-                return told
+                return told, True
             self._ended(s, passed if not code else [], got.runs if not code else [])
-            return told
+            return told, True
 
     def settle(self, codes: Callable[[set[str]], dict[str, int]]) -> None:
         """how commands have ended of which that was not known. codes: key -> exit code, for those that are known by now"""
@@ -222,9 +228,9 @@ class Guard:
         s["passed"] = list(dict.fromkeys([*s["passed"], *passed]))[-3000:]
         s["hidden"] = [x for x in dict.fromkeys([*s.get("hidden", []), *runs]) if x not in s["passed"]][-1000:]
 
-    def _files(self, s: dict[str, Any]) -> str:
+    def _files(self, s: dict[str, Any]) -> tuple[str, bool]:
         if not self.watch_files:
-            return ""
+            return "", True
         s["active"] = max(0, s.get("active", 0) - 1)
         try:
             now = self.marks.take()
@@ -233,7 +239,7 @@ class Guard:
             s["passed"] = []
             s["pending_check"] = True
             self.tell(f"The changed files could not be checked: {exc}")
-            return "HX could not check the files this time. Stop and tell the user."
+            return "HX could not check the files this time. Stop and tell the user.", False
         s.pop("pending_check", None)
         told, back = [], []
         for sort, name in changes:
@@ -251,7 +257,7 @@ class Guard:
         if kept:
             s["changed"], s["passed"] = list(dict.fromkeys([*s["changed"], *kept]))[-5000:], []
         s["tree"] = now
-        return "\n".join(told)
+        return "\n".join(told), not back
 
     def file(self, s: dict[str, Any], name: str, *, new: bool = False, deleted: bool = False) -> tuple[str, list[str]]:
         if "edit" not in self.about:
@@ -308,7 +314,7 @@ class Guard:
     def whole_run(self) -> str:
         """checks the files that a whole run has left behind"""
         with self._state() as s:
-            return self._files(s)
+            return self._files(s)[0]
 
     def decisions(self) -> list[dict[str, Any]]:
         try:

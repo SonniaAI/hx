@@ -59,7 +59,11 @@ class Outcome:
         if n:
             why = "" if not barred else ", refused by a rule or by you" if barred == n else f", {barred} of them refused by a rule or by you"
             return f"The job is not finished: {n} of {of} requirement{'' if of == 1 else 's'} {'is' if n == 1 else 'are'} not proven{why}."
-        return "The job is not finished: see what was left open." if hand["open"] else ""
+        if hand["open"]:
+            return "The job is not finished: see what was left open."
+        if last.get("accepted") is False:
+            return "The job is not finished: the last check was not accepted."
+        return ""
 
 
 def together(jobs: list[Callable[[], Any]]) -> list[Any]:
@@ -488,13 +492,17 @@ class Coder:
         finally:
             ended = time.time()
             try:
-                told = self.guard.after(command, code) if self.guard else ""
+                told, intact = self.guard.checked(command, code) if self.guard else ("", True)
             finally:
                 if self.exact:
                     self._pause(False)
                 with self.lock:
                     self.calls.append((began, ended, command))
-        return f"{output}\n{told}" if told else output, code
+        if not intact:
+            return f"This result cannot be used. {told}", 126
+        if told:
+            self.tell(told)  # a reminder is not part of the command's output
+        return output, code
 
     def _refused(self) -> list[str]:
         """the commands that a rule or you have refused"""
