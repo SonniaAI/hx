@@ -24,11 +24,11 @@ class Marks:
         """home: where the copies lie"""
         self.folder, self.home, self.git = Path(folder), Path(home), Path(home) / "files.git"
 
-    def _run(self, *arguments: str, seconds: int = 300) -> bytes:
+    def _run(self, *arguments: str, seconds: int = 300, given: bytes = b"") -> bytes:
         argv = ["git", "-c", "safe.directory=*", "-c", "core.autocrlf=false", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.quotePath=false", f"--git-dir={self.git}", f"--work-tree={self.folder}", *arguments]
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         try:
-            done = subprocess.run(argv, cwd=self.folder, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=seconds)
+            done = subprocess.run(argv, cwd=self.folder, env=env, input=given, capture_output=True, timeout=seconds)
         except FileNotFoundError:
             raise NoMark("HX needs git to keep the files as they were.") from None
         except subprocess.TimeoutExpired:
@@ -39,16 +39,33 @@ class Marks:
 
     def take(self) -> str:
         """keeps the files as they are now and returns a name for this state"""
-        if not self.git.is_dir():
+        first = not self.git.is_dir()
+        if first:
             self.git.parent.mkdir(parents=True, exist_ok=True)
             self._run("init", "-q", "--template=")
             (self.git / "info").mkdir(exist_ok=True)
             (self.git / "info" / "exclude").write_text("\n".join(LEFTOVERS) + "\n", encoding="utf-8")
         self._run("add", "-A", "--ignore-errors", ".")
+        if not first:
+            self._leave_out()
         name = self._run("write-tree").decode().strip()
         if not re.fullmatch(r"[0-9a-f]{40,64}", name):
             raise NoMark("git gave no name for this state.")
+        if first:
+            (self.git / "info" / "first").write_text(name, encoding="utf-8")
+            (self.git / "info" / "unseen").write_bytes(self._run("ls-files", "-z", "--others", "--directory"))
         return name
+
+    def _leave_out(self) -> None:
+        """What was there at the start and could not be kept, for example an ignored file, is not new when the rules of git change: an undo would delete it."""
+        try:
+            first, unseen = (self.git / "info" / "first").read_text(encoding="utf-8"), set((self.git / "info" / "unseen").read_bytes().split(b"\0")) - {b""}
+        except OSError:  # kept by an earlier version
+            return
+        new = self._run("diff", "--cached", "--name-only", "--no-renames", "--diff-filter=A", "-z", first).split(b"\0")[:-1] if unseen else []
+        known = [n for n in new if n in unseen or any(n[:i + 1] in unseen for i, c in enumerate(n) if c == 47)]
+        if known:
+            self._run("update-index", "-z", "--force-remove", "--stdin", given=b"\0".join(known) + b"\0")
 
     def changed(self, before: str, after: str) -> list[tuple[str, str]]:
         """[("A" new, "D" deleted or "M" changed, path)]"""
