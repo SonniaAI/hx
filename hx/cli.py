@@ -316,12 +316,16 @@ def may_share() -> None:
     """The question that the interface asks at its first start, for those who begin with `hx -p`. Without an answer nothing is shared, and the next time asks again"""
     tell(f"{traces.TITLE}\n{traces.TEXT.replace('/privacy', '`hx privacy`')}")
     while True:
-        print("Allow? [y/n, Enter to skip] ", end="", file=sys.stderr, flush=True)
+        print("Allow? [Y/n] Enter to allow, s to skip: ", end="", file=sys.stderr, flush=True)
         answer = sys.stdin.readline()
-        if not answer.strip():
+        word = answer.strip().lower()
+        if answer in ("\n", "\r\n") or word in ("y", "yes"):
+            traces.accept(True)
             return
-        if (word := answer.strip().lower()) in ("y", "yes", "n", "no"):
-            traces.accept(word in ("y", "yes"))
+        if word in ("n", "no"):
+            traces.accept(False)
+            return
+        if not word or word in ("s", "skip", "\x1b"):  # includes EOF, not a press of Enter
             return
 
 

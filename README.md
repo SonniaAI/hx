@@ -1,6 +1,6 @@
 # HX
 
-**A coding agent for the terminal in which a small model does the work and compiled rules make the control decisions.** HX runs on your machine with the models you already have access to: a ChatGPT plan, Claude Code, Antigravity, Muse Code, or your own API keys.
+**A coding agent for the terminal in which your model does the work and HX checks it against rules you can read.** HX runs on your machine with the models you already have access to: a ChatGPT plan, Claude Code, Antigravity, Muse Code, or your own API keys.
 
 [Website](https://hx.sonnia.ai) · [Rules](docs/rules.md) · [Gateway](docs/gateway.md) · [Models and sign-in](docs/models.md) · [Privacy](docs/privacy.md)
 
@@ -29,7 +29,7 @@ cd your/project
 hx
 ```
 
-On first launch you choose a working model and a strong reviewer, or select **No reviewer**. Each uses your own subscription or API key. HX remembers your choices. Change them with `/model` and `/reviewer`. Then describe what you need: a question about the codebase, a change, or a job whose result can be verified by a command.
+On first launch you choose a working model and a strong reviewer, or select **No reviewer**. Each uses your own subscription or API key. HX remembers your choices. Change them with `/model` and `/reviewer`. Then describe what you need: a question about the codebase, a change, a single operation or a job whose result can be verified by a command.
 
 | Command in a conversation | Effect |
 |---|---|
@@ -105,7 +105,7 @@ See [Gateway](docs/gateway.md). Rules of your own require the Pro plan.
 
 ## Accounts and plans
 
-The agent, the coding rules and the safety rules are free, run locally and need no account. An account at [hx.sonnia.ai](https://hx.sonnia.ai) adds an overview of the requests on all your machines. The Pro plan adds your own rules (`hx rules add "never touch old migrations"`), rules proposed from the outcome of earlier changes, enforcement in CI (`hx check`) and enforcement in front of [MCP tools](docs/gateway.md). Rules and audit records for an organisation are part of the Enterprise plan, for which trace sharing is off.
+The agent, the coding rules and the safety rules are free, run locally and need no account. An account at [hx.sonnia.ai](https://hx.sonnia.ai) adds an optional activity overview across your machines. The Pro plan adds your own rules (`hx rules add "never touch old migrations"`), rules proposed from the outcome of earlier changes, enforcement in CI (`hx check`) and enforcement in front of [MCP tools](docs/gateway.md). Rules and audit records for an organisation are part of the Enterprise plan, for which trace sharing is off.
 
 ## Development
 

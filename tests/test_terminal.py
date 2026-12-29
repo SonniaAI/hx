@@ -712,7 +712,7 @@ class CommandLine(Interface):
             with mock.patch.dict(os.environ, {"CI": ""}), mock.patch("freehand.cli.startup_select", side_effect=[choice]) as pick, mock.patch.object(terminal.Terminal, "run", lambda app: 0):
                 terminal.start(self.project)
             self.assertEqual((pick.call_args.args[0], [name for name, _ in pick.call_args.args[1]]), (terminal.traces.TITLE, ["Allow", "Don't allow"]))
-            self.assertEqual(pick.call_args.kwargs["initial"], 1)  # Enter does not opt in
+            self.assertEqual(pick.call_args.kwargs["initial"], 0)  # Allow is highlighted; Esc still skips
             self.assertEqual(terminal.traces.settings().get("sharing"), shared)
 
     def test_no_sign_in_does_not_select_an_account(self):

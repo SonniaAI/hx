@@ -1,32 +1,24 @@
-# Gateway: rules for MCP tools
+# Rules for MCP tools
 
-Coding agents act through commands and files. Other agents issue refunds, send e-mail or modify records, usually through tools that speak MCP, the Model Context Protocol. `hx gateway` is an MCP proxy between an agent and the servers that provide such tools:
+Use `hx gateway` to check actions such as issuing a refund or sending an email before an agent calls a connected tool. The gateway works with tools that use the Model Context Protocol (MCP).
 
-```
-agent  <->  hx gateway  <->  your MCP servers
-```
+The free gateway logs calls. Enforcing your own rules requires Pro. Rules protect only calls that go through the gateway. Remove direct access to the same tools if you need to require approval.
 
-The gateway evaluates your rules on every call before it forwards the call, asks you where a rule requires it, and logs every decision. A call that a rule forbids never reaches the server.
+## Connect a tool
 
-The guarantee covers only calls that pass through the gateway. An agent that also has a shell and the credentials of the service can bypass it.
+1. Run `hx login` to connect your HX account.
+2. Add your server. Replace the example address and name with your own. Pass the **name** of the environment variable that holds the token, never the token itself.
 
-## Setup
-
-```bash
-hx login                                             # your own rules require the Pro plan
-hx gateway add shop --env SHOP_TOKEN -- npx shop-mcp # a server started on your machine
-hx gateway add crm https://crm.example.com/mcp --bearer CRM_TOKEN
-hx gateway tools                                     # every tool with the terms that rules can use
-hx rules edit                                        # write the rules
-hx gateway check                                     # validate the rules against the schemas of these tools
-hx gateway on                                        # register the gateway in Claude Code, Codex and Antigravity
+```sh
+hx gateway add shop https://shop.example.com/mcp --bearer SHOP_TOKEN
+hx gateway tools
 ```
 
-`--env`, `--bearer` and `--header X-Api-Key=NAME` take the name of an environment variable, never its value. HX stores no secrets in its files.
+For a local server, use `hx gateway add shop --env SHOP_TOKEN --` followed by the command that starts your server. `hx gateway tools` lists available tools and the words you can use in a rule.
 
-`hx gateway on` adds one server to the settings of each agent and preserves the rest of the file. If an agent can also reach tools without the gateway, HX reports it. Any other MCP client can start `hx gateway serve` as a server.
+## Set a refund limit
 
-## Rules about tools
+Run `hx rules edit`. If the shop has a `refund_order` tool with an `amount` field, you could use:
 
 ```rules
 Never call `refund_order`
@@ -35,7 +27,37 @@ Never call `refund_order`
 
 Ask before calling `refund_order`
   if the amount is more than 100.
+```
 
+A refund of 80 can proceed. A refund of 150 needs your approval. HX refuses 600 or a request without an amount. Check whether your tool uses whole currency units or cents before choosing limits.
+
+## Check and enable the rules
+
+```sh
+hx gateway check
+hx gateway on
+```
+
+HX registers the gateway in Claude Code, Codex and Antigravity. Other MCP clients can start `hx gateway serve`. If HX reports a direct connection to the same server, check the agent's settings before relying on the rules.
+
+## Approve a request
+
+Answer in your agent if it can ask you. Otherwise run `hx gateway waiting` in a terminal and check the pending call. Use its number in **one** of these commands:
+
+- `hx gateway allow 3` permits one matching call within 24 hours.
+- `hx gateway refuse 3` declines the request.
+
+## If a call stops
+
+- **Missing information:** a rule can only check arguments the tool receives. Include an explicit condition for missing values, as in the refund example.
+- **A tool changed:** run `hx gateway tools`, update the rule, then run `hx gateway check` again. HX can refuse calls it cannot check or log.
+- **Unknown outcome:** check the result with the service before trying again. HX does not repeat a call automatically, as it may already have taken effect.
+
+## More examples
+
+Use these separately if your tools offer the matching actions. The first checks for a previous lookup in this session, not whether the order IDs match.
+
+```rules
 Never call `refund_order`
   unless `get_order` has been called.
 
@@ -48,61 +70,6 @@ When calling `close_order`,
   remember that closed orders cannot be opened again.
 ```
 
-The terms are derived from the input schema of each tool: the argument `order_id` becomes "the order id". `hx gateway tools` lists them with an example for every tool.
+## Privacy
 
-| Type in the schema | Conditions in a rule |
-|---|---|
-| string | the order id is `A-7`; begins with, ends with, contains `x`. Comparisons are case-insensitive |
-| number | the amount is more than 500, at least 20.50, between 10 and 20. Two decimal places are supported |
-| enum | the reason is damaged or late |
-| boolean | notify customer is true |
-| array | the recipient is ..., evaluated for each element; the number of recipients is more than 10 |
-| object `customer` with the property `country` | the customer country is `US` |
-
-Further conditions: `get_order` has been called (earlier in this session and without an error), the tool only reads, the tool can destroy something. The last two are annotations that the server declares for its own tools, so rely on them only if you trust the server.
-
-**Arrays.** Rules are evaluated for every element. One forbidden recipient among three is sufficient to refuse the call, and an exception for one element does not extend to the others. If a rule compares a string with an e-mail address or a domain, as in "ends with `@example.com`", every address in the string is evaluated as well: `eve@example.org, ann@example.com` is refused.
-
-**Omitted arguments.** If the agent omits an optional argument, a condition about it is false and the rule does not apply. `hx gateway check` warns about such rules and suggests the addition "or no amount is given".
-
-## Confirmations
-
-If the MCP client supports elicitation, it shows the question. Otherwise the gateway refuses the call and assigns it a number:
-
-```bash
-hx gateway waiting      # calls that await a decision
-hx gateway allow 3      # only at a terminal, so that an agent cannot approve its own call
-hx gateway refuse 3
-```
-
-An approval is valid for one call with identical arguments within 24 hours. Any other call requires a new decision.
-
-## Failure behaviour
-
-The gateway fails closed. It refuses a call and reports the reason if
-
-- an argument is not part of the tool's schema or has the wrong type,
-- a rule compares a number with more than two decimal places,
-- the schema of a tool has changed and the rules have not been compiled against it yet,
-- a rule refers to a tool or an argument that no longer exists; until you correct the rule, only read-only tools are forwarded,
-- the rules cannot be loaded or the decision cannot be logged.
-
-If a server terminates during a call, the agent is told that the outcome is unknown. HX does not retry the call, because it may already have taken effect.
-
-Without an account there are no rules for tools; the gateway then forwards and logs every call.
-
-## Several servers
-
-A tool keeps its name if the name is unique across all servers. Otherwise it is exposed as `SERVER__TOOL`, for example `shop__search`.
-
-## Logging and privacy
-
-Every decision is appended to `~/.hx/guard/gateway-*/decisions.jsonl` together with the arguments of the call. This file stays on your machine. Your account receives the names of servers, tools and arguments and their types, because the server needs them to compile your rules. It does not receive tool descriptions, argument values or results. Calls through the gateway produce no traces.
-
-## Limits
-
-- The gateway forwards tools only, not resources or prompts.
-- A rule sees the call, not the records behind it. "If the order is older than 30 days" can be expressed only if the age is an argument.
-- Two arguments cannot be compared with each other.
-- An argument without a declared type cannot be used in a rule. `hx gateway tools` lists such arguments.
-- "Has been called" is tracked per session and disregards the arguments of the earlier call.
+The decision log in `~/.hx/guard/gateway-*/decisions.jsonl` includes the arguments of each call. Keep it private. Your HX account receives server, tool and argument names and types for rule checks, not argument values or results. Gateway calls do not create shared request traces. [Privacy](privacy.md)

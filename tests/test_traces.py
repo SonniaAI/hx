@@ -114,12 +114,14 @@ class Content(Traces):
         self.assertTrue(all(set(s) == {"step", "seconds", "dollars", "tokens"} and set(s["tokens"]) == {"in", "cached", "out"} for s in t["steps"]))
         self.assertEqual(t["steps"][1]["tokens"]["in"], 1000)
         self.assertTrue(any("printf" in c["input"] and c["step"] == "work" for c in t["calls"]), t["calls"])
-        page = (Path(__file__).resolve().parent.parent / "docs" / "privacy.md").read_text(encoding="utf-8")
-        example = json.loads(page.split("```json\n", 1)[1].split("```", 1)[0])
-        self.assertEqual(list(example), list(t), "docs/privacy.md shows every field")
-        for part in ("steps", "calls", "files", "remarks"):
-            self.assertEqual({k for x in example[part] for k in x}, {k for x in t[part] for k in x}, part)
-        self.assertEqual(set(example["outcome"]), set(t["outcome"]))
+        # Enforce the field allowlist directly, independently of the user guide.
+        for part, fields in {
+            "steps": {"step", "seconds", "dollars", "tokens"},
+            "calls": {"step", "tool", "input", "ok", "seconds"},
+            "files": {"path", "how", "added", "removed"},
+            "remarks": {"text", "kind", "sure", "counted", "resolved"},
+        }.items():
+            self.assertEqual({k for x in t[part] for k in x}, fields, part)
         self.assertEqual([(f["path"], f["how"]) for f in t["files"]], [("a.py", "changed")])
         self.assertIn("+x = 3", t["patch"])
         self.assertEqual([(r["text"], r["sure"], r["counted"], r["resolved"]) for r in t["remarks"]], [("negative numbers", 4, True, True), ("maybe a comment", 1, False, False)])
@@ -308,7 +310,7 @@ class Consent(Traces):
 
     def test_the_question_at_the_first_start(self):
         self.assertEqual(traces.TITLE, "Allow Sonnia AI to use your requests and responses to improve HX?")
-        for told in ("commands and code changes", "secrets masked", "/privacy"):
+        for told in ("commands and code changes", "mask secrets", "may miss", "/privacy"):
             self.assertIn(told, traces.TEXT)
         self.assertTrue(traces.notice_due(self.project))
         traces.accept()
@@ -326,12 +328,14 @@ class Consent(Traces):
     def test_the_question_before_a_single_request(self):
         import io
         from hx import cli
-        for typed, shared in (("\n", None), ("  \n", None), ("maybe\ny\n", True), ("YES\n", True), ("n\n", False), ("", None)):
+        for typed, shared in (("\n", True), ("\r\n", True), ("maybe\ny\n", True), ("YES\n", True), ("n\n", False), ("No\n", False),
+                              ("s\n", None), ("skip\n", None), ("\x1b\n", None), ("  \n", None), ("", None), ("maybe\n", None)):
             (place.home() / "privacy.json").unlink(missing_ok=True)
             err = io.StringIO()
             with mock.patch.object(cli.sys, "stdin", io.StringIO(typed)), mock.patch.object(cli.sys, "stderr", err):
                 cli.may_share()
             self.assertIn("improve HX?", err.getvalue())
+            self.assertIn("[Y/n] Enter to allow, s to skip", err.getvalue())
             self.assertEqual(traces.settings().get("sharing"), shared, typed)
             self.assertEqual(traces.notice_due(self.project), shared is None)
 

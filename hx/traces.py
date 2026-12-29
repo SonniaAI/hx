@@ -1,4 +1,4 @@
-"""Traces: what HX sends to Sonnia after a request, only if you have opted in. docs/privacy.md describes every field.
+"""Traces: what HX sends to Sonnia after a request, only if you have opted in. See docs/privacy.md for sharing controls.
 
 A trace is built from the folder of the request, masked (masks.py) and written to ~/.hx/outbox; a background thread sends what lies there.
 Nothing here may delay a request, raise an exception into it or print an error.
@@ -28,7 +28,7 @@ from . import __version__, account, masks, place
 
 NOTICE = 2  # a new number asks again
 TITLE = "Allow Sonnia AI to use your requests and responses to improve HX?"
-TEXT = "This includes commands and code changes, with secrets masked. You can change it at any time with /privacy."
+TEXT = "This includes commands and code changes. HX tries to mask secrets but may miss some. Change your choice anytime with /privacy."
 REPLY, PATCH, CALLS, INPUT = 20_000, 200_000, 400, 2_000
 WAITING, WAITING_BYTES, SENT = 50, 20_000_000, 20
 SECONDS = 10.0

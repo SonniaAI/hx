@@ -9,7 +9,7 @@ hx hooks status
 hx hooks off
 ```
 
-The command registers HX as a hook in the settings of the agent. The agent then starts `hx hook NAME` before it runs a shell command or writes a file, passes the event as JSON on standard input and obeys the decision. The safety pack and the rules of your account are evaluated there exactly as in HX, on your machine and without a model.
+The agent checks commands and file writes against your HX rules locally. Which checks are available depends on the agent.
 
 | Agent | Settings file | Before a command | Before a file is written | Before the agent finishes | `Ask before` rules |
 |---|---|---|---|---|---|
