@@ -486,7 +486,7 @@ class Terminal(ui.Interactive):
         """the lines under an answer"""
         say = self.renderer.notice
         if p["files"]:
-            say(f"Changed: {', '.join(p['files'][:8])}{' …' if len(p['files']) > 8 else ''}. " + ("Committed, as requested." if p["committed"] else "Not committed. /undo reverts it."))
+            say(f"Changed: {', '.join(p['files'][:8])}{' …' if len(p['files']) > 8 else ''}. " + ("Committed during this request." if p["committed"] else "Not committed. /undo reverts it."))
         if any(s.get("step") == "review" and not s.get("answered") for s in done.steps):
             say("The reviewer did not answer, so this change has not been reviewed.", "warn")
         if done.unproven:

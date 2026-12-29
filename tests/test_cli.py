@@ -51,7 +51,7 @@ class Cli(Case):
             return "Committed."
         with self.models(Fake(self.project, [CHANGE], [commits])):
             _, _, err = self.hx("--folder", str(self.project), "Make x two and commit it")
-        self.assertIn("Committed, as requested", err)
+        self.assertIn("Committed during this request", err)
 
     def test_a_question(self):
         with self.models(Fake(self.project, [QUESTION], lambda job: f"The {job.step} part names `value_{job.step}`.")):
