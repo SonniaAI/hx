@@ -44,6 +44,7 @@ class Marks:
             self.git.parent.mkdir(parents=True, exist_ok=True)
             self._run("init", "-q", "--template=")
             (self.git / "info").mkdir(exist_ok=True)
+            (self.git / "info" / "attributes").write_text("* -text -ident -filter -working-tree-encoding\n", encoding="utf-8")  # every byte stays as it is
             (self.git / "info" / "exclude").write_text("\n".join(LEFTOVERS) + "\n", encoding="utf-8")
         self._run("add", "-A", "--ignore-errors", ".")
         name = self._run("write-tree").decode().strip()

@@ -68,6 +68,15 @@ class Guarding(Case):
         self.assertIn("migrations/1.sql", g.after("mkdir ..", 0))
         self.assertEqual(old.read_text(), "create table a;\n")
 
+    def test_line_endings_come_back_as_they_were(self):
+        (self.project / ".gitattributes").write_text("* text=auto\n")
+        old = self.project / "migrations" / "1.sql"
+        old.write_bytes(b"a\r\nb\r\n")
+        g = self.guard({"mine": program(OLD)})
+        old.write_bytes(b"c\n")
+        g.after("sed ...", 0)
+        self.assertEqual(old.read_bytes(), b"a\r\nb\r\n")
+
     def test_the_end_waits_for_the_tests(self):
         g = self.guard({"mine": program(TESTS)})
         self.assertEqual(g.ending(), "", "nothing was changed")
