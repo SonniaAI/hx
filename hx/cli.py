@@ -316,12 +316,12 @@ def may_share() -> None:
     """The question that the interface asks at its first start, for those who begin with `hx -p`. Without an answer nothing is shared, and the next time asks again"""
     tell(f"{traces.TITLE}\n{traces.TEXT.replace('/privacy', '`hx privacy`')}")
     while True:
-        print("Allow? [Y/n] ", end="", file=sys.stderr, flush=True)
+        print("Allow? [y/n, Enter to skip] ", end="", file=sys.stderr, flush=True)
         answer = sys.stdin.readline()
-        if not answer:
+        if not answer.strip():
             return
-        if (word := answer.strip().lower()) in ("", "y", "yes", "n", "no"):
-            traces.accept(word not in ("n", "no"))
+        if (word := answer.strip().lower()) in ("y", "yes", "n", "no"):
+            traces.accept(word in ("y", "yes"))
             return
 
 
@@ -362,9 +362,9 @@ def cmd_request(a: argparse.Namespace) -> int:
     waiting: list[threading.Thread] = []
 
     def over(p: session.Past, coder: Any) -> None:
-        if signed_in and not traces.refused(here):
+        if signed_in and traces.permitted(p, here):
             r = account.row(p, coder.spent if coder else {}, small.name if small else "", reviewer.name if reviewer else "", here, bool(account.mine().get("share_names")))
-            waiting.append(threading.Thread(target=account.report, args=([r],), daemon=True))
+            waiting.append(threading.Thread(target=account.report, args=(r, here, p["consent"]), daemon=True))
             waiting[-1].start()
 
     pulse, shown = Pulse(), a.show or someone_there()

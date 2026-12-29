@@ -185,23 +185,47 @@ def row(p: Any, spent: dict[str, Any], small: str, reviewer: str, folder: Path, 
     }
 
 
-def report(rows: list[dict[str, Any]], tell: Callable[[str], None] = lambda _: None) -> None:
-    """Sends what has happened. If that fails, it waits for the next time."""
-    path = place.home() / "waiting.jsonl"
+def _pending(path: Path) -> list[dict[str, Any]]:
+    """Only the local queue contains the folder and opt-in time, never the overview payload."""
     try:
         old = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
     except (OSError, ValueError):
-        old = []
-    rows = list({r["id"]: r for r in [*old, *rows] if r.get("id")}.values())[-500:]
-    if not rows:
-        return
-    try:
-        call("POST", "/v1/requests", {"rows": rows}, seconds=8)
+        return []
+    return [x for x in old if isinstance(x, dict) and isinstance(x.get("folder"), str) and x["folder"] and x.get("consent") and isinstance(x.get("row"), dict) and x["row"].get("id")]
+
+
+def _queue(path: Path, entries: list[dict[str, Any]]) -> None:
+    if entries:
+        place.write(path, "".join(json.dumps(x) + "\n" for x in entries), private=True)
+    else:
         path.unlink(missing_ok=True)
-    except AccountError as exc:
-        place.write(path, "".join(json.dumps(r) + "\n" for r in rows), private=True)
-        if exc.status:
-            tell(f"The overview could not be updated: {exc}")
+
+
+def drop_pending(folder: Path | None = None) -> None:
+    path = place.home() / "waiting.jsonl"
+    with place.locked(path):
+        _queue(path, [x for x in _pending(path) if folder is not None and not Path(x["folder"]).is_relative_to(folder)])
+
+
+def report(row: dict[str, Any], folder: Path, since: float) -> None:
+    """Retry only records covered by the current consent, including that of their original project."""
+    from . import traces
+
+    path = place.home() / "waiting.jsonl"
+    with place.locked(path):
+        if not since or since != traces.consent(folder):
+            return
+        old = _pending(path)
+        old.append({"row": row, "folder": str(folder.resolve()), "consent": since})
+        pending = list({x["row"]["id"]: x for x in old if x["consent"] == traces.consent(x["folder"])}.values())[-500:]
+        if not pending:
+            return
+        try:
+            call("POST", "/v1/requests", {"rows": [x["row"] for x in pending]}, seconds=8)
+        except AccountError:
+            _queue(path, pending)
+        else:
+            path.unlink(missing_ok=True)
 
 
 # --------------------------------------------------------------------------------------------------------------------------------------- learning

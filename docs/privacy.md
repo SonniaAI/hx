@@ -13,7 +13,9 @@ In a conversation, `/privacy` offers the same functions.
 
 ## When a trace is sent
 
-Nothing is sent before you have answered the question. The terminal interface asks before the first prompt, `hx -p` in a terminal before the first request. If you leave the question unanswered, nothing is shared, and the next start asks again. Only requests that begin after you have allowed it are shared.
+HX sends neither traces nor automatic account overview entries until you opt in. In the terminal interface, select **Allow** or **Don't allow**. The default is **Don't allow**. Press Esc to skip the question. For `hx -p` at a terminal, type `yes` or `no`; a blank answer skips the question. Skipping shares nothing and HX asks again next time.
+
+Sharing applies only to requests started while your consent is active. Turning it back on does not upload older requests, even if you later rate or undo them. The same applies to a project you excluded and then enabled again.
 
 A trace is sent when a request ends. If the outcome changes later, because you undo or rate the change, or because HX finds at a later start that its files were edited or reverted, the trace is sent again under the same `id` and replaces the earlier version.
 
@@ -108,7 +110,7 @@ The [privacy policy](https://hx.sonnia.ai/privacy/) names the controller and you
 
 ## Switching sharing off
 
-`hx privacy off` applies to all projects of your user on this machine. It also discards traces that are still waiting and stops the overview entries described below. `hx privacy off --project` is stored in `~/.hx/privacy.json`, not in the repository, so it does not affect your colleagues. `hx privacy on` switches sharing on again for requests that begin afterwards.
+`hx privacy off` applies to all projects of your user on this machine. It discards pending traces and account overview entries, and stops new ones. `hx privacy off --project` is stored in `~/.hx/privacy.json`, not in the repository, so it does not affect your colleagues. `hx privacy on` switches sharing on again for requests that begin afterwards.
 
 The environment variables `HX_SHARE=0` and `DO_NOT_TRACK=1` have the same effect as `off` for the processes that inherit them.
 
@@ -128,7 +130,7 @@ Sharing is off for accounts on the Enterprise plan, whatever the local setting i
 
 **Model providers.** Your requests and the code that a model reads go to the providers that you have set up, under their terms.
 
-**Overview entries.** If the machine is connected to an account, HX sends an entry with figures for your overview when a request has ended. It contains no request text, code or commands:
+**Overview entries.** If you allow sharing and the machine is connected to an account, HX sends an entry with figures for your overview when a request has ended. It contains no request text, code or commands:
 
 ```json
 {"id": "55bc0cb5844c40d7", "began": "2026-12-28T12:19:44+0000", "kind": "change", "status": "done", "minutes": 0.94, "cents": 5.79,

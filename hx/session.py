@@ -149,8 +149,9 @@ class Session:
             at = at.with_name(at.name + "b")
         at.mkdir(parents=True)
         p = Past(at)
+        consent = self.sharing.permission() if self.sharing else None
         p.put(id=secrets.token_hex(8), head=self._head(), request=request, status="running", kind=kind, began=time.strftime("%Y-%m-%dT%H:%M:%S%z"), minutes=0, dollars=None, files=[], answer="", verdict="", said="",
-              follows=requests[-1]["id"] if requests else "", share=bool(self.sharing and self.sharing.allowed()))
+              follows=requests[-1]["id"] if requests else "", share=consent is not None, consent=consent)
         self.here.append(at)
         coder = self._coder(p, self._before(requests))
         return p, self._run(p, coder, lambda: coder.run(request, kind))

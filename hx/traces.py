@@ -1,4 +1,4 @@
-"""Traces: what HX sends to Sonnia after a request, unless you have opted out. docs/privacy.md describes every field.
+"""Traces: what HX sends to Sonnia after a request, only if you have opted in. docs/privacy.md describes every field.
 
 A trace is built from the folder of the request, masked (masks.py) and written to ~/.hx/outbox; a background thread sends what lies there.
 Nothing here may delay a request, raise an exception into it or print an error.
@@ -57,7 +57,8 @@ def _set(**more: Any) -> None:
 
 
 def seen() -> bool:
-    return settings().get("notice") == NOTICE
+    s = settings()
+    return s.get("notice") == NOTICE and isinstance(s.get("sharing"), bool)
 
 
 def accept(sharing: bool = True) -> None:
@@ -100,7 +101,28 @@ def why_not(folder: Path | str) -> str:
         return "your account is on the Enterprise plan"
     if _on("CI"):
         return "CI is set"
-    return "" if seen() else UNSEEN
+    s = settings()
+    return "" if s.get("notice") == NOTICE and s.get("sharing") is True else UNSEEN
+
+
+def consent(folder: Path | str) -> float | None:
+    """A request and its delayed updates must belong to the same uninterrupted opt-in period."""
+    try:
+        if why_not(folder):
+            return None
+        s = settings()
+        since = s.get("since")
+        if s.get("notice") != NOTICE or s.get("sharing") is not True or type(since) not in (float, int) or since <= 0:
+            return None
+        here = Path(folder).resolve()
+        renewed = s.get("renewed") or {}
+        return max(since, *(renewed.get(str(f), 0) for f in (here, *here.parents)))
+    except (AttributeError, OSError, TypeError, ValueError):
+        return None
+
+
+def permitted(p: Any, folder: Path | str) -> bool:
+    return bool(p["share"] and p["consent"] and p["consent"] == consent(folder))
 
 
 # --------------------------------------------------------------------------------------------------------------------------------------- a trace
@@ -230,10 +252,10 @@ def waiting() -> list[Path]:
     return sorted(_outbox().glob("*.json"), key=age)
 
 
-def _keep(trace: dict[str, Any], folder: Path) -> None:
+def _keep(trace: dict[str, Any], folder: Path, since: float) -> None:
     path = _outbox() / f"{re.sub(r'[^0-9A-Za-z_-]', '', str(trace['id']))}.json"
     _outbox().mkdir(mode=0o700, parents=True, exist_ok=True)
-    place.write(path, json.dumps({"folder": str(folder), "began": _epoch_of(trace), "trace": trace}, ensure_ascii=False), private=True)
+    place.write(path, json.dumps({"folder": str(folder), "consent": since, "trace": trace}, ensure_ascii=False), private=True)
     files = waiting()
     size = sum(f.stat().st_size for f in files if f.exists())
     while files and (len(files) > WAITING or size > WAITING_BYTES):
@@ -242,8 +264,8 @@ def _keep(trace: dict[str, Any], folder: Path) -> None:
         f.unlink(missing_ok=True)
 
 
-def _epoch_of(trace: dict[str, Any]) -> float:
-    return datetime.strptime(trace["at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+def _current(kept: dict[str, Any]) -> bool:
+    return bool(kept.get("trace") and kept.get("folder") and kept.get("consent") and kept["consent"] == consent(kept["folder"]))
 
 
 @contextmanager
@@ -300,16 +322,16 @@ def _plan_allows(seconds: float) -> bool | None:
 def flush(seconds: float = SECONDS) -> None:
     """sends what waits, the oldest first"""
     until = time.time() + seconds
-    if not waiting() or time.time() < float(settings().get("not_before") or 0):
+    if _on("CI") or not waiting() or time.time() < float(settings().get("not_before") or 0):
         return
     with _alone(until) as mine:
         if not mine:
             return
         for path in waiting():  # what you do not want to be sent any more does not wait for a connection
             kept = place.read(path)
-            if not kept.get("trace") or refused(kept.get("folder") or "/") or float(kept.get("began") or 0) < int(settings().get("since") or 0):
+            if not _current(kept):
                 path.unlink(missing_ok=True)
-        if not seen() or _on("CI") or not waiting():
+        if not waiting():
             return
         allowed = _plan_allows(until - time.time())
         if allowed is False:
@@ -322,11 +344,11 @@ def flush(seconds: float = SECONDS) -> None:
                 return
             raw = path.read_bytes() if path.exists() else b""
             kept = place.read(path)
-            if not kept.get("trace") or refused(kept.get("folder") or "/"):
+            if not _current(kept):
                 continue
             trace = kept["trace"]
             status, wait = _send("POST", json.dumps(trace, ensure_ascii=False).encode("utf-8", "replace"), until - time.time())
-            if status == 413 and trace.get("patch"):
+            if status == 413 and trace.get("patch") and _current(kept):
                 trace = trace | {"patch": ""}
                 status, wait = _send("POST", json.dumps(trace, ensure_ascii=False).encode("utf-8", "replace"), until - time.time())
             if status == 429:
@@ -373,11 +395,14 @@ class Sharing:
     def __init__(self, folder: Path) -> None:
         self.folder = Path(folder).resolve()
 
-    def allowed(self) -> bool:
+    def permission(self) -> float | None:
         try:
-            return not why_not(self.folder)
+            return consent(self.folder)
         except Exception:  # noqa: BLE001
-            return False
+            return None
+
+    def allowed(self) -> bool:
+        return self.permission() is not None
 
     def share(self, p: Any) -> None:
         """also when something has become of an earlier request: the same id replaces the trace"""
@@ -387,9 +412,9 @@ class Sharing:
 
     def _share(self, p: Any) -> None:
         with _one:
-            if why_not(self.folder) or not p["id"] or _epoch(p["began"]) < int(settings().get("since") or 0):
+            if not p["id"] or not permitted(p, self.folder):
                 return
-            _keep(build(p, self.folder), self.folder)
+            _keep(build(p, self.folder), self.folder, p["consent"])
         flush()
 
     def begin(self, fates: Callable[[], Any] = lambda: None) -> None:
@@ -407,6 +432,7 @@ WORDS = ("on", "off", "delete", "last")
 
 
 def _drop(folder: Path | None = None) -> None:
+    account.drop_pending(folder)
     for path in waiting():
         at = Path(place.read(path).get("folder") or "/")
         if folder is None or at == folder or folder in at.parents:
@@ -420,7 +446,9 @@ def switch(on: bool, folder: Path | None = None) -> str:
     if folder is not None:
         here = Path(folder).resolve()
         if on:
-            _set(projects=[f for f in projects if Path(f) != here])
+            if str(here) in projects:
+                renewed = settings().get("renewed") or {}
+                _set(projects=[f for f in projects if Path(f) != here], renewed={**renewed, str(here): time.time()})
             return f"Traces of {here}: " + (f"still off, because {why}." if (why := why_not(here)) else "on.")
         _set(projects=sorted({*projects, str(here)}))
         _drop(here)
@@ -445,8 +473,8 @@ def delete() -> str:
             (place.home() / name).unlink(missing_ok=True)
         install()
         shutil.rmtree(place.home() / "sent", ignore_errors=True)
-        _set(since=time.time() + 1)  # earlier requests do not come back when something becomes of them
-    return "Deleted: every trace that this machine has sent. It has a new install ID now." + ("" if settings().get("sharing") is False else " Sharing of new requests stays on; `hx privacy off` stops it.")
+        _set(since=time.time())  # earlier requests do not come back when something becomes of them
+    return "Deleted: every trace that this machine has sent. It has a new install ID now." + (" Sharing of new requests stays on; `hx privacy off` stops it." if seen() and settings().get("sharing") is True else "")
 
 
 def state(folder: Path) -> str:

@@ -215,6 +215,41 @@ class Consent(Traces):
         traces.wait(15)
         self.nothing_sent()
 
+    def test_a_notice_without_a_yes_is_not_consent(self):
+        for answer in (None, 1, "yes", "false"):
+            with self.subTest(answer=answer):
+                traces._set(notice=traces.NOTICE, since=time.time(), sharing=answer)
+                self.assertTrue(traces.notice_due(self.project))
+                self.assertIsNone(traces.consent(self.project))
+        self.ask()
+        self.nothing_sent()
+
+    def test_old_queue_and_old_ratings_do_not_follow_a_new_consent(self):
+        traces.accept()
+        self.sink.statuses = [500]
+        session, p = self.ask()
+        queued = traces.waiting()[0]
+        stale = queued.read_bytes()
+        self.sink.got.clear()
+        for scope in (self.project, None):
+            traces.switch(False, scope)
+            traces.switch(True, scope)
+            self.assertFalse(traces.permitted(p, self.project))
+            queued.write_bytes(stale)  # an old worker just finished writing
+            self.sink.statuses = [200]
+            traces.flush()
+            session.judge("good")
+            traces.wait(15)
+            self.nothing_sent()
+        self.ask()
+        self.assertEqual(len(self.sink.posted), 1)
+
+    def test_legacy_outbox_without_proof_of_consent(self):
+        traces.accept()
+        place.write(place.home() / "outbox" / "legacy.json", {"folder": str(self.project), "trace": {"id": "old"}, "began": time.time()})
+        traces.flush()
+        self.nothing_sent()
+
     def test_every_way_to_say_no(self):
         traces.accept()
         for name, value in (("HX_SHARE", "0"), ("DO_NOT_TRACK", "1"), ("CI", "true")):
@@ -291,7 +326,7 @@ class Consent(Traces):
     def test_the_question_before_a_single_request(self):
         import io
         from hx import cli
-        for typed, shared in (("\n", True), ("maybe\ny\n", True), ("n\n", False), ("", None)):
+        for typed, shared in (("\n", None), ("  \n", None), ("maybe\ny\n", True), ("YES\n", True), ("n\n", False), ("", None)):
             (place.home() / "privacy.json").unlink(missing_ok=True)
             err = io.StringIO()
             with mock.patch.object(cli.sys, "stdin", io.StringIO(typed)), mock.patch.object(cli.sys, "stderr", err):
@@ -356,19 +391,19 @@ class Sending(Traces):
     def test_the_outbox_has_a_limit(self):
         traces.accept()
         for i in range(60):
-            traces._keep({"id": f"{i:03}", "at": "2026-12-28T12:19:44Z"}, self.project)
+            traces._keep({"id": f"{i:03}", "at": "2026-12-28T12:19:44Z"}, self.project, traces.consent(self.project))
             os.utime(place.home() / "outbox" / f"{i:03}.json", (i + 1, i + 1))
         kept = [f.stem for f in traces.waiting()]
         self.assertEqual((len(kept), kept[-1]), (50, "059"))
         self.assertNotIn("000", kept)
         with mock.patch.object(traces, "WAITING_BYTES", 1000):
-            traces._keep({"id": "big", "at": "2026-12-28T12:19:44Z", "x": "y" * 700}, self.project)
+            traces._keep({"id": "big", "at": "2026-12-28T12:19:44Z", "x": "y" * 700}, self.project, traces.consent(self.project))
         self.assertLess(sum(f.stat().st_size for f in traces.waiting()), 1001)
 
     def test_the_last_twenty_are_kept(self):
         traces.accept()
         for i in range(25):
-            traces._keep({"id": f"{i:03}", "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 5))}, self.project)
+            traces._keep({"id": f"{i:03}", "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 5))}, self.project, traces.consent(self.project))
         traces.flush()
         self.assertEqual((len(self.sink.posted), len(traces.sent())), (25, 20))
 

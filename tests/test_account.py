@@ -7,7 +7,7 @@ import unittest
 from unittest import mock
 
 from base import Case, Fake, bash
-from hx import account, place
+from hx import account, place, traces
 from hx.account import AccountError
 from hx.session import Session
 from test_agent import CHANGE, SAFETY
@@ -95,14 +95,38 @@ class Accounts(Case):
         self.assertEqual(account.cases(session.past(), names)[0]["in"], ["d1"])
         self.assertEqual(account.row(p, done.spent, "small", "strong", self.project, True)["project"], "project")
 
+    @mock.patch.dict(os.environ, {"CI": "", "DO_NOT_TRACK": "", "HX_SHARE": ""})
     def test_the_overview_catches_up(self):
         self.signed_in()
         s = self.server({("POST", "/v1/requests"): [(503, {"error": "later"}), {"kept": 2}]})
-        account.report([{"id": "1", "kind": "job"}])
+        traces.accept()
+        since = traces.consent(self.project)
+        account.report({"id": "1", "kind": "job"}, self.project, since)
         self.assertTrue((place.home() / "waiting.jsonl").exists())
-        account.report([{"id": "2", "kind": "job"}])
-        self.assertEqual([r["id"] for r in json.loads(s.asked[-1][2])["rows"]], ["1", "2"])
+        account.report({"id": "2", "kind": "job"}, self.project, since)
+        self.assertEqual(json.loads(s.asked[-1][2])["rows"], [{"id": "1", "kind": "job"}, {"id": "2", "kind": "job"}])
         self.assertFalse((place.home() / "waiting.jsonl").exists())
+
+    @mock.patch.dict(os.environ, {"CI": "", "DO_NOT_TRACK": "", "HX_SHARE": ""})
+    def test_overview_respects_consent_at_start_and_at_send_time(self):
+        self.signed_in()
+        s = self.server({("POST", "/v1/requests"): [(503, {"error": "later"}), {"kept": 1}]})
+        pending = place.home() / "waiting.jsonl"
+        account.report({"id": "no"}, self.project, None)
+        self.assertFalse(s.asked)
+        traces.accept()
+        pending.write_text('{"id":"legacy"}\n')
+        since = traces.consent(self.project)
+        account.report({"id": "before"}, self.project / "sub", since)
+        self.assertEqual(json.loads(s.asked[0][2])["rows"], [{"id": "before"}])
+        traces.switch(False, self.project)
+        self.assertFalse(pending.exists())
+        account.report({"id": "late"}, self.project, since)
+        traces.switch(True, self.project)
+        account.report({"id": "old"}, self.project, since)
+        self.assertEqual(len(s.asked), 1)
+        account.report({"id": "new"}, self.project, traces.consent(self.project))
+        self.assertEqual(json.loads(s.asked[-1][2])["rows"], [{"id": "new"}])
 
     def test_rules_that_have_grown_old(self):
         self.signed_in()

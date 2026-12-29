@@ -524,9 +524,9 @@ class Terminal(ui.Interactive):
 
     def over(self, p: Past, coder: Any) -> None:
         """tells your account, if there is one, in the background"""
-        if account.mine().get("key") and not traces.refused(self.cwd):
+        if account.mine().get("key") and traces.permitted(p, self.cwd):
             row = account.row(p, coder.spent if coder else {}, self.small.name if self.small else "", self.reviewer.name if self.reviewer else "", self.cwd, bool(account.mine().get("share_names")))
-            threading.Thread(target=account.report, args=([row],), daemon=True).start()
+            threading.Thread(target=account.report, args=(row, self.cwd, p["consent"]), daemon=True).start()
 
         if coder and self.straight and not p["files"] and p["kind"] == "change":
             p.put(kind="talk")
@@ -1135,7 +1135,7 @@ class Terminal(ui.Interactive):
             if self.busy:
                 return None
             rows = [("Show the last trace", "complete, as it was sent", "last")] * bool(last)
-            rows += [("Turn sharing off", "nothing is sent from this machine", "off"), ("Turn sharing off for this project", str(ui.short_path(self.cwd)), "off --project")] if not traces.refused(self.cwd) else [("Turn sharing on", "for requests that begin from now on", "on --project" if any(str(self.cwd).startswith(str(f)) for f in traces.settings().get("projects") or []) and traces.settings().get("sharing") is not False else "on")]
+            rows += [("Turn sharing off", "nothing is sent from this machine", "off"), ("Turn sharing off for this project", str(ui.short_path(self.cwd)), "off --project")] if not traces.why_not(self.cwd) else [("Turn sharing on", "for requests that begin from now on", "on --project" if any(str(self.cwd).startswith(str(f)) for f in traces.settings().get("projects") or []) and traces.settings().get("sharing") is not False else "on")]
             rows += [("Delete what was sent", "every trace of this machine, on the server", "delete"), ("Close", "", "")]
             n = self.select("Privacy", [(a, b) for a, b, _ in rows], subtitle="Documentation: hx.sonnia.ai/docs/privacy", filterable=False)
             return self.hx_privacy(rows[n][2]) if n is not None and rows[n][2] else None
@@ -1232,7 +1232,7 @@ def start(here: Path, first: str = "", go_on: bool = False, which: str | None = 
     if fh.trust(here) is None and ask_trust(here) is None:
         return 0
     if traces.notice_due(here):
-        n = library.startup_select(traces.TITLE, [("Allow", ""), ("Don't allow", "")], filterable=False, subtitle=traces.TEXT)
+        n = library.startup_select(traces.TITLE, [("Allow", ""), ("Don't allow", "")], filterable=False, subtitle=traces.TEXT, initial=1)
         if n is not None:  # Esc: nothing is shared, and the next start asks again
             traces.accept(n == 0)
     s = Setup.read()

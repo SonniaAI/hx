@@ -30,6 +30,13 @@ class Cli(Case):
         engines = iter([small, reviewer])
         return mock.patch.object(cli, "engine", lambda spec, folder, tell=None: next(engines))
 
+    def test_signed_in_without_consent_a_request_does_not_send_an_overview(self):
+        with self.models(Fake(self.project, [CHANGE], [edits("x = 2\\n")])), mock.patch.object(cli.account, "mine", return_value={"key": "test"}), \
+                mock.patch.object(cli.account, "fresh"), mock.patch.object(cli.account, "report") as report, mock.patch.object(cli, "someone_there", return_value=False):
+            code, _, err = self.hx("--folder", str(self.project), "Make x two")
+            self.assertEqual(code, 0, err)
+            report.assert_not_called()
+
     def test_rules_editor_errors_do_not_submit_or_save(self):
         for editor, message in (("false", "Nothing was saved"), ("no_such_editor", "export EDITOR"), ('"unfinished', "export EDITOR")):
             with self.subTest(editor=editor), mock.patch.dict(os.environ, {"VISUAL": "", "EDITOR": editor}), \

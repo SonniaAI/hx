@@ -1,6 +1,6 @@
 # Models and sign-in
 
-HX uses two models. The **working model** is small and executes the request. The **reviewer** is a strong model that reads a change or a job once before it is completed. On first launch, choose the working model and then the reviewer, or select **No reviewer**. HX displays sign-in instructions alongside each option. Esc cancels without saving. Your choices are stored locally. In a conversation, `/model` changes the working model and `/reviewer` changes or disables the reviewer. `hx setup` does the same non-interactively and lists what is available.
+HX uses two models. The **working model** is small and executes the request. An optional **reviewer** checks changes and jobs. A short edit fully specified by your request can skip that step. Use `/review` to request it. On first launch, choose the working model and then the reviewer, or select **No reviewer**. HX displays sign-in instructions alongside each option. Esc cancels without saving. Your choices are stored locally. In a conversation, `/model` changes the working model and `/reviewer` changes or disables the reviewer. `hx setup` does the same non-interactively and lists what is available.
 
 HX runs models either in its built-in engine, which calls the provider's API, or through the vendor's own command-line program:
 
