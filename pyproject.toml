@@ -12,7 +12,8 @@ license-files = ["LICENSE", "NOTICE"]
 authors = [{ name = "Sonnia AI Limited" }]
 keywords = ["agent", "coding-agent", "cli", "rules", "guardrails"]
 requires-python = ">=3.10"
-dependencies = ["freehand-ai>=0.2.1,<0.3"]
+# HX builds on its internals, so only versions that all tests have passed with. newest.yml tries the newest one every night.
+dependencies = ["freehand-ai>=0.2.1,<=0.2.2"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console",

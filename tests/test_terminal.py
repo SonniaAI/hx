@@ -517,6 +517,64 @@ class Conversation(Interface):
         self.assertEqual(((kept / "mine.txt").read_text(), (kept / "a.py").read_text()), ("mine\n", "x = 2\n"))
         self.assertIn(kept.parent.name, "".join(said.split()))  # a long path is broken into lines
 
+    def test_an_undo_that_cannot_copy_your_files_first_changes_nothing(self):
+        from freehand.snapshots import SnapshotError
+        app = self.open(CHANGE, {"bash": "echo 'x = 2' > a.py; echo mine > mine.txt"}, "Made it two; mine.txt is new.")
+        self.say("Please make x two in the file a.py")
+        for what, patch in {"the state of the files": mock.patch.object(app.snaps, "changes_since", side_effect=SnapshotError("Not enough disk space for a file snapshot.")),
+                            "the copies": mock.patch.object(terminal.shutil, "copy2", side_effect=OSError(28, "No space left on device"))}.items():
+            with self.subTest(what), patch, mock.patch.object(app, "select", lambda *a, **k: 1):
+                said = " ".join(self.say("/undo").split())
+                self.assertIn("Nothing was undone", said)
+                self.assertRegex(said, "Not enough disk space|No space left")
+                self.assertEqual(((self.project / "a.py").read_text(), (self.project / "mine.txt").read_text()), ("x = 2\n", "mine\n"))
+                self.assertEqual(list((self.project / ".hx").rglob("undone*")), [], "half a copy helps nobody")
+        with mock.patch.object(app, "select", lambda *a, **k: 1):
+            self.say("/undo")
+        self.assertEqual(((self.project / "a.py").read_text(), (self.project / "mine.txt").exists()), ("x = 1\n", False), "it can be repeated")
+
+    def test_an_undo_that_stops_half_way_does_not_say_that_nothing_was_undone(self):
+        app = self.open(CHANGE, {"bash": "rm a.py"}, "It is gone.")
+        self.say("Please remove the file a.py")
+        with mock.patch.object(app, "select", lambda *a, **k: 1), mock.patch.object(app.snaps, "undo", side_effect=OSError(28, "No space left on device")):
+            said = " ".join(self.say("/undo").split())
+        self.assertIn("/undo stopped", said)
+        self.assertNotIn("Nothing was undone", said)
+
+    def test_an_undo_that_cannot_keep_your_own_changes_says_when_it_failed(self):
+        from hx.marks import Marks, NoMark
+        for fails, wanted in ((1, "Nothing was undone"), (2, "Your own changes could not be put back")):
+            with self.subTest(fails):
+                reviewer = Fake(self.project, [json.dumps({"points": [remark("negative numbers", 4)]})], name="strong")
+                ask, file = reviewer.ask, self.project / "a.py"
+                file.write_text("x = 1\n" + "\n" * 9 + "z = 1\n")
+
+                def while_you_type(*a, **k):
+                    file.write_text(file.read_text() + "\n" * 9 + "yours = 1\n")
+                    return ask(*a, **k)
+
+                reviewer.ask = while_you_type
+                app = self.open(CHANGE, {"bash": "sed -i.bak 's/x = 1/x = 2/' a.py; rm a.py.bak"}, "Made it two.", {"bash": "sed -i.bak 's/x = 2/x = 3/' a.py; rm a.py.bak"}, "Also negative ones.", reviewer=reviewer)
+                self.say("Please make x two in the file a.py")
+                before, take, count = file.read_text(), Marks.take, []
+
+                def failing(marks):
+                    count.append(1)
+                    if len(count) == fails:
+                        raise NoMark("git: No space left on device")
+                    return take(marks)
+
+                with mock.patch.object(app, "select", lambda *a, **k: 1), mock.patch.object(Marks, "take", failing):
+                    said = " ".join(self.say("/undo").split())
+                self.assertIn(wanted, said)
+                self.assertIn("No space left on device", said)
+                kept = list((self.project / ".hx").rglob("undone*/a.py"))
+                if fails == 1:
+                    self.assertEqual((file.read_text(), kept), (before, []))
+                else:
+                    self.assertNotIn("yours", file.read_text())
+                    self.assertEqual([k.read_text() for k in kept], [before], "your version is in the copy")
+
     def test_a_terminal_that_is_closed_ends_the_command_too(self):
         app = self.open(CHANGE, {"bash": "echo $$ > pid; exec sleep 60"}, "done")
         pid = self.project / "pid"

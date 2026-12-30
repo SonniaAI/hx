@@ -24,6 +24,7 @@ from typing import Any, Callable, Iterator
 from freehand import session as fh, ui
 from freehand.runtime import compaction
 from freehand.runtime.agent import Agent, Cancelled
+from freehand.snapshots import SnapshotError
 from rich.console import Group
 from rich.table import Table
 from rich.text import Text
@@ -31,7 +32,7 @@ from rich.text import Text
 from . import __version__, account, editor, hook, place, stay, traces, wishes
 from .agent import STEPS, Coder
 from .engine import Fact
-from .marks import link_above
+from .marks import NoMark, link_above
 from .models import ENGINES, Engine, FreeHand, Job, Spec, Stopped, Trouble, Used, _worker, engine, known
 from .rules import coding, painted
 from .session import NOTICED, Past, Session, dollars, price, short, unreviewed
@@ -935,7 +936,7 @@ class Terminal(ui.Interactive):
             return None
         try:
             getattr(self, "hx_" + word[1:])(rest.strip())
-        except (OSError, SetupError, account.AccountError) as exc:
+        except (OSError, NoMark, SetupError, account.AccountError) as exc:
             self.say(str(exc), "err")
         return None
 
@@ -1064,14 +1065,23 @@ class Terminal(ui.Interactive):
         home, n = self.talk.here[-1] if self.talk.here else self.dir, 1
         while os.path.lexists(kept := home / ("undone" if n == 1 else f"undone.{n}")):
             n += 1
-        for name in names:
-            (kept / name).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(self.cwd / name, kept / name)
+        try:
+            for name in names:
+                (kept / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(self.cwd / name, kept / name)
+        except OSError:
+            shutil.rmtree(kept, ignore_errors=True)
+            raise
         return kept
+
+    def untouched(self, copies: Path) -> bool:
+        """Are the files still as they were copied?"""
+        names = [str(f.relative_to(copies)) for f in copies.rglob("*") if f.is_symlink() or not f.is_dir()]
+        return all(local_file(copies, n) and local_file(self.cwd, n) and filecmp.cmp(copies / n, self.cwd / n, shallow=False) for n in names)
 
     @contextlib.contextmanager
     def yours_kept(self, copies: Path | None) -> Iterator[None]:
-        """/undo restores whole files. What you have changed in them during the request is put back afterwards."""
+        """/undo restores whole files. What you have changed in them during the request is put back afterwards. NoMark comes only from before the undo."""
         for p in map(Past, reversed(self.talk.here)):
             if p["kind"] == "question":
                 continue
@@ -1087,13 +1097,17 @@ class Terminal(ui.Interactive):
         marks, start, end = m
         before = marks.take()
         yield
-        after = marks.take()
-        gone = [n for _, n in marks.changed(before, after) if n in names]
-        if not gone:
+        try:
+            after = marks.take()
+            gone = [n for _, n in marks.changed(before, after) if n in names]
+            if not gone:
+                return
+            wanted = marks.moved(after, s["first"], start, [n for n in gone if n in s["beside"]]) if s.get("beside") else after
+            wanted = marks.moved(wanted, start, end, [n for n in gone if n in s["theirs"]])
+            kept = marks.put_back(wanted, marks.changed(wanted, after))
+        except (NoMark, OSError) as exc:
+            self.say(f"Your own changes could not be put back: {exc} The files from before /undo are in {copies}", "err")
             return
-        wanted = marks.moved(after, s["first"], start, [n for n in gone if n in s["beside"]]) if s.get("beside") else after
-        wanted = marks.moved(wanted, start, end, [n for n in gone if n in s["theirs"]])
-        kept = marks.put_back(wanted, marks.changed(wanted, after))
         if kept:
             self.say(f"Your own changes are kept: {', '.join(kept)}")
         if lost := [n for n in gone if n not in kept]:
@@ -1113,18 +1127,30 @@ class Terminal(ui.Interactive):
                 self.snaps.drop(turn)
                 self.say("Nothing to undo for this question. Files left alone. Use /undo again for the preceding turn.", "dim")
                 return
-        copies = self.copies()
-        with self.yours_kept(copies):
-            super().undo()
+        nothing = "Nothing was undone, because HX could not keep a copy of your files first:"
+        try:
+            copies = self.copies()
+        except (SnapshotError, OSError) as exc:
+            return self.say(f"{nothing} {exc}", "err")
+        try:
+            with self.yours_kept(copies):
+                super().undo()
+        except NoMark as exc:
+            if copies and self.untouched(copies):
+                shutil.rmtree(copies, ignore_errors=True)
+            return self.say(f"{nothing} {exc}", "err")
+        except (SnapshotError, OSError) as exc:
+            return self.say(f"/undo stopped: {exc}" + (f" The files from before it are in {copies}" if copies else ""), "err")
         if copies:
-            names = [str(f.relative_to(copies)) for f in copies.rglob("*") if f.is_symlink() or not f.is_dir()]
-            if all(local_file(copies, n) and local_file(self.cwd, n) and filecmp.cmp(copies / n, self.cwd / n, shallow=False) for n in names):
+            if self.untouched(copies):
                 shutil.rmtree(copies, ignore_errors=True)  # nothing was undone
             else:
                 self.say(f"The replaced versions, including anything you saved during that request, are in {copies}", "dim")
         for p in map(Past, reversed(self.talk.here)):
             if p["files"] and not p["undone"]:
-                if (m := p.marks(self.cwd)) and not m[0].since(m[1], p["files"]):
+                with contextlib.suppress(NoMark):
+                    if not (m := p.marks(self.cwd)) or m[0].since(m[1], p["files"]):
+                        break
                     p.put(undone=True)
                     if remains := self.talk.still_committed(p):
                         self.say(remains, "warn")
