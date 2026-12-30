@@ -15,6 +15,7 @@ import json
 from pathlib import Path
 import secrets
 import shutil
+import subprocess
 import threading
 import time
 from typing import Any, Callable
@@ -81,6 +82,13 @@ class Past:
         except (OSError, ValueError):
             return {}
 
+    def created(self) -> list[str]:
+        """files that this request has made"""
+        try:
+            return [n for n in json.loads((self.at / "guard.json").read_text(encoding="utf-8")).get("created") or [] if isinstance(n, str)]
+        except (OSError, ValueError, AttributeError):
+            return []
+
     def marks(self, folder: Path) -> tuple[Marks, str, str] | None:
         """the files before and after"""
         s, m = self.state(), Marks(folder, self.at)
@@ -109,13 +117,15 @@ class Past:
 
 class Session:
     def __init__(self, folder: Path, small: Engine, reviewer: Engine | None = None, *, packs: dict[str, Any] | None = None, note: str = "", hours: float = 2.5, tell: Callable[[str], None] | None = None,
-                 watch: Callable[[str, str], None] | None = None, ask: Ask | None = None, over: Callable[[Past, Coder], None] | None = None, share: Any = None) -> None:
+                 watch: Callable[[str, str], None] | None = None, ask: Ask | None = None, over: Callable[[Past, Coder], None] | None = None, share: Any = None,
+                 workers: dict[str, Engine] | None = None) -> None:
         """packs: the rules that hold here (name -> program). ask: puts a question to you. over: hears of every request that has ended.
         share: a traces.Sharing, or nothing: then no trace is sent"""
         self.folder, self.home, self.small, self.reviewer, self.packs = Path(folder).resolve(), Path(folder).resolve() / ".hx" / "requests", small, reviewer, packs or {}
         self.note, self.hours, self.tell, self.watch, self.question, self.over = note, hours, tell or (lambda _: None), watch, ask, over or (lambda *_: None)
         self.here: list[Path] = []  # the requests of this conversation
         self.sharing = share
+        self.workers = workers or {}  # the models that you have assigned to a kind of request
         self.home.mkdir(parents=True, exist_ok=True)
         if not (self.home.parent / ".gitignore").exists():  # what is in here belongs neither into git nor into the snapshots
             write(self.home.parent / ".gitignore", "*\n")
@@ -148,11 +158,22 @@ class Session:
 
     # asking
 
-    def _coder(self, p: Past, before: str = "") -> Coder:
+    def _made(self, requests: list[Past]) -> list[str]:
+        """files that these requests have created and that are not in the last commit: for a rule about new files they still are new"""
+        names = [n for p in requests if not p["undone"] for n in p.created()]
+        if not names:
+            return []
+        try:
+            kept = subprocess.run(["git", "-c", "core.fsmonitor=false", "ls-tree", "-r", "-z", "--name-only", "HEAD", "--", *names[:2000]], cwd=self.folder, capture_output=True, text=True, timeout=20).stdout.split("\0")
+        except (OSError, subprocess.SubprocessError):
+            return []
+        return [n for n in names if n not in kept and (self.folder / n).is_file()]
+
+    def _coder(self, p: Past, before: str = "", created: list[str] | None = None) -> Coder:
         notes, coder = self.notes(), None
         note = self.note + (("\n\n" if self.note else "") + "What the user has criticised or asked for in earlier requests in this project, and does not want to say again:\n" + notes if notes else "")
-        guard = Guard(self.folder, self.packs, p.at, kind=p["kind"] or "", ask=self.question, cost=lambda: dollars(coder.spent) if coder else None, tell=self.tell) if self.packs else None
-        coder = Coder(self.folder, self.small, self.reviewer, home=p.at, guard=guard, note=note, before=before, hours=self.hours, tell=self.tell, watch=self.watch)
+        guard = Guard(self.folder, self.packs, p.at, kind=p["kind"] or "", ask=self.question, cost=lambda: dollars(coder.spent) if coder else None, tell=self.tell, created=created) if self.packs else None
+        coder = Coder(self.folder, self.small, self.reviewer, home=p.at, guard=guard, note=note, before=before, hours=self.hours, tell=self.tell, watch=self.watch, workers=self.workers)
         return coder
 
     def ask(self, request: str, kind: str = "", follow: bool = False) -> tuple[Past, Outcome]:
@@ -168,7 +189,7 @@ class Session:
         p.put(id=secrets.token_hex(8), head=self._head(), request=request, status="running", kind=kind, began=time.strftime("%Y-%m-%dT%H:%M:%S%z"), minutes=0, dollars=None, files=[], answer="", verdict="", said="",
               follows=requests[-1]["id"] if requests else "", share=consent is not None, consent=consent)
         self.here.append(at)
-        coder = self._coder(p, self._before(requests))
+        coder = self._coder(p, self._before(requests), self._made(requests))
         return p, self._run(p, coder, lambda: coder.run(request, kind))
 
     def resume(self) -> tuple[Past, Outcome] | None:
@@ -202,7 +223,7 @@ class Session:
             p.put(why=short(str(exc), 400))
             raise
         finally:
-            models = {name: m.name + (f":{m.effort}" if m.effort else "") for name, m in (("small", self.small), ("reviewer", self.reviewer)) if m}
+            models = {name: m.name + (f":{m.effort}" if m.effort else "") for name, m in (("small", self.small), ("reviewer", self.reviewer), ("worker", coder.small if coder.small is not coder.usual else None)) if m}
             p.put(models=models, status=status, kind=coder.kind or p["kind"], minutes=spent + (time.time() - began) / 60, dollars=dollars(coder.spent),
                   known_dollars=sum(known(x) for x in coder.spent.values()), committed=bool(p["head"]) and self._head() != p["head"])
             if coder.outside_links:

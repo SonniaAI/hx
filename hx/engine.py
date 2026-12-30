@@ -32,6 +32,7 @@ class Fired:
     kind: str
     say: str
     because: list[Fact] = field(default_factory=list)
+    swap: dict[str, Any] | None = None  # {"old": ["npm *"], "new": "pnpm *"}: what runs in place of what
 
 
 @dataclass
@@ -174,5 +175,5 @@ def apply(program: dict[str, Any], given: list[Fact], action: str = "") -> Answe
                 got = next(solutions(r["when"], 0, {}, facts, []), None)
                 if got is not None:
                     spoken.add(r["rule"])
-                    out.fired.append(Fired(r["rule"], r["kind"], r["say"], got[1]))
+                    out.fired.append(Fired(r["rule"], r["kind"], r["say"], got[1], r.get("swap")))
     return out

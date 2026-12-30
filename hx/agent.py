@@ -32,8 +32,10 @@ SETTLE_SECONDS = 2.0  # a cancelled command may still be reporting its last writ
 LONGEST_DIFF = 70_000
 WRITTEN = ["*.lock", "*.sum", "*package-lock.json", "*npm-shrinkwrap.json", "*pnpm-lock.yaml"]  # by tools. A reviewer hears that they have changed and does not read them
 READ = [".", *(f":!{w}" for w in WRITTEN)]
-STEPS = {"classify": "reading the request", "answer": "looking it up", "explain": "explaining", "names": "collecting names and values", "trials": "trying it out", "join": "joining the parts",
+STEPS = {"classify": "reading the request", "answer": "looking it up", "know": "one reply of the strong model", "explain": "explaining", "names": "collecting names and values", "trials": "trying it out", "join": "joining the parts",
          "work": "working", "review": "second pair of eyes", "complete": "completing", "stay": "working"}
+
+CERTAINTY = {"certain": "", "likely": "\n\n*From memory, and it could be wrong.*", "guess": "\n\n**This is a guess.** Check it before you rely on it.", "unknown": "\n\n**The model does not know this.** Take the reply as a hint at most."}
 
 
 @dataclass
@@ -190,8 +192,10 @@ class Coder:
     before: what was asked and answered here before. watch(step, command) hears of every command."""
 
     def __init__(self, folder: Path, small: Engine, reviewer: Engine | None = None, *, home: Path, guard: Guard | None = None, note: str = "", before: str = "", hours: float = 2.5,
-                 tell: Callable[[str], None] | None = None, watch: Callable[[str, str], None] | None = None) -> None:
+                 tell: Callable[[str], None] | None = None, watch: Callable[[str, str], None] | None = None, workers: dict[str, Engine] | None = None) -> None:
+        """workers: the models that you have assigned to a kind of request. Any other goes to the small model, which also says what kind it is"""
         self.folder, self.small, self.reviewer, self.home, self.guard, self.note, self.before, self.hours = Path(folder), small, reviewer, Path(home), guard, note, before, hours
+        self.usual, self.workers = small, workers or {}
         self.tell, self.watch, self.stopped = tell or (lambda _: None), watch or (lambda *_: None), threading.Event()
         self.marks, self.spent, self.lock = Marks(self.folder, self.home), {}, threading.Lock()
         self.calls: list[tuple[float, float, str]] = []  # began, ended and input of every tool call
@@ -216,6 +220,17 @@ class Coder:
     def rule_of(self, step: tuple[str, ...]) -> tuple[str, list[Fact]]:
         """the rule that has decided for this step, and the facts behind it"""
         return self.why.get(("part.next", step[1]) if len(step) > 1 else ("next", step[0]), ("", []))
+
+    def _assign(self, kind: str) -> bool:
+        """The model that you have named for this kind of request takes over. If it is the reviewer himself, he does not review his own work"""
+        worker = self.workers.get(kind)
+        if worker is None or worker is self.small:
+            return False
+        self.small = worker
+        self.tell(f"{worker.name} works on this {kind}, as you have set")
+        same = self.reviewer is not None and (worker.spec.engine, worker.spec.model) == (self.reviewer.spec.engine, self.reviewer.spec.model)
+        self.facts |= {("reviewer.works",)} if same else set()
+        return True
 
     def announce(self, steps: list[tuple[str, ...]], kind: str) -> None:
         self.tell(f"{kind + ': ' if kind else ''}{', '.join(STEPS[s[-1]] for s in steps)}")
@@ -277,6 +292,8 @@ class Coder:
             while True:
                 steps, self.kind = self.decide()
                 kind = self.kind
+                if self._assign(kind):  # what follows depends on who works
+                    steps, self.kind = self.decide()
                 if self.guard:
                     self.guard.kind = kind
                 if not steps:
@@ -410,10 +427,11 @@ class Coder:
                 s.update(add(s or NOTHING, used))
                 s["runs"] = s.get("runs", 0) + int(first)
 
-    def _ask(self, engine: Engine, system: str, question: str, effort: str | None = None, seconds: int = 1500, read: Callable[[dict[str, Any]], Any] = lambda reply: reply) -> Any:
-        """One question without tools, answered with a JSON object. read: what it says, or nothing if it does not answer the question"""
+    def _ask(self, engine: Engine, system: str, question: str, effort: str | None = None, seconds: int = 1500, read: Callable[[dict[str, Any]], Any] = lambda reply: reply,
+             waits: tuple[int, ...] = (5, 60, 300, 0)) -> Any:
+        """One question without tools, answered with a JSON object. read: what it says, or nothing if it does not answer the question. waits: seconds before each further try"""
         crashed, unread, self.silence = False, 0, ""
-        for wait in (5, 60, 300, 0):
+        for wait in waits:
             try:
                 reply, used = engine.ask(system, question, effort, seconds)
             except Stopped as exc:
@@ -486,7 +504,7 @@ class Coder:
 
     def _classify(self) -> dict[str, Any]:
         form = self._ask(self.small, text("kind"), self.request[:20_000], effort="low", seconds=300) or {}
-        for key, values, fact in (("wants", ("answer", "change", "result"), "request.wants"), ("may_change_files", ("yes", "no"), "request.may_change"), ("names_a_result", ("yes", "no"), "request.names_result"), ("one_action", ("yes", "no"), "request.one_action"), ("one_look", ("yes", "no"), "request.one_look"), ("spelled_out", ("yes", "no"), "request.spelled_out")):
+        for key, values, fact in (("wants", ("answer", "change", "result"), "request.wants"), ("may_change_files", ("yes", "no"), "request.may_change"), ("names_a_result", ("yes", "no"), "request.names_result"), ("at_once", ("yes", "no"), "request.at_once"), ("one_action", ("yes", "no"), "request.one_action"), ("one_look", ("yes", "no"), "request.one_look"), ("spelled_out", ("yes", "no"), "request.spelled_out")):
             if form.get(key) in values:
                 self.facts.add((fact, form[key]))
         if type(form.get("asks")) is int:
@@ -501,6 +519,18 @@ class Coder:
         checks = [text("once_more")]
         self.answer = self._work_on("answer", f"{text('question')}\n\n{text('look')}", self._asked(), lambda reply: checks.pop() if checks else None)
         return {"characters": len(self.answer)}
+
+    def _know(self) -> dict[str, Any]:
+        """A question that needs nothing from the folder: one short reply of the strong model. If he does not answer, or finds that it does need the project, it goes the usual way"""
+        assert self.reviewer is not None
+        asked = (f"{self.before}\n\n# The question now\n\n" if self.before else "") + self.request
+        got = self._ask(self.reviewer, text("knowledge"), asked, effort="low", seconds=600, read=lambda reply: reply if isinstance(reply.get("answer"), str) and reply.get("certainty") in CERTAINTY else None, waits=(5, 0))  # somebody waits, and there is another way
+        if got is None or got.get("needs_the_project") == "yes" or not got["answer"].strip():
+            self.facts = {f for f in self.facts if f[0] != "request.at_once"} | {("request.at_once", "no")}
+            self.tell("This needs a look into the project" if got else "No answer from the strong model, so the working model takes the question")
+            return {"knew": False}
+        self.answer = got["answer"].strip() + CERTAINTY[got["certainty"]]
+        return {"knew": True, "certainty": got["certainty"], "characters": len(self.answer)}
 
     def _join(self) -> dict[str, Any]:
         self.answer = join.join([self.parts[p] for p in ("explain", "names", "trials")])

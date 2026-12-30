@@ -44,6 +44,22 @@ class Hooks(Case):
             self.assertIn("reverted migrations/1.sql", self.claude("PostToolUse", "Bash", {"command": "sed .."})["reason"])
         self.assertEqual((there / "1.sql").read_text(), "create table a;\n")
 
+    SWAP = {"rule": "pnpm", "kind": "swap", "on": ["command"], "say": "This project uses pnpm.", "when": [["is", "command.runs", ["npm"]]], "swap": {"old": ["npm *"], "new": "pnpm *"}}
+
+    def test_another_command_in_place_of_the_one_that_was_written(self):
+        self.own_rules(self.SWAP)
+        got = self.claude("PreToolUse", "Bash", {"command": "npm install a", "timeout": 9})["hookSpecificOutput"]
+        self.assertEqual(got["updatedInput"], {"command": "pnpm install a", "timeout": 9}, "Claude Code puts this in place of the whole input")
+        self.assertNotIn("permissionDecision", got, "whether it may run is up to the permissions that you have set there")
+        self.assertIn("HX runs `pnpm install a` instead of `npm install a`, as the user's rules want.", got["additionalContext"])
+        got = self.claude("PreToolUse", "Bash", {"command": "npm publish"})["hookSpecificOutput"]  # the safety rules ask about pnpm publish as well
+        self.assertEqual((got["permissionDecision"], got["updatedInput"]["command"]), ("ask", "pnpm publish"))
+        for agent, event in (("codex", {"hook_event_name": "PreToolUse", "session_id": "s2", "cwd": str(self.project), "tool_name": "Bash", "tool_input": {"command": "npm ci && ls"}}),):
+            got = json.loads(self.call(agent, event)[1])["hookSpecificOutput"]
+            self.assertEqual((got["permissionDecision"], got["permissionDecisionReason"]), ("deny", "A rule wants another command here. Run this one: pnpm ci && ls"))
+        code, _, err = self.call("freehand", {"event": "pre_bash", "session": "s3", "cwd": str(self.project), "command": "npm ci"})
+        self.assertEqual((code, err.strip()), (1, "A rule wants another command here. Run this one: pnpm ci"))
+
     def test_claude_code(self):
         self.own_rules(self.LOCK)
         self.assertEqual(self.claude("PreToolUse", "Bash", {"command": "ls"}), {})

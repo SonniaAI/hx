@@ -35,7 +35,7 @@ Never change `migrations/*`,
 
 A line that begins with `>` is a note for people. A sentence ends with a full stop. Put each clause on a line of its own and indent every line after the first by two spaces.
 
-## Four effects
+## Five effects
 
 ```rules
 Never run `git push --force` or `git push -f`,
@@ -45,9 +45,11 @@ Ask before running `npm install`,
 When changing `billing/*`,
   remember: amounts are whole cents, never floating point.
 Only change `src/*` or `tests/*`.
+Run `pnpm *` instead of `npm *`,
+  if `pnpm-lock.yaml` exists.
 ```
 
-`Never` refuses: the command does not run, the file is put back, the work does not end. `Ask before` asks the user each time. `When ..., remember:` only tells the agent. `Only` refuses everything else.
+`Never` refuses: the command does not run, the file is put back, the work does not end. `Ask before` asks the user each time. `When ..., remember:` only tells the agent. `Only` refuses everything else. `Run ... instead of ...` exchanges the command before it runs and tells the agent: prefer it to `Never` whenever the text names the command to use. The `*` stands behind both commands and carries over what follows; without it only the exact command is exchanged.
 
 ## What an agent does
 
@@ -67,7 +69,9 @@ Put them behind `if`, `unless` or `when`, or at the beginning: If the request is
 
 | Condition | |
 |---|---|
-| the file is new, the file has been deleted, its path is `src/*` | the file that was just changed |
+| the file is new | made in this conversation and not committed yet |
+| the file has been deleted, its path is `src/*` | the file that was just changed |
+| the file is written by `make gen`, also short: except with `make gen` | for generated files: Never change `*.pb.go`, except with `make generate`. |
 | `src/*` has changed, any file has changed, no file has changed | in this request |
 | more than 20 files have changed | also: fewer than, at least, at most |
 | `npm test` has passed | ended without an error after the last change |
@@ -75,6 +79,9 @@ Put them behind `if`, `unless` or `when`, or at the beginning: If the request is
 | the request is a question, a change, an operation, a job | one of the four |
 | the request contains `migration` | the user's own words: Never change `migrations/*`, unless the request contains `migration`. |
 | the branch is `main` | also short: Never commit on the branch `main`. |
+| the project is `acme/shop` | the repository on the Git remote, or the folder's name: for a rule that is meant for one project only |
+| `pnpm-lock.yaml` exists | a file or folder of the project, now |
+| `uv` is installed, `uv` is not installed | a program on this machine |
 | the request has cost more than $5, has taken more than 30 minutes | so far |
 
 Turn one round with `not`: the request is not a job. Join several with `and`, or several with `or`, but never both in one line. For both write a list:

@@ -18,7 +18,7 @@ from base import Case, Fake, git
 from hx import cli, place, terminal
 from hx.models import Spec
 from hx.setup import Setup
-from test_agent import CHANGE, JOB, QUESTION, remark
+from test_agent import CHANGE, JOB, QUESTION, edits, remark
 from test_freehand import Model
 
 EDIT = {"bash": "printf 'x = 2\\n' > a.py"}
@@ -353,6 +353,44 @@ class Conversation(Interface):
         self.assertNotIn("/undo", said)
         self.assertEqual((self.project / "a.py").read_text(), "x = 1\n")
         self.assertFalse(app.talk.past()[-1]["files"])
+
+    def test_an_answer_from_knowledge_is_shown_and_known_later(self):
+        form = '{"wants": "answer", "may_change_files": "no", "names_a_result": "no", "one_action": "no", "one_look": "yes", "at_once": "%s", "asks": 1}'
+        strong = Fake(self.project, ['{"answer": "Au is **gold**.", "certainty": "guess", "needs_the_project": "no"}'], name="strong")
+
+        def answers(asked):
+            if not asked.get("tools"):
+                return form % ("yes" if "Which element" in json.dumps(asked["messages"][-1]) else "no")
+            return "x is one."
+        self.open(answers, reviewer=strong)
+        said = self.say("Which element is Au?")
+        self.assertIn("Au is gold.", said)
+        self.assertIn("This is a guess.", said)
+        self.assertIn("needs nothing from the project", said)
+        self.assertEqual(len(strong.asked), 1)
+        said = self.say("And what is the value of x in the file a.py, which is a completely different question about this project here?")
+        self.assertIn("x is one.", said)
+        first = "\n".join(self.model.asked[-2]["messages"][i]["content"] if isinstance(self.model.asked[-2]["messages"][i]["content"], str) else json.dumps(self.model.asked[-2]["messages"][i]["content"]) for i in range(len(self.model.asked[-2]["messages"])))
+        self.assertIn("Au is **gold**.", first, "the model that goes on has to know what was answered here")
+
+    def test_models_for_kinds_of_requests(self):
+        self.open("unused", reviewer=Fake(self.project, [], name="strong"))
+        self.assertIn("every request", self.say("/models"))
+        self.assertIn("changes to the project", self.say("/models change claude/claude-opus-5-6:low"))
+        self.assertIn("takes changes", self.app.models_line())
+        self.assertEqual(Setup.read().workers["change"].effort, "low")
+        self.assertIn("no kind of request", self.say("/models poem claude"))
+        self.assertIn("/models KIND MODEL", self.say("/models one two three"))
+        self.say("/models change none")
+        self.assertEqual(Setup.read().workers, {})
+
+    def test_a_kind_of_request_goes_to_its_own_model(self):
+        own = Fake(self.project, [], [edits("x = 2\n", "Made it two.")], name="own")
+        self.open(CHANGE, reviewer=own)
+        self.say("/models change claude/strong:low")
+        said = self.say("Please make x two in the file a.py")
+        self.assertIn("own works on this change", said)
+        self.assertEqual(((self.project / "a.py").read_text(), len(own.jobs)), ("x = 2\n", 1))
 
     def test_a_question_shows_one_part_and_keeps_the_rest(self):
         def answers(asked):

@@ -37,6 +37,55 @@ class Guarding(Case):
         self.assertEqual([d["outcome"] for d in g.decisions()], ["refused", "refused by you", "allowed by you"])
         self.assertEqual(g.decisions()[0]["because"], [["command.runs", "git push --force"]])
 
+    def test_a_generated_file_may_be_written_by_its_generator(self):
+        g = self.guard({"mine": program({"rule": "generated", "kind": "lock", "on": ["edit"], "say": "It is generated.", "when": [["is", "file.path", ["?f", "?p"]], ["like", "?p", "gen/*"], ["not", "file.written_by", ["?f", "make gen -o gen"]]]})})
+        (self.project / "gen").mkdir()
+        for command, text, stays in (("sed -i s/a/b/ gen/a.py", "by hand", False), ("make gen -o gen", "generated", True), ("cd . && make gen -v -o gen && ls", "generated again", True), ("make gen", "elsewhere", False), ("echo make gen -o gen", "said only", False)):
+            before = (self.project / "gen/a.py").read_text() if (self.project / "gen/a.py").exists() else None
+            self.assertEqual(g.before(command), ("", ""))
+            (self.project / "gen/a.py").write_text(text)
+            told = g.after(command, 0)
+            self.assertEqual((self.project / "gen/a.py").read_text() if (self.project / "gen/a.py").exists() else None, text if stays else before, command)
+            self.assertEqual("reverted gen/a.py" in told, not stays, command)
+        self.assertIn("It is generated.", g.edit("gen/b.py")[0], "a tool that writes a file is no generator")
+
+    def test_a_file_stays_new_until_it_is_committed(self):
+        g = self.guard({"mine": program(OLD)})
+        new = self.project / "migrations/2.sql"
+        for text in ("create", "create table", "create table b;"):
+            g.before("write")
+            new.write_text(text)
+            self.assertEqual(g.after("write", 0), "", "the agent goes on with a file that it has made")
+        self.assertEqual(g.edit("migrations/2.sql"), ("", ""))
+        self.assertIn("Write a new one.", g.edit("migrations/1.sql")[0])
+        new.unlink()
+        g.after("rm", 0)
+        self.assertEqual(json.loads((self.root / "request/guard.json").read_text())["created"], [])
+        later = Guard(self.project, {"mine": program(OLD)}, self.root / "later", created=["migrations/3.sql"])
+        (self.project / "migrations/3.sql").write_text("from the request before")
+        later.begin()
+        self.assertEqual(later.edit("migrations/3.sql"), ("", ""))
+
+    def test_a_rule_for_one_project(self):
+        rule = {"rule": "here", "kind": "lock", "on": ["command"], "say": "Not here.", "when": [["is", "command.runs", ["npm"]], ["is", "project", ["acme/shop"]]]}
+        self.assertEqual(self.guard({"mine": program(rule)}).before("npm ci")[0], "")
+        for url, holds in (("https://github.com/acme/shop.git", True), ("git@github.com:acme/shop.git", True), ("ssh://git@example.org/acme/shop/", True), ("https://github.com/other/shop", False)):
+            git(self.project, "config", "remote.origin.url", url)
+            self.assertEqual(bool(self.guard({"mine": program(rule)}).before("npm ci")[0]), holds, url)
+        rule["when"][1][2] = [self.project.name]
+        self.assertIn("Not here.", self.guard({"mine": program(rule)}).before("npm ci")[0])
+
+    def test_what_the_same_line_has_run_before_counts(self):
+        commit = {"rule": "format", "kind": "lock", "on": ["command"], "say": "Format first.", "when": [["not", "run", ["make format"]], ["is", "command.runs", ["git commit"]]]}
+        push = {"rule": "tests", "kind": "lock", "on": ["command"], "say": "Test first.", "when": [["not", "passed", ["npm test"]], ["is", "command.runs", ["git push"]]]}
+        g = self.guard({"mine": program(commit, push)})
+        for line, runs in (
+            ("git commit -m a", 0), ("make format && git commit -m a", 1), ("make format; git commit -m a", 1), ("git commit -m a && make format", 0), ("cd web && make format src && git add -A && git commit -m a", 1), ("make format & git commit -m a", 0),
+            ("echo make format && git commit -m a", 0), ("sh -c 'make format && git commit -m a'", 1), ("git push", 0), ("npm test && git push", 1), ("npm test; git push", 0), ("npm test | tail -3 && git push", 0), ("npm test || git push", 0),
+            ("true || npm test && git push", 0), ("npm test && make format && git commit -m a && git push", 1), ("sh -c 'npm test; ls' && git push", 0), ("sh -c 'npm test' && git push", 1), ("(cd web && npm test) && git push", 1), ("npm test && ls\ngit push", 0),
+        ):
+            self.assertEqual(not g.before(line)[0], bool(runs), line)
+
     def test_nobody_there(self):
         why, _ = self.guard({"coding.safety": SAFETY}).before("npm publish")
         self.assertIn("nobody is here to answer", why)

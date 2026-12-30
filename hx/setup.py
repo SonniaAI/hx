@@ -79,6 +79,7 @@ class Setup:
     note: str = ""  # goes along with every request
     allow: list[str] = field(default_factory=list)  # questions of the safety pack that you have answered with yes for good, by the name of the rule
     safety: bool = True  # the safety pack
+    workers: dict[str, Spec] = field(default_factory=dict)  # a model of its own for a kind of request
 
     @staticmethod
     def _spec(x: Any, part: str) -> Spec:
@@ -97,11 +98,31 @@ class Setup:
         hours = d.get("hours", 2.5)
         if type(hours) not in (int, float) or not 0 < hours <= 48:
             raise SetupError('"hours" must be a number from 0 to 48')
-        return cls(cls._spec(d["small"], "small"), cls._spec(d["reviewer"], "reviewer") if d.get("reviewer") else None, hours, str(d.get("note") or ""), [str(x) for x in d.get("allow") or []], d.get("safety", True) is not False)
+        own = d.get("workers") if isinstance(d.get("workers"), dict) else {}
+        workers = {k: cls._spec(v, f"workers.{k}") for k, v in own.items() if k in KINDS}
+        return cls(cls._spec(d["small"], "small"), cls._spec(d["reviewer"], "reviewer") if d.get("reviewer") else None, hours, str(d.get("note") or ""), [str(x) for x in d.get("allow") or []], d.get("safety", True) is not False, workers)
 
     def write(self) -> None:
         spec = lambda s: s and {"engine": s.engine, "model": s.model, "effort": s.effort, "options": s.options}  # noqa: E731
-        place.write(place.home() / "setup.json", {"small": spec(self.small), "reviewer": spec(self.reviewer), "hours": self.hours, "note": self.note, "allow": self.allow, "safety": self.safety})
+        place.write(place.home() / "setup.json", {"small": spec(self.small), "reviewer": spec(self.reviewer), "hours": self.hours, "note": self.note, "allow": self.allow, "safety": self.safety, "workers": {k: spec(v) for k, v in self.workers.items()}})
+
+
+KINDS = {"question": "questions about the project", "change": "changes to the project", "operation": "single commands", "job": "jobs with a result that can be checked"}
+
+
+def kind_of(word: str) -> str:
+    kind = word.lower().removesuffix("s")
+    if kind not in KINDS:
+        raise SetupError(f"{word!r} is no kind of request. There are {', '.join(KINDS)}.")
+    return kind
+
+
+def assignment(s: Setup) -> str:
+    """who does what, as a table"""
+    rows = [("everything else" if s.workers else "every request", str(s.small)), *((KINDS[k], str(s.workers[k])) for k in KINDS if k in s.workers)]
+    rows += [("the review, and questions that need nothing from the project" if s.reviewer else "the review", str(s.reviewer or "nobody"))]
+    wide = max(len(a) for a, _ in rows)
+    return "\n".join(f"{a:{wide}}  {b}" for a, b in rows)
 
 
 def options(part: str) -> list[str]:

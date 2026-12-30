@@ -51,6 +51,30 @@ class Cli(Case):
                               (["rules"], "rules"), (["rules", "add", "x"], "rules"), (["check", "the", "tests"], "request"), (["check", "--base", "x"], "check"), (["login", "chatgpt"], "login"), (["learn"], "learn"), (["learn", "how", "it", "works"], "request")):
             self.assertEqual(cli.words_of(words)[0], wanted, words)
 
+    def test_which_model_does_what(self):
+        for words, wanted in ((["models"], "models"), (["models", "change", "claude"], "models"), (["models", "changes", "gpt-6.3-astra:high"], "models"), (["models", "job", "none"], "models"), (["models", "change", "schema"], "request"),
+                              (["models", "are", "slow"], "request"), (["models", "change", "too", "often"], "request")):
+            self.assertEqual(cli.words_of(words)[0], wanted, words)
+        self.assertIn("Run `hx setup`", self.hx("models")[2])
+        Setup(spec_of("chatgpt", "small"), spec_of("claude", "reviewer")).write()
+        code, out, _ = self.hx("models")
+        self.assertEqual(code, 0)
+        self.assertRegex(out, r"every request +gpt-6.2-sol")
+        code, out, _ = self.hx("models", "change", "claude/claude-opus-5-6:low")
+        self.assertRegex(out, r"changes to the project +claude-opus-5-6 \(low\)")
+        self.assertEqual((code, Setup.read().workers["change"].effort), (0, "low"))
+        self.assertEqual(self.hx("models", "change", "none")[0], 0)
+        self.assertEqual(Setup.read().workers, {})
+
+    def test_a_change_goes_to_its_own_model(self):
+        Setup(spec_of("chatgpt", "small"), None, workers={"change": spec_of("claude/claude-opus-5-6:low", "small")}).write()
+        small, own = Fake(self.project, [CHANGE]), Fake(self.project, [], [edits("x = 2\n", "Made it two.")], name="own")
+        engines = iter([small, own])
+        with mock.patch.object(cli, "engine", lambda spec, folder, tell=None: next(engines)):
+            code, out, err = self.hx("--folder", str(self.project), "Make x two")
+        self.assertEqual((code, out, small.jobs, len(own.jobs)), (0, "Made it two.\n", [], 1), err)
+        self.assertIn("own works on this change, as you have set", err)
+
     def test_a_request_from_start_to_end(self):
         with self.models(Fake(self.project, [CHANGE], [edits("x = 2\\n", "Made it two.")]), Fake(self.project, ['{"points": []}'], name="strong")):
             code, out, err = self.hx("--folder", str(self.project), "Make x two")

@@ -37,10 +37,10 @@ from typing import Any
 from . import __version__, account, editor, engine_cli, gateway_cli, hook, place, session, traces, wishes
 from .models import ENGINES, Spec, Stopped, Trouble, engine
 from .rules import coding, painted, questions, safety_question
-from .setup import OFFERS, Setup, SetupError, bash, options, ready, spec_of
+from .setup import KINDS, OFFERS, Setup, SetupError, assignment, bash, examiner_of, kind_of, options, ready, spec_of
 from .voice import ours
 
-COMMANDS = ("setup", "rules", "hooks", "check", "trial", "learn", "login", "logout", "account", "privacy", "hook", "help")
+COMMANDS = ("setup", "models", "rules", "hooks", "check", "trial", "learn", "login", "logout", "account", "privacy", "hook", "help")
 
 
 ALL = """
@@ -69,6 +69,9 @@ Rules:
 
 Configuration:
     hx setup              choose the working model and the reviewer
+    hx models [KIND MODEL]
+                          show which model does what, or give questions, changes,
+                          operations or jobs a model of their own
     hx privacy last|on|off [--project]|delete
     hx account, logout    show the connected account, disconnect
     hx engine ...         MCP servers, skills, sessions and diagnostics of the
@@ -248,6 +251,28 @@ def choose(part: str, may_skip: bool) -> Spec | None:
             print(exc)
 
 
+def cmd_models(a: argparse.Namespace) -> int:
+    """which model does what; `hx models change claude/claude-opus-5-6:low` gives changes to a model of their own, `hx models change none` takes it back"""
+    s = Setup.read()
+    if s is None:
+        raise SetupError("No working model selected. Run `hx setup` first.")
+    if a.words:
+        if len(a.words) != 2:
+            raise SetupError("Usage: hx models KIND MODEL, for example: hx models change claude/claude-opus-5-6:low. KIND MODEL none: like every other request.")
+        assign(s, *a.words)
+    print(assignment(s))
+    return 0
+
+
+def assign(s: Setup, kind: str, model: str) -> None:
+    kind = kind_of(kind)
+    if model in ("none", "-"):
+        s.workers.pop(kind, None)
+    else:
+        s.workers[kind] = examiner_of(model, s)
+    s.write()
+
+
 def cmd_setup(a: argparse.Namespace) -> int:
     old = Setup.read()
     small, reviewer = spec_from(a, "small", old.small if old else None), spec_from(a, "reviewer", old.reviewer if old else None)
@@ -363,6 +388,7 @@ def cmd_request(a: argparse.Namespace) -> int:
         may_share()
     signed_in = bool(account.mine().get("key"))
     small, reviewer = (engine(s.small, here, lambda line: tell(f"  {line}")), engine(s.reviewer, here, lambda line: tell(f"  {line}")) if s.reviewer else None) if s else (None, None)
+    workers = {k: engine(m, here, lambda line: tell(f"  {line}")) for k, m in s.workers.items()} if s else {}
     waiting: list[threading.Thread] = []
 
     def over(p: session.Past, coder: Any) -> None:
@@ -377,9 +403,9 @@ def cmd_request(a: argparse.Namespace) -> int:
         pulse.watch(step, command)
         if shown:
             pulse.tell(f"    {step:8} $ {session.short(command, 110)}")
-    plan = "in your plan" if s and all(m is None or m.engine != "builtin" or m.options.get("auth") == "chatgpt" for m in (s.small, s.reviewer)) else ""
+    plan = "in your plan" if s and all(m is None or m.engine != "builtin" or m.options.get("auth") == "chatgpt" for m in (s.small, s.reviewer, *s.workers.values())) else ""
     talk = session.Session(here, small, reviewer, packs=account.packs(s.allow, s.safety) if s else {}, note="\n".join(x for x in (s.note if s else "", a.note) if x), hours=a.hours or (s.hours if s else 2.5),  # type: ignore[arg-type]
-                           tell=lambda line: pulse.tell(f"  {line}"), watch=watch, ask=question if someone_there() else None, over=over, share=sharing)
+                           tell=lambda line: pulse.tell(f"  {line}"), watch=watch, ask=question if someone_there() else None, over=over, share=sharing, workers=workers)
     if sharing and not look:
         sharing.begin()
     if a.list and not (a.undo or a.good or a.bad is not None):  # reads only, so another HX may work meanwhile
@@ -467,7 +493,7 @@ def show_understood(got: dict[str, Any]) -> None:
     """every sentence as HX has read it, with a case in which it speaks"""
     for r in got.get("rules") or []:
         print(f"  {r['reads']}".replace("\n", "\n  "))
-        if r.get("example") and r.get("kind") in ("lock", "ask", "remind"):
+        if r.get("example") and r.get("kind") in ("lock", "ask", "remind", "swap"):
             print(f"      for example: {' '.join(r['example'])}")
 
 
@@ -848,6 +874,8 @@ def parser() -> argparse.ArgumentParser:
     q.add_argument("--hours", type=float, help="end after this time")
     q.add_argument("--note", default="", help="additional context for the models")
     q.add_argument("--file", help="read the request from a file; - for standard input")
+    q = command("models", cmd_models, "show which model does what, or give a kind of request a model of its own: models change MODEL")
+    q.add_argument("words", nargs="*", metavar="KIND MODEL")
     q = command("setup", cmd_setup, "choose the working model and the reviewer")
     for part, text in (("small", "the working model"), ("reviewer", "the reviewer, or none")):
         q.add_argument(f"--{part}", metavar="WHICH", help=f"{text}: {', '.join(OFFERS)}, or ENGINE/MODEL:EFFORT")
@@ -892,6 +920,9 @@ def words_of(argv: list[str]) -> list[str]:
         return argv
     if argv[:1] == ["privacy"] and len(argv) > 1 and argv[1] not in traces.WORDS and argv[1][:1] != "-":  # "privacy page: add a link" is a request
         return ["request", *argv]
+    if argv[:1] == ["models"] and len(argv) > 1 and argv[1][:1] != "-":  # "models change schema" is a request, "models change claude" gives changes to a model of their own
+        named = len(argv) == 3 and argv[1].lower().removesuffix("s") in KINDS and (argv[2] in ("none", "-", *OFFERS) or re.search(r"[/:\d]", argv[2]))
+        return argv if named else ["request", *argv]
     if argv and argv[0] in COMMANDS and not (argv[0] not in ("rules", "login", "logout", "hooks", "privacy") and len(argv) > 1 and not argv[1].startswith("-")):
         return argv
     return ["request", *argv]

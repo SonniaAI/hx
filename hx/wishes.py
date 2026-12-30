@@ -88,8 +88,17 @@ def save(text: str) -> None:
     account.sync()
 
 
+SCOPE = re.compile(r"(?mi)^(?:these|the following) rules (?:hold|apply)\b[^\n]*\b(?:in|for) the projects? `")  # what stands below it holds in one project only
+
+
 def joined(old: str, rule: str) -> str:
-    return f"{old.rstrip()}\n\n{rule.strip()}\n".lstrip()
+    """A rule for every project goes above the first part that is about one of them only"""
+    old, rule = old.rstrip(), rule.strip()
+    if (m := SCOPE.search(old)) and not SCOPE.search(rule):
+        at = max((x.start() for x in re.finditer(r"(?m)^#", old[: m.start()])), default=m.start())
+        at = at if not old[at : m.start()].strip().count("\n") else m.start()  # the heading right above it belongs to it
+        return f"{old[:at].rstrip()}\n\n{rule}\n\n{old[at:]}\n".lstrip()
+    return f"{old}\n\n{rule}\n".lstrip()
 
 
 TEMPLATE = """# My rules

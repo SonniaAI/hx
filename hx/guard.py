@@ -13,18 +13,23 @@ holds several commands, every one of them is checked by itself and the line as a
 from __future__ import annotations
 
 from contextlib import contextmanager
+import itertools
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import threading
 import time
 from typing import Any, Callable, Iterator
 
 from .engine import Fact, Fired, apply, pattern
+from .example import commands, named, views
+from .inline import changed, installed
 from .marks import Marks, NoMark
 from .permission import commit_request
-from .shell import Read, read
+from .rules import coding
+from .shell import Read, Spot, read, spots
 
 Ask = Callable[[str, str], bool]  # (what it is about, the question) -> yes
 ANYWAY = "Do not look for a way round it. If the task cannot be done without it, say so in your answer."
@@ -56,16 +61,20 @@ def spoken(program: dict[str, Any]) -> tuple[set[str], set[str]]:
 
 class Guard:
     def __init__(self, folder: Path | str, packs: dict[str, dict[str, Any]], home: Path, *, kind: str = "", ask: Ask | None = None,
-                 cost: Callable[[], float | None] | None = None, tell: Callable[[str], None] | None = None) -> None:
-        """packs: name -> program. home: where the state and the record of decisions lie. The state is on the disk, because a hook of another program is a process of its own."""
+                 cost: Callable[[], float | None] | None = None, tell: Callable[[str], None] | None = None, created: list[str] | None = None) -> None:
+        """packs: name -> program. home: where the state and the record of decisions lie. The state is on the disk, because a hook of another program is a process of its own.
+        created: files that earlier requests of the same conversation have made and that are not committed yet; they are still new"""
         self.folder, self.packs, self.home, self.kind = Path(folder).resolve(), packs, Path(home), kind
         self.ask, self.cost, self.tell, self.lock = ask, cost, tell or (lambda _: None), threading.RLock()
         seen = [spoken(p) for p in packs.values()]
         self.facts = set().union(*(names for names, _ in seen)) if seen else set()
         self.about = set().union(*(actions for _, actions in seen)) if seen else set()
         self.watch_files = "edit" in self.about or bool(self.facts & {"changed", "files_changed", "passed"})
+        self.commands = commands(packs.values())
         self.marks = Marks(self.folder, self.home)
         self.at = ""  # where commands run, if that is not the folder
+        self.created = created or []
+        self.names: list[str] | None = None  # of the project, once somebody asks
         self.asked: tuple[str, Fired] | None = None  # the pack and the rule that ask right now
         self.unseen = ""  # the state before a run whose commands cannot be seen one by one
 
@@ -84,7 +93,7 @@ class Guard:
             try:
                 state = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
-                state = {"began": time.time(), "did": [], "passed": [], "changed": [], "reminded": [], "agreed": [], "refused": {}, "tree": ""}
+                state = {"began": time.time(), "did": [], "passed": [], "changed": [], "reminded": [], "agreed": [], "refused": {}, "tree": "", "created": list(self.created)}
             yield state
             new = path.with_suffix(".new")
             new.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
@@ -115,6 +124,10 @@ class Guard:
                 facts += [("branch", out)] * bool(out)
             except (OSError, subprocess.TimeoutExpired):
                 pass
+        if "project" in self.facts:
+            facts += [("project", x) for x in self._project()]
+        for program in self.packs.values():
+            facts += self._around(program)
         return facts
 
     def _record(self, action: str, what: str, pack: str, f: Fired, outcome: str) -> None:
@@ -182,6 +195,72 @@ class Guard:
         s["active"] = s.get("active", 0) + 1
         return ""
 
+    def changed(self, command: str, here: bool = False) -> tuple[str, str, str]:
+        """(the command that is to run, what the agent hears about it, why it does not run after all). A rule can want another command in place of this one.
+        here: the commands run in a shell that HX starts, so HX knows what is installed for them, and the rules for missing programs hold as well"""
+        packs = {**self.packs, **({"machine": coding()["packs"]["machine"]["program"]} if here else {})}
+        wants = [(pack, program) for pack, program in packs.items() if any(lock["kind"] == "swap" for lock in program["locks"])]
+        programs = {old.split()[0] for _, program in wants for lock in program["locks"] if lock["kind"] == "swap" for old in lock["swap"]["old"]}
+        if not programs or not any(os.path.basename(x.words[0].value) in programs for x in spots(command, self.folder, self.at)):
+            return command, "", ""
+        with self._state() as s:
+            known = self._known(s)
+            of: dict[int, str] = {}
+
+            def fired(spot: Spot) -> list[Fired]:
+                if os.path.basename(spot.words[0].value) not in programs:
+                    return []
+                got = read(spot.text, self.folder, at=(spot.folder or "",), wanted=self.commands)
+                facts = [("command.text", command), *(("command.runs", x) for x in got.runs), *(("command.names", x) for x in got.names), *known]
+                out = []
+                for pack, program in wants:
+                    for f in apply(program, [*facts, *self._around(program)], "command").fired:
+                        if f.kind == "swap":
+                            of[id(f)] = pack
+                            out.append(f)
+                            kept.append(f)
+                return out
+
+            kept: list[Fired] = []  # keeps the ids of the rules apart
+            now, changes = changed(command, self.folder, self.at, fired)
+            told = []
+            for c in changes:
+                pack, f = of[id(c.rule)], c.rule
+                if not c.now:
+                    if installed(os.path.basename(c.was.split()[0])):  # it must not run, and nothing can be put in its place without guessing
+                        self._record("command", command, pack, f, "refused")
+                        self.tell(f"refused by the rule “{f.rule}”  {' '.join(command.split())[:100]}")
+                        return command, "", f"{heard('Not allowed', f)} HX could not exchange it here, because {c.why}. Send the command that the rule asks for."
+                    continue
+                self._record("command", c.was, pack, f, f"changed to: {c.now}")
+                first = f"{pack}/{f.rule}" not in s["reminded"]
+                s["reminded"] += [f"{pack}/{f.rule}"] * first
+                self.tell(f"{c.was.split()[0]} → {c.now.split()[0]}: {f.say}") if first else None
+                told.append(f"HX runs `{c.now}` instead of `{c.was}`" + (f", as the user's rules want. {f.say}" * first if pack != "machine" else f". {f.say}" * first) + "." * (not first))
+            return now, "\n".join(told), ""
+
+    def _project(self) -> list[str]:
+        """what this project is called: the name of its folder, and owner/name and name from where it was cloned"""
+        if self.names is None:
+            try:
+                url = subprocess.run(["git", "config", "--get", "remote.origin.url"], cwd=self.folder, capture_output=True, text=True, timeout=10).stdout.strip()
+            except (OSError, subprocess.SubprocessError):
+                url = ""
+            m = re.search(r"[:/]([^/:]+/([^/:]+?))(?:\.git)?/*$", url)
+            self.names = list(dict.fromkeys([self.folder.name, *([m[1], m[2]] if m else [])]))
+        return self.names
+
+    def _around(self, program: dict[str, Any]) -> list[Fact]:
+        """what the rules want to know about this machine and this project: which programs are installed, which files exist"""
+        facts: list[Fact] = [("installed", x) for x in named(program, "installed") if installed(x)]
+        for x in named(program, "exists"):
+            try:
+                found = [str(f.relative_to(self.folder)) for f in itertools.islice(self.folder.glob(x), 100)] if any(c in x for c in "*?[") else [x] * os.path.exists(self.folder / os.path.expanduser(x))
+            except (OSError, ValueError, NotImplementedError):
+                found = []
+            facts += [("exists", f) for f in found]
+        return facts
+
     def before(self, command: str) -> tuple[str, str]:
         """(why the command does not run, or nothing; what the agent is reminded of)"""
         if "command" not in self.about:
@@ -189,7 +268,7 @@ class Guard:
                 return "", ""
             with self._state() as s:
                 return self._starting(s), ""
-        got = read(command, self.folder, at=(self.at,))
+        got = read(command, self.folder, at=(self.at,), wanted=self.commands)
         with self._state() as s:
             known = [("command.text", command), *self._known(s)]
             # Outside HX, standalone tool hooks have no user request to interpret.
@@ -207,7 +286,7 @@ class Guard:
                 # The same command can commit different files next time. An interactive
                 # answer is for this attempt, not a standing exception on disk.
                 s["agreed"] = [a for a in s["agreed"] if a[1] != command]
-            why, notes = self._speak(s, "command", command, *([*(("command.runs", x) for x in r.runs), *(("command.names", x) for x in r.names), *known] for r in ([got] if len(got.parts) < 2 else [got, *got.parts])))
+            why, notes = self._speak(s, "command", command, *views(got, known))
             if commit and not why and self._request() != instructions:
                 # An answer to an earlier confirmation does not override a new instruction.
                 why = "The request changed during approval. The commit was not started. Check the latest instructions."
@@ -224,10 +303,10 @@ class Guard:
     def checked(self, command: str, code: int | None, key: str = "") -> tuple[str, bool]:
         """Message to the worker and whether the files it checked survived the guard."""
         with self._state() as s:
-            got = read(command, self.folder, at=(self.at,)) if self.facts & {"run", "passed"} else Read()
+            got = read(command, self.folder, at=(self.at,), wanted=self.commands) if self.facts & {"run", "passed", "file.written_by"} else Read()
             s["did"] = list(dict.fromkeys([*s["did"], *got.runs]))[-3000:]
             tree = s["tree"]
-            told, intact = self._files(s)
+            told, intact = self._files(s, got.runs)
             if not intact:
                 # Even exit 0 cannot prove a check on files that had to be reverted.
                 s["passed"] = []
@@ -253,7 +332,8 @@ class Guard:
         s["passed"] = list(dict.fromkeys([*s["passed"], *passed]))[-3000:]
         s["hidden"] = [x for x in dict.fromkeys([*s.get("hidden", []), *runs]) if x not in s["passed"]][-1000:]
 
-    def _files(self, s: dict[str, Any]) -> tuple[str, bool]:
+    def _files(self, s: dict[str, Any], by: list[str] | None = None) -> tuple[str, bool]:
+        """checks what has changed. by: what the command that has just ended has run"""
         if not self.watch_files:
             return "", True
         s["active"] = max(0, s.get("active", 0) - 1)
@@ -268,7 +348,7 @@ class Guard:
         s.pop("pending_check", None)
         told, back = [], []
         for sort, name in changes:
-            why, notes = self.file(s, name, new=sort == "A", deleted=sort == "D")
+            why, notes = self.file(s, name, new=sort == "A" or name in s.get("created", ()), deleted=sort == "D", by=by)
             told += notes
             if why:
                 back.append((sort, name))
@@ -279,21 +359,22 @@ class Guard:
                       + (f" HX cannot tell who saved a file during a command. A copy is in {self.home / 'put-back'}" if any(sort != "D" for sort, _ in back) else ""))
             now = self.marks.take()
         kept = [name for change in changes if change not in back for name in change[1:]]
+        s["created"] = [n for n in dict.fromkeys([*s.get("created", []), *(n for sort, n in changes if sort == "A" and (sort, n) not in back)]) if ("D", n) not in changes][-5000:]  # it stays new while the agent goes on writing it
         if kept:
             s["changed"], s["passed"] = list(dict.fromkeys([*s["changed"], *kept]))[-5000:], []
         s["tree"] = now
         return "\n".join(told), not back
 
-    def file(self, s: dict[str, Any], name: str, *, new: bool = False, deleted: bool = False) -> tuple[str, list[str]]:
+    def file(self, s: dict[str, Any], name: str, *, new: bool = False, deleted: bool = False, by: list[str] | None = None) -> tuple[str, list[str]]:
         if "edit" not in self.about:
             return "", []
-        facts = [("file", name), ("file.path", name, name), *[("file.new", name)] * new, *[("file.deleted", name)] * deleted, *self._known(s)]
+        facts = [("file", name), ("file.path", name, name), *[("file.new", name)] * new, *[("file.deleted", name)] * deleted, *(("file.written_by", name, x) for x in by or []), *self._known(s)]
         return self._speak(s, "edit", f"{'delete' if deleted else 'create' if new else 'change'} {name}", facts)
 
     def edit(self, name: str) -> tuple[str, str]:
         """before a program writes a file with a tool of its own"""
         with self._state() as s:
-            why, notes = self.file(s, name, new=not (self.folder / name).exists())
+            why, notes = self.file(s, name, new=not (self.folder / name).exists() or name in s.get("created", ()))
             return why or self._starting(s), "\n".join(notes)
 
     def edits(self, files: list[tuple[str, bool, bool]]) -> tuple[str, str]:
@@ -301,7 +382,7 @@ class Guard:
         with self._state() as s:
             told: list[str] = []
             for name, new, deleted in files:
-                why, notes = self.file(s, name, new=new, deleted=deleted)
+                why, notes = self.file(s, name, new=new or name in s.get("created", ()), deleted=deleted)
                 told += notes
                 if why:
                     return why, ""

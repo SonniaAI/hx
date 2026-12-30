@@ -55,6 +55,18 @@ Ask before running `npm install`,
   because this adds a package.
 ```
 
+**Run another command instead.** HX exchanges the command before it runs and tells the model, so no time is lost on a second attempt.
+
+```rules
+Run `pnpm *` instead of `npm *`,
+  if `pnpm-lock.yaml` exists,
+  because this project uses pnpm.
+```
+
+The `*` is whatever follows the command: `npm install lodash` becomes `pnpm install lodash`. Without a `*`, HX exchanges only that exact command. The new command still has to pass your other rules. If HX cannot exchange it safely, for example inside quotes for another shell, it refuses the command and names the one to use. In Claude Code, your own permissions apply to the new command. Other coding agents are told which command to run.
+
+HX does this by itself for some programs that are missing on your machine. If you do not have `rg`, a search runs with `git grep` or `grep`. `python` runs as `python3` if that is the name on your system. `/rules` shows the full list under “Machine”.
+
 **Give a reminder.** HX passes this note to the model once per request. A reminder does not block the work.
 
 ```rules
@@ -75,6 +87,14 @@ Use `must pass` when the result matters. Run the test on its own: piping the out
 Run `make format` before committing.
 ```
 
+**Protect generated files.** Name the command that writes them, so the generator still works and only edits by hand are undone.
+
+```rules
+Never change `src/api/gen/*`,
+  except with `make gen`,
+  because these files are generated.
+```
+
 ## Narrow a rule
 
 Put paths and commands in backticks. Use `*` for a pattern, `if` for a condition and `unless` or `except` for an exception.
@@ -88,7 +108,8 @@ Ask before running `npm publish`,
 
 | Condition | What HX checks |
 |---|---|
-| the file is new; it has been deleted; its path is `src/*` | The file that just changed |
+| the file is new | HX created it in this conversation, and it is not committed yet |
+| the file has been deleted; its path is `src/*` | The file that just changed |
 | `src/*` has changed | Changes in this request |
 | more than 20 files have changed | Number of files changed |
 | any file has changed | Whether anything changed |
@@ -97,6 +118,9 @@ Ask before running `npm publish`,
 | the request is a question | Question, change, operation or job |
 | the request contains `migration` | Your request, including follow-ups during the work |
 | the branch is `main` | Current Git branch |
+| the project is `acme/shop` | Owner and name from the Git remote `origin`, or the folder's name |
+| `pnpm-lock.yaml` exists | A file or folder in your project |
+| `uv` is installed; `uv` is not installed | Programs on this machine |
 | the request has taken more than 30 minutes | Elapsed time |
 | the request has cost more than $2 | Estimated model cost so far |
 

@@ -142,16 +142,30 @@ def freehand(e: dict[str, Any]) -> int:
         late.unlink()
         print(f"{told}\nThis command has not run yet. Send it again if it still makes sense.", file=sys.stderr)
         return 1
-    why, _ = g.before(command)
+    why, _ = before(g, command)
     if why:
         print(to_user(why), file=sys.stderr)
         return 1
     return 0
 
 
+def before(g: Guard, command: str) -> tuple[str, str]:
+    """(why the command does not run, or nothing; what the agent hears). For agents that run only what they have written themselves: they are told what to run instead"""
+    now, _, why = g.changed(command)
+    if now != command and not why:
+        why = f"A rule wants another command here. Run this one: {now}"
+    return (why, "") if why else g.before(command)
+
+
 def decided(decision: str, why: str) -> dict[str, Any]:
     """before a tool runs: deny or ask with a reason, or only something to hear"""
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", **({"permissionDecision": decision, "permissionDecisionReason": why} if decision else {"additionalContext": why})}}
+
+
+def other(given: dict[str, Any], command: str, told: str, ask: str = "") -> dict[str, Any]:
+    """Claude Code runs another command than the one that the model has written. Your own permissions decide about that one as about any other"""
+    decision = {"permissionDecision": "ask", "permissionDecisionReason": ask} if ask else {}
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", **decision, "updatedInput": {**given, "command": command}, "additionalContext": told}}
 
 
 def claude(e: dict[str, Any]) -> dict[str, Any]:
@@ -162,10 +176,14 @@ def claude(e: dict[str, Any]) -> dict[str, Any]:
         return {"decision": "block", "reason": why} if why else {}
     if event == "PreToolUse":
         g.begin()
+        command = str(given.get("command") or "")
+        now, told, why = g.changed(command) if tool == "Bash" else (command, "", "")
         try:
-            why, note = g.before(str(given.get("command") or "")) if tool == "Bash" else g.edit(inside(str(given.get("file_path") or given.get("notebook_path") or ""), g))
+            why, note = (why, "") if why else g.before(now) if tool == "Bash" else g.edit(inside(str(given.get("file_path") or given.get("notebook_path") or ""), g))
         except AskUser as exc:
-            return decided("ask", str(exc))
+            return decided("ask", str(exc)) if now == command else other(given, now, told, str(exc))
+        if now != command and not why:
+            return other(given, now, "\n".join(x for x in (told, note) if x))
         return decided("deny", why) if why else decided("", note) if note else {}
     told = g.after(str(given.get("command") or ""), 0 if event == "PostToolUse" else 1) if tool == "Bash" else g.whole_run()
     return {"decision": "block", "reason": told} if told else {}
@@ -206,7 +224,7 @@ def codex(e: dict[str, Any]) -> dict[str, Any]:
         return {"decision": "block", "reason": why} if why else {}
     if event == "PreToolUse":
         g.begin()
-        why, note = g.before(command) if tool == "Bash" else g.edits([(inside(p, g), new, gone) for p, new, gone in patched(command)]) if tool == "apply_patch" else ("", "")
+        why, note = before(g, command) if tool == "Bash" else g.edits([(inside(p, g), new, gone) for p, new, gone in patched(command)]) if tool == "apply_patch" else ("", "")
         return decided("deny", to_user(why)) if why else decided("", note) if note else {}
     key = str(e.get("tool_use_id") or "")
     told = g.after(command, exit_codes(record, {key}).get(key), key) if tool == "Bash" else g.whole_run()
@@ -225,7 +243,7 @@ def antigravity(e: dict[str, Any]) -> dict[str, Any]:
         return {"overwriteResult": f"{e.get('result') or ''}\n[{told}]"} if told else {}
     g.begin()
     try:
-        why, _ = g.before(command) if name == "run_command" else g.edit(inside(str(given.get("Path") or ""), g))
+        why, _ = before(g, command) if name == "run_command" else g.edit(inside(str(given.get("Path") or ""), g))
     except AskUser as exc:
         return {"decision": "force_ask", "reason": str(exc)}
     return {"decision": "deny", "reason": why} if why else {}

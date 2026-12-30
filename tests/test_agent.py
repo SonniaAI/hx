@@ -154,6 +154,78 @@ class Steps(Case):
         self.session(small).ask("What is x?", "question")
         self.assertEqual(len(small.jobs), 3, "who names the kind gets the thorough answer")
 
+    def test_a_question_that_needs_nothing_from_the_project_gets_one_reply_of_the_strong_model(self):
+        form = '{"wants": "answer", "may_change_files": "no", "names_a_result": "no", "one_action": "no", "one_look": "no", "at_once": "%s", "asks": 1}'
+        said = lambda answer="Gold.", certainty="certain", project="no": json.dumps({"answer": answer, "certainty": certainty, "needs_the_project": project})  # noqa: E731
+
+        def ask(reply, at_once="yes", kind="", reviewer=True):
+            self.told = []
+            self.small = Fake(self.project, [form % at_once], lambda job: "From the project.")
+            self.strong = Fake(self.project, [reply], name="strong") if reviewer else None
+            return self.session(self.small, self.strong, tell=self.told.append).ask("Which element is Au?", kind)
+
+        p, done = ask(said())
+        self.assertEqual(([x["step"] for x in done.steps], done.kind, done.text, self.small.jobs), (["classify", "know"], "question", "Gold.", []))
+        self.assertEqual(self.strong.asked[0][1], "Which element is Au?")
+        self.assertAlmostEqual(p["dollars"], 0.02)
+        self.assertIn("one reply of the strong model", " ".join(self.told))
+        self.assertIn("**This is a guess.**", ask(said(certainty="guess"))[1].text)
+        self.assertIn("does not know", ask(said(certainty="unknown"))[1].text)
+        for reply, line in ((said("", project="yes"), "needs a look into the project"), (said("In a.py.", project="yes"), "needs a look into the project"), (said("  "), "needs a look into the project"), (None, "No answer from the strong model")):
+            _, done = ask(reply)
+            self.assertEqual(([x["step"] for x in done.steps][:2], len(self.small.jobs), done.short), (["classify", "know"], 3, "From the project."), reply)
+            self.assertIn(line, " ".join(self.told))
+        for more in ({"at_once": "no"}, {"kind": "question"}, {"reviewer": False}):
+            _, done = ask(said(), **more)
+            self.assertEqual((len(self.small.jobs), done.short, self.strong.asked if self.strong else []), (3, "From the project.", []), more)
+
+    def test_a_reply_that_is_no_form_is_asked_for_once_more(self):
+        form = '{"wants": "answer", "may_change_files": "no", "names_a_result": "no", "at_once": "yes", "asks": 1}'
+        strong = Fake(self.project, ["Gold, of course.", '{"answer": "Gold.", "certainty": "certain", "needs_the_project": "no"}'], name="strong")
+        _, done = self.session(Fake(self.project, [form], lambda job: "From the project."), strong).ask("Which element is Au?")
+        self.assertEqual((done.text, len(strong.asked)), ("Gold.", 2))
+
+    def test_a_follow_up_from_knowledge_knows_what_was_said(self):
+        form = '{"wants": "answer", "may_change_files": "no", "names_a_result": "no", "at_once": "yes", "asks": 1}'
+        said = '{"answer": "%s", "certainty": "certain", "needs_the_project": "no"}'
+        strong = Fake(self.project, [said % "Gold.", said % "79."], name="strong")
+        s = self.session(Fake(self.project, [form, form]), strong)
+        s.ask("Which element is Au?")
+        _, done = s.ask("And its number?")
+        self.assertEqual(done.text, "79.")
+        for words in ("Which element is Au?", "Gold.", "# The question now", "And its number?"):
+            self.assertIn(words, strong.asked[1][1])
+
+    def test_a_strong_model_that_is_away_does_not_hold_up_a_question(self):
+        class Away(Fake):
+            def ask(self, *a, **k):
+                self.asked.append(a)
+                self.trouble = "overloaded"
+                return None, {"in": 0, "cached": 0, "out": 0, "dollars": 0.0}
+
+        form = '{"wants": "answer", "may_change_files": "no", "names_a_result": "no", "at_once": "yes", "asks": 1}'
+        strong, began = Away(self.project, name="strong"), time.time()
+        _, done = self.session(Fake(self.project, [form], lambda job: "From the project."), strong).ask("Which element is Au?")
+        self.assertEqual((done.short, len(strong.asked)), ("From the project.", 2))
+        self.assertLess(time.time() - began, 30)
+
+    def test_a_kind_of_request_with_a_model_of_its_own(self):
+        def ask(worker, request="Make x larger", form=CHANGE, kind="change"):
+            self.told = []
+            self.small, self.strong = Fake(self.project, [form], [edits("x = 9\\n"), edits("x = 8\\n")]), Fake(self.project, [json.dumps({"points": [remark("negative numbers", 4)]})], name="strong")
+            return self.session(self.small, self.strong, workers={kind: worker}, tell=self.told.append).ask(request)
+
+        other = Fake(self.project, [], [edits("x = 2\\n"), edits("x = 3\\n", "completed")], name="other")
+        p, done = ask(other)
+        self.assertEqual(([x["step"] for x in done.steps], done.text, self.small.jobs, len(other.jobs)), (["classify", "work", "review", "complete"], "completed", [], 2))
+        self.assertEqual((p["models"]["small"], p["models"]["worker"]), ("small", "other"))
+        self.assertIn("other works on this change, as you have set", self.told)
+        same = Fake(self.project, [], [edits("x = 4\\n", "done by the strong one")], name="strong")
+        p, done = ask(same)
+        self.assertEqual(([x["step"] for x in done.steps], done.text, self.strong.asked), (["classify", "work"], "done by the strong one", []), "nobody reviews his own work")
+        p, done = ask(Fake(self.project, [], [], name="other"), kind="job")
+        self.assertEqual(([x["step"] for x in done.steps][:2], len(self.small.jobs) > 0, "worker" in p["models"]), (["classify", "work"], True, False), "a change is no job")
+
     def test_a_question_is_shared_and_changes_nothing(self):
         def part(job):
             if job.step == "trials":
@@ -363,6 +435,29 @@ class Steps(Case):
 
 def form(*rows, left_open="", said="All done."):
     return said + "\n\n```hand-in\n" + json.dumps({"requirements": [dict(zip(("what", "state", "command", "expect", "remark"), r)) for r in rows], "left_open": left_open}) + "\n```"
+
+
+class Conversations(Case):
+    def test_a_file_of_the_request_before_is_new_until_it_is_committed(self):
+        rule = {"rule": "old", "kind": "lock", "on": ["edit"], "say": "Write a new one.", "when": [["is", "file.path", ["?f", "?p"]], ["like", "?p", "migrations/*"], ["not", "file.new", ["?f"]]]}
+        told = []
+
+        def writes(text):
+            def act(job):
+                job.guard.before("write")
+                (self.project / "migrations/2.sql").write_text(text)
+                told.append(job.guard.after("write", 0))
+                return "Done."
+            return act
+        s = Session(self.project, Fake(self.project, acts=[writes("a"), writes("b"), writes("c")]), None, packs={"mine": {"language": 1, "pack": "mine", "things": [], "strata": [], "locks": [rule]}})
+        s.ask("Add a migration", "operation")
+        s.ask("Correct its name", "operation")
+        self.assertEqual((told, (self.project / "migrations/2.sql").read_text()), (["", ""], "b"))
+        git(self.project, "add", "-A")
+        git(self.project, "commit", "-qm", "migration")
+        s.ask("Once more", "operation")
+        self.assertIn("reverted migrations/2.sql", told[2])
+        self.assertEqual((self.project / "migrations/2.sql").read_text(), "b")
 
 
 class Jobs(Case):

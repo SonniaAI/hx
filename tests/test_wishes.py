@@ -20,6 +20,14 @@ CHECK, GET, PUT = ("POST", "/v1/rules/check"), ("GET", "/v1/rules"), ("PUT", "/v
 
 
 class Filter(unittest.TestCase):
+    def test_a_general_rule_does_not_slip_under_a_project(self):
+        old = "# Mine\n\n## A\nNever push.\n\n# From AGENTS.md of acme/shop\nThese rules hold only in the project `acme/shop`.\n\n## B\nNever run `npm`.\n"
+        self.assertEqual(wishes.joined(old, "## C\nNever run `x`.\n"), old.replace("\n\n# From", "\n\n## C\nNever run `x`.\n\n# From"))
+        new = "# From CLAUDE.md of acme/web\nThese rules hold only in the project `acme/web`.\n\n## D\nNever run `y`."
+        self.assertEqual(wishes.joined(old, new), old + "\n" + new + "\n")
+        self.assertEqual(wishes.joined("", "Never push."), "Never push.\n")
+        self.assertEqual(wishes.joined("These rules hold only in the project `a`.\nNever push.", "Never run `x`."), "Never run `x`.\n\nThese rules hold only in the project `a`.\nNever push.\n")
+
     def test_what_sounds_like_a_preference(self):
         for text in ("Fix the import. Always run the linter before you finish.", "never touch generated files", "From now on use pnpm", "in future, ask me first", "Don't ever push", "don’t ever push", "Run the tests every time", "stop using npm here"):
             self.assertTrue(wishes.maybe(text), text)

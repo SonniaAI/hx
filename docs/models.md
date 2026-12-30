@@ -8,6 +8,20 @@ Start `hx` in your project. Choose the **working model** that will answer questi
 
 The conversation estimate includes the working model, the reviewer and steps such as classifying your request. If you interrupt a job and continue it, HX keeps the usage already reported. `/resume` shows the estimate for each conversation. **Partial** means HX could price only part of the work. **Cost unavailable** means HX has no usable price. A provider may not report usage before a disconnection. Older conversations may be missing charges, and separate activities such as creating rules and running trials are not included.
 
+## Give a kind of request its own model
+
+HX recognizes four kinds of requests: questions about the project, changes, single operations and jobs with a result that can be checked. All of them go to your working model unless you assign another one:
+
+```sh
+hx models                                          # show which model does what
+hx models change claude/claude-opus-5-6:low        # changes go to this model
+hx models change none                              # changes go to the working model again
+```
+
+In a conversation, `/models` does the same. Write a model as `ENGINE/MODEL:EFFORT`, as in `hx setup`. If you assign the model that is also your reviewer, HX skips the review, because a model should not approve its own work.
+
+**Questions that need nothing from the project** go to the reviewer. It gives one reply without opening files. HX marks a reply that the model is unsure about. If the question does need the project, or the reviewer does not answer, your working model takes over. Without a reviewer, the working model answers all questions.
+
 ## Sign in to your provider
 
 Use the command for your account. Signing in to Sonnia with `hx login` is separate and not required to use the free agent.

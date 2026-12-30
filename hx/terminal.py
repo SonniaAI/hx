@@ -35,7 +35,7 @@ from .marks import link_above
 from .models import ENGINES, Engine, FreeHand, Job, Spec, Stopped, Trouble, Used, _worker, engine, known
 from .rules import coding, painted
 from .session import NOTICED, Past, Session, dollars, price, short, unreviewed
-from .setup import OFFERS, Setup, SetupError, options, ready, spec_of
+from .setup import OFFERS, Setup, SetupError, assignment, options, ready, spec_of
 from .voice import dress, of_library, ours, ours_in
 from .words import an
 
@@ -52,7 +52,7 @@ COMMANDS = {
     "/privacy": "what HX shares, the last trace, opting out, deletion",
     "/account": "the connected account and its rules",
 }
-QUIET = {"/hooks", "/guard"}  # they work, and the menu does not show them
+QUIET = {"/hooks", "/guard", "/models"}  # they work, and the menu does not show them
 WHILE_BUSY = {"/rules", "/why", "/all", "/account", "/privacy"}
 FRONT = ("work", "answer", "explain", "complete", "stay")  # the steps that run in the open conversation
 LONG = 25  # words: a message as long as this is a request of its own, also in an open conversation
@@ -186,8 +186,8 @@ class Talk(Session):
 
     screen: "Terminal"
 
-    def _coder(self, p: Past, before: str = "") -> Coder:
-        coder = super()._coder(p, before)
+    def _coder(self, p: Past, before: str = "", created: list[str] | None = None) -> Coder:
+        coder = super()._coder(p, before, created)
         self.screen.coder, coder.announce = coder, self.screen.announce  # type: ignore[method-assign]
         self.screen.keep()  # now, so that "go on" finds the request if this process is killed
         return coder
@@ -232,6 +232,7 @@ class Terminal(ui.Interactive):
         self.decided = 0  # decisions of hooks that have been shown
         self.small: Engine | None = None
         self.reviewer: Engine | None = None
+        self.workers: dict[str, Engine] = {}
         self.block, self.now, self.form = False, "", None
         self.asking_lock, self.later, self.speakers = threading.Lock(), [], set()
         self.alone = False  # in a step in which no model writes to the screen
@@ -333,6 +334,7 @@ class Terminal(ui.Interactive):
         self.small, self.reviewer = Here(self, engine(s.small, self.cwd, self.told)), engine(s.reviewer, self.cwd, self.told) if s.reviewer else None
         t = self.talk
         t.small, t.reviewer, t.note, t.hours, t.packs = self.small, self.reviewer, s.note, s.hours, account.packs(s.allow, s.safety)
+        t.workers = self.workers = {k: Here(self, engine(m, self.cwd, self.told)) for k, m in s.workers.items()}
         t.over = self.over
         a = self.agent
         a.added = self.added
@@ -370,6 +372,11 @@ class Terminal(ui.Interactive):
                 self.kept["titled"] = True
                 fh.set_title(self.dir, short(text, 60))
             self.keep()
+        if any(s["step"] == "know" and s.get("knew") for s in done.steps):  # no model has written this to the screen
+            self.kept["aside"] = True
+            self.keep()
+            self.flush()
+            self.renderer.info(ui.Md(done.text))
         self.closing(p, done)
         return "replied", done.short or done.text
 
@@ -435,7 +442,7 @@ class Terminal(ui.Interactive):
         out = Text.from_ansi(painted(rule.strip(), got.get("marks") or []))
         for r in got.get("rules") or []:
             out.append(f"\n\nHX understands: {r.get('reads', '')}", "dim")
-            if r.get("example") and r.get("kind") in ("lock", "ask", "remind"):
+            if r.get("example") and r.get("kind") in ("lock", "ask", "remind", "swap"):
                 out.append(f"\nApplies for example to: {' '.join(r['example'])}", "dim")
         self.renderer.info(out)
 
@@ -569,10 +576,11 @@ class Terminal(ui.Interactive):
         self.flush()
         assert self.coder is not None
         step, rule = steps[0][0], self.coder.rule_of(steps[0])[0]
-        self.alone = step in ("classify", "join", "review")
+        self.alone = step in ("classify", "know", "join", "review")
         who = self.reviewer.name if self.reviewer else ""
         line, self.now = {
             "classify": ("", "Reading the request"),
+            "know": (f"Question: needs nothing from the project, so {who} gives one reply", f"{who} is answering"),
             "answer": ("Question: one run looks it up", ""),
             "part": ("Question: this run explains, two more collect names and values and run experiments", ""),
             "join": ("", "Joining the three parts"),
@@ -619,6 +627,8 @@ class Terminal(ui.Interactive):
                 self.told(f"refused by the rule “{d['rule']}”")
             elif d["outcome"] == "reminded":
                 self.told(f"reminded by the rule “{d['rule']}”")
+            elif d["outcome"].startswith("changed to: "):
+                self.told(f"changed by the rule “{d['rule']}”: {' '.join(d['outcome'][12:].split())[:120]}")
         self.decided = len(found)
 
     def may_there(self, what: str, say: str, pack: str = "", rule: str = "") -> bool:
@@ -666,7 +676,7 @@ class Terminal(ui.Interactive):
             said[0] += 1
             begins = said[0] == 1
             yours = begins and job.step != "complete"  # your words, and not a message of HX
-            if yours and talked and self.coder and self.coder.before:
+            if yours and talked and self.coder and self.coder.before and not self.kept.pop("aside", False):  # an answer of the reviewer is not in its conversation
                 text = text.replace(f"{self.coder.before}\n\n{OPEN[1]}", "", 1)  # the model has this conversation before it
             if not (yours and text == self.request):
                 line = "" if yours else "HX: complete the work" if begins else "HX: go on with the job" if job.step == "stay" else "HX: what is left open"
@@ -734,7 +744,7 @@ class Terminal(ui.Interactive):
         super().interrupt()
         if self.coder:
             self.coder.stopped.set()
-        for m in (self.small, self.reviewer):
+        for m in (self.small, self.reviewer, *self.workers.values()):
             if m:
                 m.stop()
 
@@ -888,7 +898,8 @@ class Terminal(ui.Interactive):
 
     def models_line(self) -> str:
         s = self.setup
-        return f"{s.small.model}{f' ({s.small.effort})' if s.small.effort else ''} works, {s.reviewer.model + ' reviews' if s.reviewer else 'nobody reviews'}" if s else "no model yet"
+        own = "".join(f", {m.model}{f' ({m.effort})' if m.effort else ''} takes {k}s" for k, m in s.workers.items()) if s else ""
+        return f"{s.small.model}{f' ({s.small.effort})' if s.small.effort else ''} works{own}, {s.reviewer.model + ' reviews' if s.reviewer else 'nobody reviews'}" if s else "no model yet"
 
     def footer_parts(self) -> tuple[str, float | None, str]:
         s, room = self.setup, self.c.width
@@ -1004,6 +1015,22 @@ class Terminal(ui.Interactive):
             self.setup.reviewer = got if isinstance(got, Spec) else None
             self.save()
         self.say(self.models_line() + ".", "dim")
+
+    def hx_models(self, arg: str) -> None:
+        from .cli import assign
+
+        if self.setup is None:
+            return self.say("No model is configured. /model lists what is available.", "err")
+        words = arg.split()
+        if len(words) == 2:
+            try:
+                assign(self.setup, *words)
+            except SetupError as exc:
+                return self.say(str(exc), "err")
+            self.save()
+        elif words:
+            return self.say("/models KIND MODEL, for example: /models change claude/claude-opus-5-6:low. The kinds are question, change, operation and job; none instead of a model takes it back.", "dim")
+        self.say(assignment(self.setup), "dim")
 
     def resume(self) -> None:
         """the conversations of HX in this folder; FreeHand's own are its own affair"""

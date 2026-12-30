@@ -259,8 +259,14 @@ def _worker() -> Any:
         def tool_bash(self, args: dict[str, Any], k: int) -> str:
             job, command = self.job, str(args.get("command") or "")
             assert job is not None
+            why = note = other = ""
+            if job.guard:  # another command may have to run in its place; the rules then judge that one
+                command, other, why = job.guard.changed(command, here=True)
+                args = args | {"command": command}
             job.watch(job.step, command)
-            why, note = job.guard.before(command) if job.guard else ("", "")
+            if job.guard and not why:
+                why, note = job.guard.before(command)
+            note = "\n".join(x for x in (other, note) if x)
             if why:
                 job.ran("bash", command, False, 0.0)
                 return f"[the command was not run] {why}"

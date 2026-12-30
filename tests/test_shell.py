@@ -10,6 +10,25 @@ class Shell(unittest.TestCase):
         for w in wanted:
             self.assertIn(w, got, command)
 
+    def test_other_names_of_the_same_program(self):
+        self.runs("python3 tools/a.py --all", "python tools/a.py", "python3 tools/a.py", "python tools/a.py --all")
+        self.runs("python -m venv x", "python3 -m", "python3 venv")
+        self.runs("pip3.12 install a", "pip install a", "pip3 install a")
+        self.runs(".venv/bin/python -m pytest", ".venv/bin/python", "python")
+        self.runs("./scripts/build.sh fast", "scripts/build.sh fast", "build.sh fast")
+        self.assertNotIn("python3-config", read("python3-config --libs", "/w").runs[1:])
+
+    def test_a_command_with_options_is_what_a_rule_names(self):
+        rules = ("git push -u origin main", "pnpm exec tsc -p a/tsconfig.json --noEmit", "docker run --privileged *", "claude-flow memory store --namespace patterns", "kubectl apply -f prod/*", "sudo npm install -g", "pytest -m slow", "tool --mode=fast", "go test ./...")
+        for line, wanted in (
+            ("git push -u origin main", 0), ("git push origin main -u", 0), ("git push origin main", None), ("git push -u origin dev", None), ("pnpm exec tsc --noEmit -p a/tsconfig.json", 1), ("pnpm exec tsc -p b/tsconfig.json --noEmit", None), ("pnpm exec tsc -p a/tsconfig.json", None),
+            ("docker run -v a:b --privileged x sh", 2), ("docker run x", None), ("npx claude-flow memory store --key k --value 'v w' --namespace patterns", 3), ("claude-flow memory list --namespace patterns", None), ("kubectl -n x apply -f prod/a.yaml", 4), ("kubectl apply -f dev/a.yaml", None),
+            ("sudo npm install -g x", 5), ("npm install -g x", None), ("pytest -k a -m slow t", 6), ("pytest -m 'not slow'", None), ("tool --mode=fast x", 7), ("tool --mode fast", 7), ("tool --mode=slow", None), ("bash -c 'pytest -m slow'", 6), ("echo pytest -m slow", None), ("go test ./... -run X", 8),
+        ):
+            self.assertEqual([t for t in rules if t in read(line, "/w", wanted=dict.fromkeys(rules, True)).runs], [] if wanted is None else [rules[wanted]], line)
+        for line, runs in (("rm -rf *", True), ("rm -r -f *", True), ("rm -rf build", False), ("rm -rf a*", False)):  # here the star stands for itself
+            self.assertEqual("rm -rf *" in read(line, "/w", wanted={"rm -rf *": False}).runs, runs, line)
+
     def test_plain(self):
         self.runs("git push origin main --force", "git", "git push", "git push origin", "git push --force")
         self.runs("rm -rf build dist", "rm -r", "rm -f", "rm -r build", "rm -r dist")
