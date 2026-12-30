@@ -28,11 +28,11 @@ Use the command for your account. Signing in to Sonnia with `hx login` is separa
 
 | Access | Sign-in | Working model | Reviewer |
 |---|---|---|---|
-| ChatGPT plan, built in | `hx login chatgpt` | GPT-6.2, low | GPT-6.3 Astra, medium |
+| ChatGPT plan, built in | `hx login chatgpt` | GPT-6.2 Sol, low | GPT-6.3 Astra, medium |
 | Claude plan, through Claude Code | `claude auth login` | Claude Sonnet 5.5, medium | Claude Opus 5.6, medium |
 | Google account, through Antigravity | `agy login` | Gemini Helium, medium | Gemini 4 Neon, high |
 | Meta account, through Muse Code | `muse login` | Muse Ember 1.1, max | |
-| OpenAI API key, built in | `hx login openai` or `OPENAI_API_KEY` | GPT-6.2, low | GPT-6.3 Astra, medium |
+| OpenAI API key, built in | `hx login openai` or `OPENAI_API_KEY` | GPT-6.2 Sol, low | GPT-6.3 Astra, medium |
 | Anthropic API key, built in | `hx login anthropic` or `ANTHROPIC_API_KEY` | Claude Sonnet 5.5, medium | Claude Opus 5.6, medium |
 | Meta API key, built in | `META_API_KEY` | Muse Ember 1.1, max | |
 
