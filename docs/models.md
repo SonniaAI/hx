@@ -8,6 +8,29 @@ Start `hx` in your project. Choose the **working model** that will answer questi
 
 The conversation estimate includes the working model, the reviewer and steps such as classifying your request. If you interrupt a job and continue it, HX keeps the usage already reported. `/resume` shows the estimate for each conversation. **Partial** means HX could price only part of the work. **Cost unavailable** means HX has no usable price. A provider may not report usage before a disconnection. Older conversations may be missing charges, and separate activities such as creating rules and running trials are not included.
 
+## How strong the reviewer has to be
+
+The reviewer checks changes and jobs. It also answers questions that need only knowledge. A small model is not enough for this part. Your working model can be as small as you like.
+
+- **Minimum:** GPT-6.2 Sol (medium). HX refuses a reviewer that it knows to be weaker.
+- **Recommended:** GPT-6.3 Astra (medium) or stronger. Every reviewer in the HX menu is at this level.
+
+If you name a model yourself, this is the effort level it needs:
+
+| Reviewer | Meets the minimum from | Recommended from |
+|---|---|---|
+| Claude Fable 5.2 | low | high |
+| Claude Opus 5.6 | low | low |
+| Claude Sonnet 5.5 | max | |
+| Claude Sonnet 5.6 | medium | high |
+| Gemini 4 Carbon | low | high |
+| Gemini 4 Neon | medium | high |
+| Gemini Helium | high | xhigh |
+| GPT-6.2 Sol | medium | max |
+| GPT-6.3 Astra | medium | medium |
+
+We set these levels by the [Artificial Analysis](https://artificialanalysis.ai) Index of 30 December 2026. HX accepts a model that it does not know, for example a local one, and reminds you of the minimum.
+
 ## Give a kind of request its own model
 
 HX recognizes four kinds of requests: questions about the project, changes, single operations and jobs with a result that can be checked. All of them go to your working model unless you assign another one:
@@ -20,7 +43,7 @@ hx models change none                              # changes go to the working m
 
 In a conversation, `/models` does the same. Write a model as `ENGINE/MODEL:EFFORT`, as in `hx setup`. If you assign the model that is also your reviewer, HX skips the review, because a model should not approve its own work.
 
-**Questions that need nothing from the project** go to the reviewer. It gives one reply without opening files. HX marks a reply that the model is unsure about. If the question does need the project, or the reviewer does not answer, your working model takes over. Without a reviewer, the working model answers all questions.
+**Questions that need nothing from the project** go to the reviewer. It gives one reply without opening files, with little effort but never below the minimum. HX marks a reply that the model is unsure about. If the question does need the project, or the reviewer does not answer, your working model takes over. Without a reviewer, the working model answers all questions.
 
 ## Sign in to your provider
 
@@ -65,4 +88,4 @@ Use `hx setup --help` for other providers. HX stores your choices in `~/.hx/setu
 
 ## Models in the research estimate
 
-The [Coding Agent Index estimate](https://hx.sonnia.ai/#number) describes the research runtime, not a measurement of this client. The cost projection uses **Muse Ember 1.1** (max) as the baseline and includes **Claude Opus 5.6** (medium) review. The question comparison used Ember alone as the working model. The change proxy averages results from Ember and **GPT-6.1 Terra** (high) where both ran; 73 of the 113 changes have only Terra results. No performance gain is credited for terminal tasks pending a stronger control.
+The [Coding Agent Index estimate](https://hx.sonnia.ai/#number) comes from our own evaluations. **Muse Ember 1.1** (max), **GPT-6.1 Terra** (high) and **GPT-6.2 Sol** (low) did the work, and **Claude Opus 5.6** (medium) reviewed changes. For questions about a codebase it includes the released client with GPT-6.2 Sol (low). For changes it still rests on our research runtime, and it counts no gain on terminal tasks. With other models, expect other results and costs.

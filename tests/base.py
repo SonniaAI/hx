@@ -47,12 +47,14 @@ class Fake(Engine):
     def __init__(self, folder: Path, answers=(), acts=(), name: str = "small") -> None:
         super().__init__(Spec("freehand", name), folder)
         self.answers, self.acts, self.asked, self.jobs, self.said, self.harder_calls = list(answers), acts if callable(acts) else list(acts), [], [], [], 0
+        self.efforts: list = []
 
     def harder(self) -> None:
         self.harder_calls += 1
 
     def ask(self, system, question, effort=None, seconds=1500):
         self.asked.append((system, question))
+        self.efforts.append(effort)
         got = self.answers.pop(0) if self.answers else None
         if got is None:
             self.trouble = "fatal: no answer in this test"

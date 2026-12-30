@@ -178,6 +178,10 @@ class Steps(Case):
         for more in ({"at_once": "no"}, {"kind": "question"}, {"reviewer": False}):
             _, done = ask(said(), **more)
             self.assertEqual((len(self.small.jobs), done.short, self.strong.asked if self.strong else []), (3, "From the project.", []), more)
+        for model, effort in (("gpt-6.2-sol", "medium"), ("gpt-6.3-astra", "medium"), ("claude-opus-5-6", "low"), ("my-model", None)):  # little effort, but never less than the minimum
+            strong = Fake(self.project, [said()], name=model)
+            self.session(Fake(self.project, [form % "yes"], lambda job: "From the project."), strong).ask("Which element is Au?")
+            self.assertEqual(strong.efforts, [effort], model)
 
     def test_a_reply_that_is_no_form_is_asked_for_once_more(self):
         form = '{"wants": "answer", "may_change_files": "no", "names_a_result": "no", "at_once": "yes", "asks": 1}'

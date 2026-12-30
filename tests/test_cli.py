@@ -66,6 +66,19 @@ class Cli(Case):
         self.assertEqual(self.hx("models", "change", "none")[0], 0)
         self.assertEqual(Setup.read().workers, {})
 
+    def test_a_reviewer_below_the_minimum_is_refused(self):
+        code, _, err = self.hx("setup", "--small", "chatgpt", "--reviewer", "gpt-6.2-sol:medium")
+        self.assertEqual(code, 0)
+        self.assertIn("meets the minimum", err)
+        code, _, err = self.hx("setup", "--reviewer", "gpt-6.2-sol:low")
+        self.assertNotEqual(code, 0)
+        self.assertIn("builtin/gpt-6.2-sol:medium", err)
+        self.assertEqual(Setup.read().reviewer.effort, "medium", "the setup stays as it was")
+        code, _, err = self.hx("setup", "--reviewer", "my-model", "--reviewer-provider", "openai-chat", "--reviewer-base", "http://localhost:8000/v1")
+        self.assertEqual((code, Setup.read().reviewer.model), (0, "my-model"))
+        self.assertIn("does not know how strong my-model is", err)
+        self.assertNotIn("strong", self.hx("setup", "--hours", "2")[2], "said once, when the reviewer is chosen")
+
     def test_a_change_goes_to_its_own_model(self):
         Setup(spec_of("chatgpt", "small"), None, workers={"change": spec_of("claude/claude-opus-5-6:low", "small")}).write()
         small, own = Fake(self.project, [CHANGE]), Fake(self.project, [], [edits("x = 2\n", "Made it two.")], name="own")

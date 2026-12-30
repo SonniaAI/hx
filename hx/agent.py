@@ -26,6 +26,7 @@ from .guard import ANYWAY, Guard
 from .marks import Marks, NoMark
 from .models import NOTHING, Engine, Job, Stopped, Trouble, Used, add
 from .rules import decide
+from .setup import effort_for_knowledge
 from .words import text
 
 SETTLE_SECONDS = 2.0  # a cancelled command may still be reporting its last writes
@@ -524,7 +525,7 @@ class Coder:
         """A question that needs nothing from the folder: one short reply of the strong model. If he does not answer, or finds that it does need the project, it goes the usual way"""
         assert self.reviewer is not None
         asked = (f"{self.before}\n\n# The question now\n\n" if self.before else "") + self.request
-        got = self._ask(self.reviewer, text("knowledge"), asked, effort="low", seconds=600, read=lambda reply: reply if isinstance(reply.get("answer"), str) and reply.get("certainty") in CERTAINTY else None, waits=(5, 0))  # somebody waits, and there is another way
+        got = self._ask(self.reviewer, text("knowledge"), asked, effort=effort_for_knowledge(self.reviewer.spec), seconds=600, read=lambda reply: reply if isinstance(reply.get("answer"), str) and reply.get("certainty") in CERTAINTY else None, waits=(5, 0))  # somebody waits, and there is another way
         if got is None or got.get("needs_the_project") == "yes" or not got["answer"].strip():
             self.facts = {f for f in self.facts if f[0] != "request.at_once"} | {("request.at_once", "no")}
             self.tell("This needs a look into the project" if got else "No answer from the strong model, so the working model takes the question")

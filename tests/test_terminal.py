@@ -373,6 +373,14 @@ class Conversation(Interface):
         first = "\n".join(self.model.asked[-2]["messages"][i]["content"] if isinstance(self.model.asked[-2]["messages"][i]["content"], str) else json.dumps(self.model.asked[-2]["messages"][i]["content"]) for i in range(len(self.model.asked[-2]["messages"])))
         self.assertIn("Au is **gold**.", first, "the model that goes on has to know what was answered here")
 
+    def test_a_reviewer_below_the_minimum(self):
+        self.open("unused", reviewer=Fake(self.project, [], name="strong"))
+        self.assertIn("meets the minimum", self.say("/reviewer gpt-6.2-sol:medium"))
+        self.assertIn("below the minimum", self.say("/reviewer gpt-6.2-sol:low"))
+        self.assertEqual(Setup.read().reviewer.effort, "medium", "the choice before stays")
+        self.app.setup.reviewer = Spec("builtin", "gpt-6.2-sol", "low")  # a setup of an earlier version
+        self.assertIn("below the minimum", self.app.models_line())
+
     def test_models_for_kinds_of_requests(self):
         self.open("unused", reviewer=Fake(self.project, [], name="strong"))
         self.assertIn("every request", self.say("/models"))

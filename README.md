@@ -33,7 +33,7 @@ cd your/project
 hx
 ```
 
-On first launch you choose a working model and a strong reviewer, or select **No reviewer**. Each uses your own subscription or API key. HX remembers your choices. Change them with `/model` and `/reviewer`, or give one kind of request [a model of its own](https://github.com/SonniaAI/hx/blob/main/docs/models.md#give-a-kind-of-request-its-own-model). Then describe what you need: a question about the codebase, a change, a single operation or a job whose result can be verified by a command.
+On first launch you choose a working model and a strong reviewer, or select **No reviewer**. The reviewer has to be at least as strong as GPT-6.2 Sol (medium). We recommend GPT-6.3 Astra (medium) or stronger. Each uses your own subscription or API key. HX remembers your choices. Change them with `/model` and `/reviewer`, or give one kind of request [a model of its own](https://github.com/SonniaAI/hx/blob/main/docs/models.md#give-a-kind-of-request-its-own-model). Then describe what you need: a question about the codebase, a change, a single operation or a job whose result can be verified by a command.
 
 | Command in a conversation | Effect |
 |---|---|

@@ -35,7 +35,7 @@ from .marks import link_above
 from .models import ENGINES, Engine, FreeHand, Job, Spec, Stopped, Trouble, Used, _worker, engine, known
 from .rules import coding, painted
 from .session import NOTICED, Past, Session, dollars, price, short, unreviewed
-from .setup import OFFERS, Setup, SetupError, assignment, options, ready, spec_of
+from .setup import MINIMUM, OFFERS, RECOMMENDED, Setup, SetupError, as_reviewer, assignment, level, options, ready, spec_of
 from .voice import dress, of_library, ours, ours_in
 from .words import an
 
@@ -899,7 +899,7 @@ class Terminal(ui.Interactive):
     def models_line(self) -> str:
         s = self.setup
         own = "".join(f", {m.model}{f' ({m.effort})' if m.effort else ''} takes {k}s" for k, m in s.workers.items()) if s else ""
-        return f"{s.small.model}{f' ({s.small.effort})' if s.small.effort else ''} works{own}, {s.reviewer.model + ' reviews' if s.reviewer else 'nobody reviews'}" if s else "no model yet"
+        return f"{s.small.model}{f' ({s.small.effort})' if s.small.effort else ''} works{own}, {s.reviewer.model + ' reviews' if s.reviewer else 'nobody reviews'}" + (f", which is below the minimum: {MINIMUM}" if s.reviewer and level(s.reviewer) == "weak" else "") if s else "no model yet"
 
     def footer_parts(self) -> tuple[str, float | None, str]:
         s, room = self.setup, self.c.width
@@ -981,14 +981,17 @@ class Terminal(ui.Interactive):
     def pick(self, part: str, arg: str, more: list[tuple[str, str]]) -> Any:
         """a way to run models -> its Spec, or the number of one of the further rows"""
         if arg:
-            return spec_of(arg, part)
+            spec = spec_of(arg, part)
+            if part == "reviewer" and (note := as_reviewer(spec)):
+                self.say(note, "dim")
+            return spec
         there = options(part)
         rows = [(getattr(OFFERS[k], part).model + f"  {getattr(OFFERS[k], part).effort}", OFFERS[k].title + ("" if ready(k) else f" · needs: {OFFERS[k].sign_in}")) for k in there]
         used = getattr(self.setup, part, None)
         ways = {i: getattr(OFFERS[k], part) for i, k in enumerate(there)}
         same = [i for i, o in ways.items() if used and (o.engine, o.model) == (used.engine, used.model) and o.options.items() <= used.options.items()]  # the ChatGPT plan and an OpenAI key offer the same model
         at = (same or [i for i, o in ways.items() if used and o.model == used.model] or [len(rows) + len(more) - 1 if part == "reviewer" and not used else 0])[0]
-        n = self.select("Working model" if part == "small" else "Reviewer", rows + more, initial=at, subtitle="Or specify one after the command: ENGINE/MODEL:EFFORT")  # Enter changes nothing
+        n = self.select("Working model" if part == "small" else "Reviewer", rows + more, initial=at, subtitle="Or specify one after the command: ENGINE/MODEL:EFFORT" + (f". The minimum is {MINIMUM}" if part == "reviewer" else ""))  # Enter changes nothing
         if n is None or n in same and ways[n].effort == used.effort:
             return None
         return ways[n] if n < len(there) else n - len(there)
@@ -1314,9 +1317,10 @@ def first_setup(select: Callable[..., int | None]) -> Setup | None:
             rows.append((f"{spec.model}  {spec.effort}", offer.title + access))
         if part == "reviewer":
             rows.append(("No reviewer", "Use the working model alone"))
+        about = f"It also answers questions that need only knowledge. Every model here is at least as strong as {RECOMMENDED}." if part == "reviewer" else "Use your own subscription or API key. No provider is selected automatically."
         n, at = 0, 0
         while n == 0:  # Enter on the heading: the marker moves on to the first model
-            n, at = select(title, rows, initial=at, subtitle="Use your own subscription or API key. No provider is selected automatically."), 1
+            n, at = select(title, rows, initial=at, subtitle=about), 1
             if n is None:
                 return None
         selected.append(getattr(OFFERS[keys[n - 1]], part) if n <= len(keys) else None)

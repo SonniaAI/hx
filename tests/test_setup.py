@@ -1,12 +1,13 @@
 import json
 import os
+from pathlib import Path
 import unittest
 from unittest import mock
 
 from base import Case
 from hx import place, setup
 from hx.models import Spec
-from hx.setup import Setup, SetupError, assignment, kind_of, spec_of
+from hx.setup import EFFORTS, LEVELS, MINIMUM, OFFERS, RECOMMENDED, Setup, SetupError, as_reviewer, assignment, effort_for_knowledge, kind_of, level, options, spec_of
 
 
 class Setups(Case):
@@ -26,6 +27,38 @@ class Setups(Case):
                 spec_of(wrong, "small")
         with self.assertRaises(SetupError):
             spec_of("muse", "reviewer")
+
+    def test_how_strong_a_reviewer_is(self):
+        for words, wanted in (("gpt-6.2-sol:low", "weak"), ("gpt-6.2-sol", "enough"), ("gpt-6.2-sol:medium", "enough"), ("gpt-6.2-sol:max", "recommended"), ("gpt-6.3-astra:low", "weak"), ("gpt-6.3-astra:medium", "recommended"),
+                              ("openai/gpt-6.3-astra:medium", "recommended"), ("claude/claude-opus-5-6:low", "recommended"), ("claude/claude-opus-5-6-20261120:low", "recommended"), ("claude/claude-sonnet-5-6:medium", "enough"),
+                              ("gpt-6.1-terra:max", "weak"), ("muse/muse-ember-1.1:max", "weak"), ("my-model", None), ("gpt-6.3-astra:persistent", None)):
+            self.assertEqual(level(spec_of(words, "reviewer")), wanted, words)
+        for key in options("reviewer"):
+            self.assertEqual(level(OFFERS[key].reviewer), "recommended", f"{key}: the menu says so of every model in it")
+        self.assertEqual((level(Spec("builtin", "gpt-6.2-sol", "medium")), level(Spec("builtin", "gpt-6.3-astra", "medium"))), ("enough", "recommended"), "the two models that name the levels")
+        for name, (least, good) in LEVELS.items():
+            self.assertTrue({least, good} <= {"", *EFFORTS} and (not good or least and EFFORTS.index(least) <= EFFORTS.index(good)), name)
+            self.assertNotEqual(level(Spec("builtin", name, effort_for_knowledge(Spec("builtin", name)) or "max")), "enough" if not least else "weak", name)
+
+    def test_a_reviewer_below_the_minimum(self):
+        for words, way in (("gpt-6.2-sol:low", "builtin/gpt-6.2-sol:medium"), ("claude/claude-sonnet-5-6:low", "claude/claude-sonnet-5-6:medium"), ("muse/muse-ember-1.1:max", "`none` works without a reviewer")):
+            with self.assertRaises(SetupError, msg=words) as c:
+                as_reviewer(spec_of(words, "reviewer"))
+            for part in (MINIMUM, RECOMMENDED, way):
+                self.assertIn(part, str(c.exception))
+        self.assertEqual(as_reviewer(spec_of("claude", "reviewer")), "")
+        self.assertIn("meets the minimum", as_reviewer(spec_of("gpt-6.2-sol:medium", "reviewer")))
+        self.assertIn("does not know how strong my-model is", as_reviewer(spec_of("my-model", "reviewer")))
+        self.assertIn(f"below the minimum, {MINIMUM}", assignment(Setup(spec_of("chatgpt", "small"), spec_of("gpt-6.2-sol:low", "reviewer"))), "a setup of an earlier version")
+        self.assertNotIn("below", assignment(Setup(spec_of("chatgpt", "small"), spec_of("claude", "reviewer"))))
+
+    def test_the_guide_names_the_same_levels(self):
+        guide = (Path(__file__).resolve().parent.parent / "docs" / "models.md").read_text()
+        table = guide.partition("| Reviewer | Meets the minimum from | Recommended from |")[2].partition("\n\n")[0]
+        rows = [[x.strip() for x in line.strip("|").split("|")] for line in table.strip().splitlines()[1:]]
+        self.assertEqual({name.lower().replace(" ", "-").replace(".", "-"): (least, good) for name, least, good in rows}, {k: v for k, v in LEVELS.items() if v[0]})
+        self.assertIn(f"**Minimum:** {MINIMUM}", guide)
+        self.assertIn(f"**Recommended:** {RECOMMENDED} or stronger", guide)
 
     def test_a_model_for_a_kind_of_request(self):
         s = Setup(spec_of("chatgpt", "small"), spec_of("claude", "reviewer"), workers={"change": Spec("claude", "claude-opus-5-6", "low")})

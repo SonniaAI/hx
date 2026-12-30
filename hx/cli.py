@@ -37,7 +37,7 @@ from typing import Any
 from . import __version__, account, editor, engine_cli, gateway_cli, hook, place, session, traces, wishes
 from .models import ENGINES, Spec, Stopped, Trouble, engine
 from .rules import coding, painted, questions, safety_question
-from .setup import KINDS, OFFERS, Setup, SetupError, assignment, bash, examiner_of, kind_of, options, ready, spec_of
+from .setup import KINDS, MINIMUM, OFFERS, RECOMMENDED, Setup, SetupError, as_reviewer, assignment, bash, examiner_of, kind_of, options, ready, spec_of
 from .voice import ours
 
 COMMANDS = ("setup", "models", "rules", "hooks", "check", "trial", "learn", "login", "logout", "account", "privacy", "hook", "help")
@@ -222,12 +222,15 @@ def spec_from(a: argparse.Namespace, part: str, old: Spec | None) -> Spec | None
     spec = spec_of(words, part) if words else old
     if spec and more:
         spec = Spec("builtin", spec.model, spec.effort, more)
+    if spec and part == "reviewer" and (words or more) and (note := as_reviewer(spec)):
+        tell(note)
     return spec
 
 
 def choose(part: str, may_skip: bool) -> Spec | None:
     there = options(part)
-    print({"small": "\nWhich model executes requests? A small one is sufficient.", "reviewer": "\nWhich model reviews each change or job once? A strong model finds more defects."}[part])
+    print({"small": "\nWhich model executes requests? A small one is sufficient.", "reviewer": "\nWhich model reviews each change or job once? A strong model finds more defects.\n"
+           f"It also answers questions that need only knowledge. The minimum is {MINIMUM}. We recommend {RECOMMENDED} or stronger, like every model listed here."}[part])
     for n, k in enumerate(there, 1):
         o = OFFERS[k]
         spec = getattr(o, part)
@@ -246,7 +249,10 @@ def choose(part: str, may_skip: bool) -> Spec | None:
                 print(f"Sign in first, for example in another terminal: {OFFERS[key].sign_in}")
             return getattr(OFFERS[key], part)
         try:
-            return spec_of(got, part)
+            spec = spec_of(got, part)
+            if part == "reviewer" and (note := as_reviewer(spec)):
+                print(note)
+            return spec
         except SetupError as exc:
             print(exc)
 

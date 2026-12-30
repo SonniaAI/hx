@@ -42,6 +42,50 @@ OFFERS = {o.key: o for o in (
 )}
 
 
+# The strong model reviews changes and jobs, and answers questions that need only knowledge. A weak one finds little and knows no more than the
+# working model. So there is a minimum and a recommended level. Behind each model: the lowest effort at which it reaches them on the Artificial
+# Analysis Index, as of 30 December 2026. "": at no effort.
+MINIMUM, RECOMMENDED = "GPT-6.2 Sol (medium)", "GPT-6.3 Astra (medium)"
+EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+LEVELS = {
+    "claude-fable-5-2": ("low", "high"), "claude-haiku-5-5": ("", ""), "claude-opus-5-6": ("low", "low"), "claude-sonnet-5-5": ("max", ""), "claude-sonnet-5-6": ("medium", "high"),
+    "gemini-4-carbon": ("low", "high"), "gemini-4-neon": ("medium", "high"), "gemini-helium": ("high", "xhigh"),
+    "gpt-6-1-terra": ("", ""), "gpt-6-2-sol": ("medium", "max"), "gpt-6-3-astra": ("medium", "medium"), "gpt-6-luna": ("", ""),
+    "muse-ember-1-1": ("", ""), "muse-glimmer-1-5": ("", ""), "muse-wonder": ("", ""),
+}
+
+
+def levels(spec: Spec) -> tuple[str, str] | None:
+    """the lowest efforts at which this model reaches the minimum and the recommended level; None if HX does not know the model"""
+    name = re.sub(r"[._]", "-", spec.model.lower().rsplit("/", 1)[-1])
+    return LEVELS.get(re.sub(r"-(20\d{6}|latest)$", "", name))
+
+
+def level(spec: Spec) -> str | None:
+    """`recommended`, `enough` or `weak`; None if HX cannot tell"""
+    known, effort = levels(spec), spec.effort or "medium"  # what most services take if nothing is said
+    if known is None or effort not in EFFORTS:
+        return None
+    least, good = (bool(x) and EFFORTS.index(effort) >= EFFORTS.index(x) for x in known)
+    return "recommended" if good else "enough" if least else "weak"
+
+
+def as_reviewer(spec: Spec) -> str:
+    """Refuses a model below the minimum. Otherwise what there is to say about the choice."""
+    got = level(spec)
+    if got == "weak":
+        least = (levels(spec) or ("",))[0]
+        way = f"From {least} effort it is strong enough: {spec.engine}/{spec.model}:{least}" if least else "`none` works without a reviewer."
+        raise SetupError(f"{spec.model}{f' ({spec.effort})' if spec.effort else ''} is below the minimum for the reviewer, {MINIMUM}. We recommend {RECOMMENDED} or stronger. {way}")
+    return {"recommended": "", "enough": f"{spec.model} meets the minimum for the reviewer. We recommend {RECOMMENDED} or stronger."}.get(
+        got or "", f"HX does not know how strong {spec.model} is. The reviewer should be at least as strong as {MINIMUM}. We recommend {RECOMMENDED} or stronger.")
+
+
+def effort_for_knowledge(spec: Spec) -> str | None:
+    """A short reply needs little effort, but never less than the minimum. None: as the model stands in the setup"""
+    return (levels(spec) or ("",))[0] or None
+
+
 def ready(key: str) -> bool:
     """is this way open on this machine? For another maker's program only whether it is installed: whether it is signed in shows at the first request"""
     if key in ("claude", "antigravity", "muse"):
@@ -120,7 +164,7 @@ def kind_of(word: str) -> str:
 def assignment(s: Setup) -> str:
     """who does what, as a table"""
     rows = [("everything else" if s.workers else "every request", str(s.small)), *((KINDS[k], str(s.workers[k])) for k in KINDS if k in s.workers)]
-    rows += [("the review, and questions that need nothing from the project" if s.reviewer else "the review", str(s.reviewer or "nobody"))]
+    rows += [("the review, and questions that need nothing from the project" if s.reviewer else "the review", str(s.reviewer or "nobody") + (f" · below the minimum, {MINIMUM}" if s.reviewer and level(s.reviewer) == "weak" else ""))]
     wide = max(len(a) for a, _ in rows)
     return "\n".join(f"{a:{wide}}  {b}" for a, b in rows)
 
