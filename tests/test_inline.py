@@ -119,8 +119,25 @@ class Searches(Case):
         (away / ".hidden").mkdir(parents=True)
         (away / "a.txt").write_text("alpha\n")
         (away / ".hidden/b.txt").write_text("alpha\n")
-        self.assertEqual(self.found("rg -n alpha", at=away)[1], ["a.txt:1:alpha"], "no project of git, and hidden files stay out")
+        (away / "sub/.cache").mkdir(parents=True)
+        (away / "sub/c.txt").write_text("alpha\n")
+        (away / "sub/.cache/d.txt").write_text("alpha\n")
+        (away / "sub/.env").write_text("alpha\n")
+        self.assertEqual(self.found("rg -n alpha", at=away)[1], ["a.txt:1:alpha", "sub/c.txt:1:alpha"], "no project of git, and hidden files stay out")
+        self.assertEqual(self.found("rg -n alpha .", at=away)[1], ["a.txt:1:alpha", "sub/c.txt:1:alpha"])
+        self.assertEqual(self.found("rg -n alpha sub", at=away)[1], ["sub/c.txt:1:alpha"])
         self.assertEqual(self.found("rg -n b", piped=True, given="a\nb\n")[1], ["2:b"], "what another program hands over")
+
+    def test_hidden_means_the_name_and_not_the_path(self):
+        """the grep of macOS holds the pattern against the name and against the whole path, ./ included"""
+        import fnmatch
+
+        pattern = search.HIDDEN.strip("'")
+        out = lambda path: any(fnmatch.fnmatchcase(x, pattern) for x in (path, path.rsplit("/", 1)[-1]))  # noqa: E731
+        for path in ("./a.py", "./sub", "./sub/c.txt", ".", "sub/c.txt", "../other/a.py", "a.b"):
+            self.assertFalse(out(path), path)
+        for path in ("./.env", ".env", "./sub/.cache", "./.github"):
+            self.assertTrue(out(path), path)
 
     def test_a_missing_file_is_named_and_not_passed_over(self):
         new = search.instead(words("rg -n alpha nowhere/")[1:], self.project)

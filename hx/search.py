@@ -282,6 +282,9 @@ def _git_specs(s: Search, files: list[Path]) -> list[str]:
     return out + [shlex.quote(x) for g in s.globs if g.startswith("!") for x in _spec(g, "")]
 
 
+HIDDEN = "'.[!./]*'"  # the grep of macOS holds a pattern against the whole path as well: with .* it would leave out ./a.py, and with .?* every folder below this one
+
+
 def _grep_globs(s: Search) -> list[str]:
     out = []
     for g in s.globs:
@@ -350,6 +353,6 @@ def instead(words: list[Word], at: Path | None, piped: bool = False) -> str:
         raise Unlike("count")
     folders = not reads and (files is None or not files or any(not f.is_file() for f in files))
     hidden = "hidden" in s.flags or s.unrestricted > 1 or any(re.search(r"(^|/)\.[^./]", p.value) for p in s.paths)
-    leave = [*_grep_globs(s), *(["--exclude-dir=.git"] if hidden else ["--exclude-dir='.?*'", "--exclude='.*'"])] if folders else []
+    leave = [*_grep_globs(s), *(["--exclude-dir=.git"] if hidden else [f"--exclude-dir={HIDDEN}", f"--exclude={HIDDEN}"])] if folders else []
     paths = [p.source for p in s.paths] or ["."] * (not reads)
     return " ".join(["grep", f"-{'r' * folders}{letters}", *around, *leave, *text, *["--"] * any(p.startswith("-") for p in paths), *paths])
