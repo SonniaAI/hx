@@ -52,6 +52,8 @@ You can change models at any time. Your rules stay as they are, but not all of t
 - **Rules that check the result** work with any model. The tests have to pass after an edit, whoever made it.
 - **Advice on how to work** depends on the model, because each has its own habits. One hedges and cuts too much, another leaves in text that doesn't belong. Advice that corrects one of them can mislead another.
 
+So HX doesn't rely on advice alone. It checks the finished work and sends back only the problems it finds, so each model corrects its own mistakes.
+
 If you have written instructions for one model, for example in `AGENTS.md`, read them again after a switch. To see whether HX helps the new model, [run a trial](trial.md): it repeats past changes from your own project with and without HX.
 
 ## Sign in to your provider
