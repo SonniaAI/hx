@@ -7,7 +7,10 @@ everything that follows it remembers the rule and the facts behind it, so every 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import decimal
+from fractions import Fraction
 import functools
+import math
 import operator
 import re
 from typing import Any, Iterator
@@ -60,12 +63,116 @@ class Answer:
         return list(dict.fromkeys([rule, *(r for b in behind for r in self.reason(b, depth - 1))]))
 
 
+class Facts(dict):
+    """name -> rows. Remembers which rows have which value in which place, so that a rule with several conditions does not read everything again for each of them."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.known: dict[tuple[str, int], tuple[int, dict[Any, list[tuple]]]] = {}
+
+    def rows(self, name: str, args: list[Any], env: dict[str, Any]) -> list[tuple]:
+        """the rows that can fit, in a fixed order"""
+        every = self.get(name, ())
+        if len(every) < 2:
+            return list(every)
+        at, value = -1, None
+        for n, a in enumerate(args):
+            if isinstance(a, str) and (a[:1] == "?" and a not in env or a == "_"):
+                continue
+            at, value = n, env[a] if isinstance(a, str) and a[:1] == "?" else a[1] if isinstance(a, list) else a
+            break
+        size, index = self.known.get((name, at), (0, {}))
+        if size != len(every):  # facts are only added, so the number tells whether the index is still right
+            index = {}
+            for row in sorted(every, key=str):
+                if at < len(row):
+                    index.setdefault(row[at] if at >= 0 else None, []).append(row)
+            self.known[name, at] = (len(every), index)
+        return index.get(value, [])
+
+
+class Undefined(ArithmeticError):
+    """a calculation without a result, such as a division by nothing: no condition about it holds"""
+
+
+def exact(x: Any) -> int | Fraction:
+    """A measured number as the rules calculate with it: 0.1 is one tenth, and what is whole is a whole number"""
+    f = Fraction(str(x)) if isinstance(x, float) else Fraction(x)
+    return f.numerator if f.denominator == 1 else f
+
+
+PRECISE = decimal.Context(prec=60)
+PI = decimal.Decimal("3.14159265358979323846264338327950288419716939937510582097494459230781640628620899")
+
+
+def decimals(x: int | Fraction) -> decimal.Decimal:
+    return PRECISE.divide(decimal.Decimal(x.numerator), decimal.Decimal(x.denominator))
+
+
+def root(x: int | Fraction) -> int | Fraction:
+    if x < 0:
+        raise Undefined
+    a, b = math.isqrt(x.numerator), math.isqrt(x.denominator)
+    return Fraction(a, b) if a * a == x.numerator and b * b == x.denominator else Fraction(PRECISE.sqrt(decimals(x)))
+
+
+def power(x: int | Fraction, n: int | Fraction) -> int | Fraction:
+    if x == 0 and n < 0 or x < 0 and n.denominator != 1:
+        raise Undefined
+    if n.denominator == 1 and abs(n) <= 64:
+        return Fraction(x) ** int(n)
+    return 0 if x == 0 else Fraction(PRECISE.power(decimals(x), decimals(n)))
+
+
+def wave(x: int | Fraction, odd: bool) -> Fraction:
+    """the sine (odd) or the cosine of an angle in degrees"""
+    x = x % 360
+    for at, value in ((0, 0), (30, Fraction(1, 2)), (90, 1), (150, Fraction(1, 2)), (180, 0), (210, Fraction(-1, 2)), (270, -1), (330, Fraction(-1, 2))):
+        if (x if odd else (x + 90) % 360) == at:
+            return Fraction(value)
+    a = PRECISE.divide(PRECISE.multiply(decimals(Fraction(x)), PI), decimal.Decimal(180))
+    n, part, total = (1, a, a) if odd else (0, decimal.Decimal(1), decimal.Decimal(1))
+    while abs(part) > decimal.Decimal(10) ** -58:
+        n += 2
+        part = PRECISE.divide(PRECISE.multiply(part, -a * a), decimal.Decimal(n * (n - 1)))
+        total = PRECISE.add(total, part)
+    return Fraction(total)
+
+
+def divided(a: int | Fraction, b: int | Fraction) -> Fraction:
+    if b == 0:
+        raise Undefined
+    return Fraction(a) / b
+
+
+def logarithm(x: int | Fraction, tens: bool) -> Fraction:
+    if x <= 0:
+        raise Undefined
+    return Fraction(PRECISE.log10(decimals(x)) if tens else PRECISE.ln(decimals(x)))
+
+
+CALCULATE: dict[str, Any] = {  # only programs of language 2 have these
+    "/": divided, "root": root, "pow": power, "abs": abs, "max": max, "min": min, "exp": lambda x: Fraction(PRECISE.exp(decimals(x))), "ln": lambda x: logarithm(x, False), "log": lambda x: logarithm(x, True),
+    "up": lambda x, by: math.ceil(divided(x, by)) * by, "down": lambda x, by: math.floor(divided(x, by)) * by, "near": lambda x, by: math.floor(divided(x, by) + Fraction(1, 2)) * by,
+    "sin": lambda x: wave(x, True), "cos": lambda x: wave(x, False), "tan": lambda x: divided(wave(x, True), wave(x, False))}
+
+
 def term(x: Any, env: dict[str, Any]) -> Any:
     if isinstance(x, str):
         return env[x] if x[:1] == "?" else x
     if isinstance(x, list):
-        return x[1] if x[0] == "text" else COUNT[x[0]](term(x[1], env), term(x[2], env))
+        if x[0] in ("text", "exact"):
+            return x[1] if x[0] == "text" else exact(x[1])
+        if x[0] == "pair":  # a new thing out of two: this beam under that load case
+            return f"({', '.join(str(term(y, env)) for y in x[1:])})"
+        out = (COUNT.get(x[0]) or CALCULATE[x[0]])(*(term(y, env) for y in x[1:]))
+        return out.numerator if isinstance(out, Fraction) and out.denominator == 1 else out
     return x
+
+
+def alike(a: Any, b: Any) -> bool:
+    """can the two be compared? 1 is no text, and no True; a fraction and a whole number are both numbers"""
+    return type(a) is type(b) or {type(a), type(b)} == {int, Fraction}
 
 
 def match(args: list[Any], row: tuple, env: dict[str, Any]) -> dict[str, Any] | None:
@@ -90,31 +197,36 @@ def match(args: list[Any], row: tuple, env: dict[str, Any]) -> dict[str, Any] | 
     return new
 
 
-def solutions(steps: list[Any], at: int, env: dict[str, Any], facts: dict[str, set[tuple]], behind: list[Fact]) -> Iterator[tuple[dict[str, Any], list[Fact]]]:
+def solutions(steps: list[Any], at: int, env: dict[str, Any], facts: Facts, behind: list[Fact]) -> Iterator[tuple[dict[str, Any], list[Fact]]]:
     if at == len(steps):
         yield env, behind
         return
     s = steps[at]
     kind = s[0]
     if kind == "is":
-        rows = facts.get(s[1], ())
-        for row in rows if len(rows) < 2 else sorted(rows, key=str):
+        for row in facts.rows(s[1], s[2], env):
             new = match(s[2], row, env)
             if new is not None:
                 yield from solutions(steps, at + 1, new, facts, [*behind, (s[1], *row)])
         return
     if kind in ("agg", "set"):
-        value = gathered(s, env, facts) if kind == "agg" else term(s[2], env)
+        try:
+            value = gathered(s, env, facts) if kind == "agg" else term(s[2], env)
+        except Undefined:
+            return
         if value is not None and (s[1] not in env or env[s[1]] == value and type(env[s[1]]) is type(value)):  # a value that is known already is compared
             yield from solutions(steps, at + 1, {**env, s[1]: value}, facts, behind)
         return
     if kind == "not":
-        ok = not any(match(s[2], row, env) is not None for row in facts.get(s[1], ()))
+        ok = not any(match(s[2], row, env) is not None for row in facts.rows(s[1], s[2], env))
     elif kind == "none":
         ok = next(solutions(s[1], 0, env, facts, []), None) is None
     elif kind == "cmp":
-        a, b = term(s[2], env), term(s[3], env)
-        ok = (type(a) is type(b)) and COMPARE[s[1]](a, b) or s[1] == "!=" and type(a) is not type(b)
+        try:
+            a, b = term(s[2], env), term(s[3], env)
+        except Undefined:
+            return
+        ok = COMPARE[s[1]](a, b) if alike(a, b) else s[1] == "!="
     elif kind == "in":
         a = term(s[1], env)
         ok = any(a == v and type(a) is type(v) for v in s[2])
@@ -127,7 +239,7 @@ def solutions(steps: list[Any], at: int, env: dict[str, Any], facts: dict[str, s
         yield from solutions(steps, at + 1, env, facts, behind)
 
 
-def gathered(s: list[Any], env: dict[str, Any], facts: dict[str, set[tuple]]) -> int | None:
+def gathered(s: list[Any], env: dict[str, Any], facts: Facts) -> int | None:
     """count, sum, max or min over the different things that fulfil one of the bodies"""
     _, _, op, value, keys, bodies = s
     found = {(tuple(term(k, e) for k in keys), term(value, e)) for b in bodies for e, _ in solutions(b, 0, env, facts, [])}
@@ -135,17 +247,17 @@ def gathered(s: list[Any], env: dict[str, Any], facts: dict[str, set[tuple]]) ->
         return len({k for k, _ in found})
     values = [v for _, v in found]
     if op == "sum":
-        return sum(values)
+        return exact(sum(values))
     return (max(values) if op == "max" else min(values)) if values else None
 
 
 def apply(program: dict[str, Any], given: list[Fact], action: str = "") -> Answer:
     """What follows from the facts. action: what the agent is about to do; locks and reminders that are about it speak if their conditions hold."""
-    if program.get("language") != 1:
+    if program.get("language") not in (1, 2):
         raise ValueError("these rules need a newer version of HX")
     if program.get("plan"):
         raise ValueError("these rules make a plan, and this version of HX applies only rules that decide")
-    facts: dict[str, set[tuple]] = {}
+    facts = Facts()
     for name, args in program["things"]:
         facts.setdefault(name, set()).add(tuple(args))
     for name, *args in given:
@@ -157,7 +269,10 @@ def apply(program: dict[str, Any], given: list[Fact], action: str = "") -> Answe
             for r in group:
                 name, args = r["then"]
                 for env, behind in solutions(r["when"], 0, {}, facts, []):
-                    row = tuple(term(a, env) for a in args)
+                    try:
+                        row = tuple(term(a, env) for a in args)
+                    except Undefined:
+                        continue
                     if row not in facts.get(name, ()):
                         new.append((name, row, r["rule"], behind))
             if not new:
