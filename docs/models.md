@@ -45,6 +45,17 @@ In a conversation, `/models` does the same. Write a model as `ENGINE/MODEL:EFFOR
 
 **Questions that need nothing from the project** go to the reviewer. It gives one reply without opening files, with little effort but never below the minimum. HX marks a reply that the model is unsure about. If the question does need the project, or the reviewer does not answer, your working model takes over. Without a reviewer, the working model answers all questions.
 
+## Switching models
+
+You can change models at any time. Your rules stay as they are, but not all of them carry over equally well:
+
+- **Rules that check the result** work with any model. The tests have to pass after an edit, whoever made it.
+- **Advice on how to work** depends on the model, because each has its own habits. One hedges and cuts too much, another leaves in text that doesn't belong. Advice that corrects one of them can mislead another.
+
+So HX doesn't rely on advice alone. It checks the finished work and sends back only the problems it finds, so each model corrects its own mistakes.
+
+If you have written instructions for one model, for example in `AGENTS.md`, read them again after a switch. To see whether HX helps the new model, [run a trial](trial.md): it repeats past changes from your own project with and without HX.
+
 ## Sign in to your provider
 
 Use the command for your account. Signing in to Sonnia with `hx login` is separate and not required to use the free agent.
