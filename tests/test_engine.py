@@ -58,5 +58,52 @@ class Index(unittest.TestCase):
         self.assertLess(calls.call_count, 4000)  # 320,000 without the index
 
 
+def network(n, link):
+    """the load of a panel is its own load plus the loads of the panels behind it"""
+    behind = ["is", "panel.panels", ["?p", "?q"]]
+    program = {"language": 3, "things": [], "locks": [], "strata": [
+        [{"rule": "load", "then": ["panel.load", ["?p", ["+", "?own", "?rest"]]], "when": [["is", "panel.own", ["?p", "?own"]], ["agg", "?rest", "sum", "?v", ["?q"], [[behind, ["is", "panel.load", ["?q", "?v"]]]]]],
+          "along": ["?p", ["panel.load"], [["panel.load", "?q", [behind]]]]}],
+        [{"rule": "over", "then": ["panel.over", ["?p"]], "when": [["is", "panel.load", ["?p", "?v"]], ["cmp", ">", "?v", 3]]}]]}
+    return program, [("panel.own", i, 1) for i in range(n)] + [("panel.panels", *x) for x in link]
+
+
+class Networks(unittest.TestCase):
+    def test_from_the_ends(self):
+        """each panel waits for those behind it, in whatever order the facts come"""
+        program, given = network(5, [(0, 1), (0, 2), (2, 3), (3, 4)])
+        for seed in range(20):
+            random.Random(seed).shuffle(given)
+            answer = engine.apply(program, given)
+            self.assertEqual(answer.facts["panel.load"], {(0, 5), (1, 1), (2, 3), (3, 2), (4, 1)})
+            self.assertEqual((answer.facts["panel.over"], answer.reason(("panel.over", 0))), ({(0,)}, ["over", "load"]))
+
+    def test_a_long_chain(self):
+        program, given = network(3000, [(i, i + 1) for i in range(2999)])
+        self.assertIn((0, 3000), engine.apply(program, given).facts["panel.load"])
+
+    def test_a_circle_is_named(self):
+        for ring in ([(1, 1)], [(1, 2), (2, 1)], [(1, 2), (2, 3), (3, 4), (4, 1)]):
+            program, given = network(6, [(0, 1), *ring])
+            with self.assertRaises(engine.Circle) as e:
+                engine.apply(program, given)
+            self.assertEqual({k for _, k in e.exception.way}, {x for r in ring for x in r})
+            self.assertIn(" -> ".join(map(str, [1, *[b for _, b in ring]])), str(e.exception))
+
+    def test_rows_that_come_later_are_found(self):
+        """a fact that is put in while others are remembered stands where it would have stood"""
+        rng = random.Random(3)
+        for _ in range(200):
+            rows = [(rng.randrange(4), rng.randrange(6)) for _ in range(12)]
+            one, two = engine.Facts(), engine.Facts()
+            for i, r in enumerate(rows):
+                one.put("f", r)
+                one.rows("f", ["?a", "?b"], {})
+                one.rows("f", [r[0], "?b"], {})
+                two.setdefault("f", set()).add(r)
+            for args in (["?a", "?b"], *([k, "?b"] for k in range(4)), ["?a", 3]):
+                self.assertEqual(one.rows("f", args, {}), two.rows("f", args, {}))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -3,9 +3,13 @@
 A program is plain data that the rule compiler has written (see docs/rules.md): rules in groups, each with a head and a list of steps. A fact
 is a tuple, its name first: ("remark.sure", 2, 4). The engine applies a group until nothing new follows and goes on to the next one. For
 everything that follows it remembers the rule and the facts behind it, so every decision can say why.
+
+What builds up along a network, such as the load of a panel with the panels behind it, is worked out from its ends: a panel waits for those
+behind it. Nothing can be worked out for things that wait for each other in a circle, and the engine says which they are.
 """
 from __future__ import annotations
 
+import bisect
 from dataclasses import dataclass, field
 import decimal
 from fractions import Fraction
@@ -89,6 +93,18 @@ class Facts(dict):
                     index.setdefault(row[at] if at >= 0 else None, []).append(row)
             self.known[name, at] = (len(every), index)
         return index.get(value, [])
+
+    def put(self, name: str, row: tuple) -> None:
+        """one more row; what is remembered about the others stays right"""
+        every = self.setdefault(name, set())
+        if row in every:
+            return
+        every.add(row)
+        for (n, at), (size, index) in self.known.items():
+            if n == name and size == len(every) - 1:
+                if at < len(row):
+                    bisect.insort(index.setdefault(row[at] if at >= 0 else None, []), row, key=str)
+                self.known[n, at] = (len(every), index)
 
 
 class Undefined(ArithmeticError):
@@ -251,9 +267,75 @@ def gathered(s: list[Any], env: dict[str, Any], facts: Facts) -> int | None:
     return (max(values) if op == "max" else min(values)) if values else None
 
 
+class Circle(ValueError):
+    """things that wait for each other: a panel that feeds itself through another one"""
+
+    def __init__(self, way: list[tuple[str, Any]]) -> None:
+        self.way = way  # [(what has to be known, of which thing)], the last one the same as the first
+        things = list(dict.fromkeys(str(k) for _, k in way))
+        what = way[0][0].split("=")[0].split(".")[-1].replace("_", " ")
+        super().__init__(f"{' -> '.join([*things, things[0]])} is a circle, so the {what} of these cannot be worked out: what builds up along a network needs a beginning")
+
+
+def ranked(waits: dict[tuple[str, Any], set[tuple[str, Any]]]) -> dict[tuple[str, Any], int]:
+    """how many steps what has to be known is away from the ends of the network. What waits for nothing has 0"""
+    rank: dict[tuple[str, Any], int] = {}
+    for start in waits:
+        if start in rank:
+            continue
+        way, open_ = {start: None}, [(start, iter(sorted(waits[start], key=str)))]
+        while open_:
+            x, others = open_[-1]
+            for y in others:
+                if y in way:
+                    here = list(way)
+                    raise Circle([*here[here.index(y):], y])
+                if y not in rank:
+                    way[y] = None
+                    open_.append((y, iter(sorted(waits.get(y, ()), key=str))))
+                    break
+            else:
+                rank[x] = max((rank[y] + 1 for y in waits.get(x, ())), default=0)
+                del way[x]
+                open_.pop()
+    return rank
+
+
+def along(group: list[dict[str, Any]], facts: Facts, why: dict[Fact, tuple[str, list[Fact]]]) -> None:
+    """Rules whose result depends on the same result of other things. Each thing is worked out once, after all those that it waits for"""
+    waits: dict[tuple[str, Any], set[tuple[str, Any]]] = {}
+    for r in group:
+        key, mine, needs = r["along"]
+        for name, other, steps in needs:
+            for env, _ in solutions(steps, 0, {}, facts, []):
+                for m in mine:
+                    waits.setdefault((m, term(key, env)), set()).add((name, term(other, env)))
+    rank = ranked(waits)
+    turns: list[dict[str, list[Any]]] = [{} for _ in range(max(rank.values(), default=0) + 1)]
+    for (name, key), n in rank.items():
+        turns[n].setdefault(name, []).append(key)
+    for turn, now in enumerate(turns):
+        new = []
+        for r in group:
+            (name, args), (key, mine, _) = r["then"], r["along"]
+            # at first everything that waits for nothing, then only the things whose turn it is
+            begin = [{key: k} for k in dict.fromkeys(k for m in mine for k in now.get(m, ()))] if turn and isinstance(key, str) and key[:1] == "?" else [{}]
+            for env_ in begin:
+                for env, behind in solutions(r["when"], 0, env_, facts, []):
+                    try:
+                        row = tuple(term(a, env) for a in args)
+                    except Undefined:
+                        continue
+                    if rank.get((name if name in mine else f"{name}={row[-1]}", row[0]), 0) == turn:
+                        new.append((name, row, r["rule"], behind))
+        for name, row, rule, behind in new:
+            facts.put(name, row)
+            why.setdefault((name, *row), (rule, behind))
+
+
 def apply(program: dict[str, Any], given: list[Fact], action: str = "") -> Answer:
     """What follows from the facts. action: what the agent is about to do; locks and reminders that are about it speak if their conditions hold."""
-    if program.get("language") not in (1, 2):
+    if program.get("language") not in (1, 2, 3):
         raise ValueError("these rules need a newer version of HX")
     if program.get("plan"):
         raise ValueError("these rules make a plan, and this version of HX applies only rules that decide")
@@ -264,6 +346,9 @@ def apply(program: dict[str, Any], given: list[Fact], action: str = "") -> Answe
         facts.setdefault(name, set()).add(tuple(args))
     why: dict[Fact, tuple[str, list[Fact]]] = {}
     for group in program["strata"]:
+        if group and "along" in group[0]:
+            along(group, facts, why)
+            continue
         for _ in range(MOST_ROUNDS):
             new = []
             for r in group:
